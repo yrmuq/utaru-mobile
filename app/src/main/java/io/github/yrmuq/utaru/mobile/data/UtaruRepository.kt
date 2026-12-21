@@ -365,7 +365,7 @@ class UtaruRepository(
             store.saveToken(server.id, grant.token)
             val updated = server.copy(expiresAt = grant.expiresAt, username = grant.username)
             store.upsertServer(updated)
-            _ui.update { it.copy(activeServer = updated, servers = store.listServers(), notice = i18n(83)) }
+            _ui.update { it.copy(activeServer = updated, servers = store.listServers(), notice = i18n(2054)) }
             true
         } catch (e: UtaruException) {
             if (e.status == 401 && e.code == "UTR-006") {

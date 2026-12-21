@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,9 +87,9 @@ fun BiometricLockScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(40.dp),
                 )
-                Text(t(75), style = MaterialTheme.typography.titleLarge)
+                Text(t(2007), style = MaterialTheme.typography.titleLarge)
                 Text(
-                    t(76),
+                    t(2008),
                     style = MaterialTheme.typography.bodyMedium,
                     color = LocalUtaruColors.current.subtleText,
                 )
@@ -96,7 +97,7 @@ fun BiometricLockScreen(
                 Button(onClick = onUnlockRequest, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(t(77))
+                    Text(t(2009))
                 }
             }
         }
@@ -116,6 +117,7 @@ fun AuthScreen(
     var deviceName by remember { mutableStateOf(Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android") }
     var username by remember { mutableStateOf(state.activeServer?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var setupCode by remember { mutableStateOf("") }
     var totpCode by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -145,9 +147,9 @@ fun AuthScreen(
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
                 )
                 Column {
-                    Text(t(1), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                    Text(t(620), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                     Text(
-                        "HTTPS / WSS Owner API v1",
+                        "HTTPS / WSS · API v1",
                         style = MaterialTheme.typography.bodySmall,
                         color = extra.subtleText,
                     )
@@ -161,7 +163,7 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth().border(1.dp, extra.border, RoundedCornerShape(16.dp)),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(t(81), style = MaterialTheme.typography.labelLarge, color = extra.subtleText)
+                        Text(t(2014), style = MaterialTheme.typography.labelLarge, color = extra.subtleText)
                         state.servers.forEach { srv ->
                             val active = srv.id == state.activeServer?.id
                             Row(
@@ -183,7 +185,7 @@ fun AuthScreen(
                                     Text(srv.baseUrl, style = MaterialTheme.typography.bodySmall, color = extra.subtleText)
                                 }
                                 IconButton(onClick = { repo.removeServer(srv.id) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = t(14), tint = extra.danger, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Delete, contentDescription = t(29), tint = extra.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -203,7 +205,7 @@ fun AuthScreen(
                             serverUrl = it
                             hint = null
                         },
-                        label = { Text(t(2)) },
+                        label = { Text(t(2001)) },
                         placeholder = { Text("https://utaru.example.com") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -215,21 +217,21 @@ fun AuthScreen(
                     OutlinedTextField(
                         value = deviceName,
                         onValueChange = { deviceName = it },
-                        label = { Text(t(3)) },
+                        label = { Text(t(2002)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text(t(4)) },
+                        label = { Text(t(581)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text(t(5)) },
+                        label = { Text(t(583)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -242,20 +244,30 @@ fun AuthScreen(
                             }
                         },
                     )
-                    if (state.setupRequired && state.setupCodeRequired) {
+                    if (state.setupRequired) {
                         OutlinedTextField(
-                            value = setupCode,
-                            onValueChange = { setupCode = it },
-                            label = { Text(t(6)) },
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            label = { Text(t(621)) },
                             singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (state.setupCodeRequired) {
+                            OutlinedTextField(
+                                value = setupCode,
+                                onValueChange = { setupCode = it },
+                                label = { Text(t(700)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     if (!state.setupRequired && (showTotp || state.error?.contains("UTR-552") == true)) {
                         OutlinedTextField(
                             value = totpCode,
                             onValueChange = { totpCode = it },
-                            label = { Text(t(7)) },
+                            label = { Text(t(623)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -288,13 +300,21 @@ fun AuthScreen(
                             scope.launch {
                                 val status = repo.checkAuthStatus(serverUrl) ?: return@launch
                                 if (status.setupRequired) {
+                                    if (confirmPassword.isBlank()) {
+                                        hint = t(621)
+                                        return@launch
+                                    }
+                                    if (password != confirmPassword) {
+                                        repo.setError(t(621))
+                                        return@launch
+                                    }
                                     if (status.setupCodeRequired && setupCode.isBlank()) {
-                                        hint = t(6)
+                                        hint = t(700)
                                         return@launch
                                     }
                                 } else if (status.totpEnabled && totpCode.isBlank()) {
                                     showTotp = true
-                                    hint = t(7)
+                                    hint = t(623)
                                     return@launch
                                 }
                                 val ok = repo.signInOrSetup(
@@ -322,9 +342,20 @@ fun AuthScreen(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                         } else {
-                            Text(if (state.setupRequired) t(9) else t(8))
+                            Text(if (state.setupRequired) t(2004) else t(37))
                         }
                     }
+                }
+            }
+
+            // Language selector on sign-in screen (matches web auth gate footer)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("auto" to t(4), "en" to t(392), "ru" to t(393)).forEach { (code, label) ->
+                    FilterChip(
+                        selected = state.language == code,
+                        onClick = { repo.updateLanguage(code) },
+                        label = { Text(label) },
+                    )
                 }
             }
         }

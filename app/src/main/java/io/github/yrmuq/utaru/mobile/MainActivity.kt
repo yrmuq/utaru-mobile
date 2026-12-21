@@ -135,8 +135,8 @@ class MainActivity : FragmentActivity() {
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(repo.i18n(75))
-            .setSubtitle(repo.i18n(76))
+            .setTitle(repo.i18n(2007))
+            .setSubtitle(repo.i18n(2008))
             .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(info)
@@ -212,7 +212,13 @@ private fun UtaruMainShell(
         val wide = maxWidth >= 840.dp
         val detail: @Composable (Boolean, () -> Unit) -> Unit = { showBack, onBack ->
             when (section) {
-                NavSection.HOME, NavSection.CHAT -> ChatScreen(state, repo, showBack, onBack)
+                NavSection.HOME, NavSection.CHAT -> ChatScreen(
+                    state = state,
+                    repo = repo,
+                    showMenuButton = showBack,
+                    onOpenDrawer = onBack,
+                    onOpenSecurity = { section = NavSection.SECURITY },
+                )
                 NavSection.BOTS -> BotsScreen(state, repo, showBack, onBack)
                 NavSection.GITHUB -> GitHubScreen(state, repo, showBack, onBack)
                 NavSection.INTEGRATIONS -> IntegrationsScreen(state, repo, showBack, onBack)
