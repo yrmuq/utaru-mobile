@@ -710,7 +710,7 @@ fun ChatScreen(
                     }
                 }
             }
-            if (isBusy && (draft.isNotBlank() || attachments.isNotEmpty())) {
+            if (state.chatInfo?.status == "busy" && (draft.isNotBlank() || attachments.isNotEmpty())) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = {
                         val textToSend = draft; val filesToSend = attachments.toList(); val skillsToSend = selectedSkills.toList()
