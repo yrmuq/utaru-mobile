@@ -1,0 +1,4 @@
+-keep class io.github.yrmuq.utaru.mobile.data.** { *; }
+-keep class androidx.room.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

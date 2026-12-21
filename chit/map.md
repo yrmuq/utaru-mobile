@@ -1,0 +1,21 @@
+# Map
+
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/UtaruApplication.kt` initializes the encrypted store, localization catalog, Room database, notification channels, and shared repository.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/MainActivity.kt` hosts the Jetpack Compose workspace, biometric lock gate, adaptive tablet drawer/Split View, and Android Share intent receiver.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/KeystoreCipher.kt` encrypts and decrypts device credentials using Android Keystore AES-GCM.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/ServerStore.kt` manages multi-server profiles, encrypted device tokens, and persisted client preferences (language, theme, biometric lock, notifications).
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/I18n.kt` loads `languages/English.ini` and `languages/Russian.ini` with English fallback and placeholder formatting.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/UtaruDatabase.kt` stores server-scoped offline SQLite caches (profiles, projects, chats, messages, drafts) with Room.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/Models.kt` holds immutable domain models for the Utaru v1 owner API.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/UtaruApi.kt` implements the HTTPS/WSS OkHttp client, idempotency keys, token rotation, safe file URL construction, and `/ws/v1/*` sockets.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/UtaruRepository.kt` coordinates `StateFlow` state, sync cursors, live chat streams, offline reads, and revocation cleanup.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/data/NotificationHelper.kt`, `UtaruBackgroundService.kt`, and `UtaruFirebaseMessagingService.kt` deliver Direct WS, `ntfy`, and dynamic Firebase FCM alerts.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/Theme.kt` provides Utaru Dark, Light, Silver, and System/Auto Material 3 palettes.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/MarkdownView.kt` renders Markdown natively in Compose using CommonMark without WebView or HTML execution.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/AuthScreen.kt` renders server selection, first-run setup, login, 2FA verification, and biometric unlock.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/SidebarContent.kt` displays accounts, quotas, projects, lists, chat search, and navigation to bots, GitHub Projects, and settings.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/ChatScreen.kt` implements the native chat timeline, streaming updates, live status bar, queue, approvals/Vault prompts, attachments, skills, merged mic/send control, voice input, and scheduled messages.
+- `app/src/main/java/io/github/yrmuq/utaru/mobile/ui/AdminScreens.kt` provides full owner administration for bots, GitHub Projects, integrations/Vault, skills/plugins, security journal & policies, proxy, accounts/CLI/recovery, and app settings.
+- `languages/English.ini` and `languages/Russian.ini` contain bilingual UI string catalogs.
+- `packaging/apk.sh` builds and verifies the unsigned arm64-v8a dev APK before signing.
+- `.github/project.yml` and `.github/workflows/*.yml` define CI, dev draft signing/publishing, infrastructure lint, Trivy checks, and main-to-dev sync.

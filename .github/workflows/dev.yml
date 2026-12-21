@@ -1,0 +1,140 @@
+name: Android development
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - .github/**
+      - README.md
+      - docs/**
+      - chit/**
+      - assets/**
+      - .trivyignore.yaml
+      - renovate.json
+      - VERSION
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: development-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: main
+          persist-credentials: false
+      - id: plan
+        env:
+          MODE: ${{ github.event_name == 'pull_request' && 'check' || 'dev' }}
+        run: python3 shared-ci/ci/project.py plan
+  apk:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    outputs:
+      checksum: ${{ steps.hash.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - run: python3 shared-ci/ci/project.py run check apk
+      - id: hash
+        run: echo "value=$(cd dist && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+        with:
+          name: unsigned
+          path: dist/*.apk
+          retention-days: 1
+  sign:
+    needs: [apk]
+    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned
+          path: raw
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - run: sdkmanager 'build-tools;36.0.0'
+      - env:
+          KEY: ${{ secrets.UTARU_ANDROID_DEV_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.UTARU_ANDROID_DEV_PASSWORD }}
+          EXPECTED: ${{ needs.apk.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          test "$(cd raw && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+          mkdir dist
+          file=$(mktemp "$RUNNER_TEMP/key.XXXXXX")
+          trap 'rm -f "$file"' EXIT
+          printf %s "$KEY" | base64 -d > "$file"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for apk in raw/*.apk; do
+            output="dist/$(basename "$apk")"
+            "$signer" sign --ks "$file" --ks-key-alias utaru-dev --ks-pass env:STORE_PASSWORD --v4-signing-enabled false --out "$output" "$apk"
+            "$signer" verify --print-certs "$output" | grep -Fx "Signer #1 certificate SHA-256 digest: 157b85b47f11e66060151103dd8eac8298b84d66a6602b548e4dce66a73b9bc7"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: dist/*.apk
+          retention-days: 2
+  draft:
+    needs: [plan, sign]
+    permissions:
+      contents: write
+    runs-on: ubuntu-26.04
+    concurrency: utaru-mobile-draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import sys
+          sys.path.insert(0, 'shared-ci/ci')
+          from assets import dev, read
+          dev(read(), 'upload')
+          PY

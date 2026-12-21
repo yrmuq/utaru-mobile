@@ -1,0 +1,9 @@
+## Required Behavior
+
+- Connect exclusively over HTTPS and WSS to the versioned Utaru owner API (`/api/v1/*`, `/ws/v1/*`). Never fall back to cleartext HTTP or WS, never send owner tokens in URLs or WebSocket subprotocols, and never attach owner tokens to external URLs.
+- Keep the entire client native in Kotlin and Jetpack Compose with zero WebView, browser engine, terminal mode, or HTML/JavaScript execution.
+- Store native device bearer tokens (`utn_`) encrypted with Android Keystore AES-GCM keys, scoped by server origin and device ID. Support automatic sliding expiry and explicit `POST /api/v1/auth/refresh` rotation.
+- Never store Vault credentials, sign-in challenge codes, OAuth callbacks, or private notification credentials in Room cache or logs. Clear cached data and credentials when access ends or `401 UTR-006` revokes the device.
+- Keep local file download URLs encoded per path segment while preserving `/` separators under `/api/v1/files/{root}/{path}` and `/api/v1/assets/{root}/{path}`.
+- Sign dev APKs (`io.github.yrmuq.utaru.mobile.dev`) only in the dedicated signing job using `UTARU_ANDROID_DEV_KEYSTORE` and `UTARU_ANDROID_DEV_PASSWORD`, and verify the exact SHA-256 certificate digest before publishing.
+- Expose full owner functionality (chat, bots, integrations, Vault, proxy, skills, plugins, policies, security journal, accounts, recovery, appearance, notifications) directly in the mobile client without requiring a separate web admin UI.

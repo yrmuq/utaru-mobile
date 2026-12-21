@@ -1,0 +1,21 @@
+name: Trivy
+run-name: ${{ inputs.premerge && format('Trivy pre-merge {0}', github.sha) || format('Trivy {0}', github.sha) }}
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      premerge: {type: boolean, default: false}
+  schedule:
+    - cron: '0 9 * * 5'
+permissions: {contents: read}
+jobs:
+  repository:
+    uses: yrmuq/.github/.github/workflows/trivy.yml@main
+    with:
+      premerge: ${{ inputs.premerge || false }}
+  sarif:
+    if: github.event_name == 'schedule' && always()
+    needs: repository
+    permissions: {contents: read, actions: read, security-events: write}
+    uses: yrmuq/.github/.github/workflows/sarif.yml@main

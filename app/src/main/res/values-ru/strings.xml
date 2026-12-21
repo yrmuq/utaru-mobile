@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Utaru</string>
+    <string name="notif_channel_tasks">Задачи и уведомления</string>
+    <string name="notif_channel_service">Фоновая синхронизация</string>
+    <string name="notif_service_text">Подключено к Utaru</string>
+</resources>
