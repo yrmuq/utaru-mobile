@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
@@ -34,7 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -115,15 +113,14 @@ fun AuthScreen(
     val extra = LocalUtaruColors.current
 
     var serverUrl by remember { mutableStateOf(state.activeServer?.baseUrl.orEmpty()) }
-    var serverLabel by remember { mutableStateOf(state.activeServer?.label.orEmpty()) }
     var deviceName by remember { mutableStateOf(Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android") }
     var username by remember { mutableStateOf(state.activeServer?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var setupCode by remember { mutableStateOf("") }
     var totpCode by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var statusChecked by remember { mutableStateOf(false) }
     var showTotp by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -175,8 +172,8 @@ fun AuthScreen(
                                     .clickable {
                                         repo.selectServer(srv.id)
                                         serverUrl = srv.baseUrl
-                                        serverLabel = srv.label
                                         username = srv.username
+                                        hint = null
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -204,7 +201,7 @@ fun AuthScreen(
                         value = serverUrl,
                         onValueChange = {
                             serverUrl = it
-                            statusChecked = false
+                            hint = null
                         },
                         label = { Text(t(2)) },
                         placeholder = { Text("https://utaru.example.com") },
@@ -212,36 +209,6 @@ fun AuthScreen(
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
-                    OutlinedTextField(
-                        value = serverLabel,
-                        onValueChange = { serverLabel = it },
-                        label = { Text(t(80)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    val res = repo.checkAuthStatus(serverUrl)
-                                    if (res != null) {
-                                        statusChecked = true
-                                        if (res.username.isNotBlank() && username.isBlank()) username = res.username
-                                        if (res.totpEnabled) showTotp = true
-                                    }
-                                }
-                            },
-                            enabled = !state.busy && serverUrl.isNotBlank(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(t(10))
-                        }
-                    }
 
                     HorizontalDivider(color = extra.border.copy(alpha = 0.7f))
 
@@ -307,9 +274,9 @@ fun AuthScreen(
                         )
                     }
 
-                    if (statusChecked && state.setupRequired) {
+                    if (!hint.isNullOrBlank()) {
                         Text(
-                            text = t(9),
+                            text = hint.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -317,14 +284,26 @@ fun AuthScreen(
 
                     Button(
                         onClick = {
+                            hint = null
                             scope.launch {
+                                val status = repo.checkAuthStatus(serverUrl) ?: return@launch
+                                if (status.setupRequired) {
+                                    if (status.setupCodeRequired && setupCode.isBlank()) {
+                                        hint = t(6)
+                                        return@launch
+                                    }
+                                } else if (status.totpEnabled && totpCode.isBlank()) {
+                                    showTotp = true
+                                    hint = t(7)
+                                    return@launch
+                                }
                                 val ok = repo.signInOrSetup(
                                     rawUrl = serverUrl,
-                                    label = serverLabel,
+                                    label = "",
                                     username = username.trim(),
                                     password = password,
                                     deviceName = deviceName.trim().ifBlank { "Android" },
-                                    setupMode = state.setupRequired,
+                                    setupMode = status.setupRequired,
                                     setupCode = setupCode.trim().takeIf { it.isNotEmpty() },
                                     totpCode = totpCode.trim().takeIf { it.isNotEmpty() },
                                 )
