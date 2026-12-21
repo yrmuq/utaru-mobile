@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,18 +18,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -52,7 +48,6 @@ import io.github.yrmuq.utaru.mobile.ui.SecurityScreen
 import io.github.yrmuq.utaru.mobile.ui.SettingsScreen
 import io.github.yrmuq.utaru.mobile.ui.SidebarContent
 import io.github.yrmuq.utaru.mobile.ui.UtaruTheme
-import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -149,7 +144,6 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         intent ?: return
-        // Notification deep link
         val project = intent.getStringExtra("project")
         val chat = intent.getStringExtra("chat")
         val profile = intent.getStringExtra("profile")
@@ -157,7 +151,6 @@ class MainActivity : FragmentActivity() {
             repo.openChat(profile, project, chat?.takeIf { it.isNotBlank() })
             return
         }
-        // Android Share sheet (SEND / SEND_MULTIPLE)
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -212,24 +205,22 @@ private fun UtaruMainShell(
     state: io.github.yrmuq.utaru.mobile.data.AppUiState,
     repo: UtaruRepository,
 ) {
-    val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    var section by remember { mutableStateOf(NavSection.CHAT) }
+    var section by remember { mutableStateOf(NavSection.HOME) }
     val extra = LocalUtaruColors.current
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val content: @Composable (Boolean, () -> Unit) -> Unit = { showMenu, onOpen ->
+        val detail: @Composable (Boolean, () -> Unit) -> Unit = { showBack, onBack ->
             when (section) {
-                NavSection.CHAT -> ChatScreen(state, repo, showMenu, onOpen)
-                NavSection.BOTS -> BotsScreen(state, repo, showMenu, onOpen)
-                NavSection.GITHUB -> GitHubScreen(state, repo, showMenu, onOpen)
-                NavSection.INTEGRATIONS -> IntegrationsScreen(state, repo, showMenu, onOpen)
-                NavSection.EXTENSIONS -> ExtensionsScreen(state, repo, showMenu, onOpen)
-                NavSection.SECURITY -> SecurityScreen(state, repo, showMenu, onOpen)
-                NavSection.PROXY -> ProxyScreen(state, repo, showMenu, onOpen)
-                NavSection.ACCOUNTS -> AccountsScreen(state, repo, showMenu, onOpen)
-                NavSection.SETTINGS -> SettingsScreen(state, repo, showMenu, onOpen)
+                NavSection.HOME, NavSection.CHAT -> ChatScreen(state, repo, showBack, onBack)
+                NavSection.BOTS -> BotsScreen(state, repo, showBack, onBack)
+                NavSection.GITHUB -> GitHubScreen(state, repo, showBack, onBack)
+                NavSection.INTEGRATIONS -> IntegrationsScreen(state, repo, showBack, onBack)
+                NavSection.EXTENSIONS -> ExtensionsScreen(state, repo, showBack, onBack)
+                NavSection.SECURITY -> SecurityScreen(state, repo, showBack, onBack)
+                NavSection.PROXY -> ProxyScreen(state, repo, showBack, onBack)
+                NavSection.ACCOUNTS -> AccountsScreen(state, repo, showBack, onBack)
+                NavSection.SETTINGS -> SettingsScreen(state, repo, showBack, onBack)
             }
         }
 
@@ -244,34 +235,30 @@ private fun UtaruMainShell(
                         section = NavSection.CHAT
                         repo.openChat(profile, project, chat)
                     },
-                    modifier = Modifier.width(320.dp),
+                    modifier = Modifier.width(340.dp),
                 )
                 VerticalDivider(color = extra.border)
-                content(false) {}
+                detail(false) {}
             }
         } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ModalDrawerSheet(modifier = Modifier.width(320.dp)) {
-                        SidebarContent(
-                            state = state,
-                            repo = repo,
-                            selectedSection = section,
-                            onSelectSection = {
-                                section = it
-                                scope.launch { drawerState.close() }
-                            },
-                            onOpenChat = { profile, project, chat ->
-                                section = NavSection.CHAT
-                                repo.openChat(profile, project, chat)
-                                scope.launch { drawerState.close() }
-                            },
-                        )
-                    }
-                },
-            ) {
-                content(true) { scope.launch { drawerState.open() } }
+            // Phone: no sidebar drawer — the Account -> Project -> Chat tree IS the home screen.
+            BackHandler(enabled = section != NavSection.HOME) {
+                section = NavSection.HOME
+            }
+            if (section == NavSection.HOME) {
+                SidebarContent(
+                    state = state,
+                    repo = repo,
+                    selectedSection = section,
+                    onSelectSection = { section = it },
+                    onOpenChat = { profile, project, chat ->
+                        section = NavSection.CHAT
+                        repo.openChat(profile, project, chat)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                detail(true) { section = NavSection.HOME }
             }
         }
     }
