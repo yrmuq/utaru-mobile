@@ -1,6 +1,7 @@
 package io.github.yrmuq.utaru.mobile.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,8 +17,10 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class ActiveChatScope(
@@ -197,6 +200,9 @@ class UtaruRepository(
                 )
             }
             status
+        } catch (e: CancellationException) {
+            _ui.update { it.copy(busy = false) }
+            throw e
         } catch (e: Exception) {
             _ui.update { it.copy(busy = false, error = formatError(e)) }
             null
@@ -249,9 +255,14 @@ class UtaruRepository(
                 )
             }
             connectEvents()
-            refreshAll()
-            NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository)
+            this@UtaruRepository.scope.launch {
+                refreshAll()
+                NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository)
+            }
             true
+        } catch (e: CancellationException) {
+            _ui.update { it.copy(busy = false) }
+            throw e
         } catch (e: UtaruException) {
             _ui.update { it.copy(busy = false, error = if (e.code == "UTR-552") "UTR-552: ${e.message}" else formatError(e)) }
             false
@@ -372,6 +383,8 @@ class UtaruRepository(
         val token = store.loadToken(server.id) ?: return@withContext null
         try {
             block(server.baseUrl, token)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: UtaruException) {
             if (e.status == 401 && e.code == "UTR-006") {
                 wipeServerCredentials(server.id)
@@ -542,6 +555,8 @@ class UtaruRepository(
             val file = File(dir, safe)
             file.writeBytes(bytes)
             file
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _ui.update { it.copy(error = formatError(e)) }
             null
@@ -773,6 +788,8 @@ class UtaruRepository(
             val req = e.requestId?.let { " [$it]" }.orEmpty()
             "${e.code} · ${e.message}$req"
         }
-        else -> "UTM-004 · ${e.message ?: "Request failed"}"
+        is IOException -> "UTM-004 · ${e.message ?: "Network request failed"}"
+        is JSONException -> "UTM-003 · ${e.message ?: "Invalid server response"}"
+        else -> "UTM-099 · ${e.javaClass.simpleName}: ${e.message ?: "Unexpected error"}"
     }
 }
