@@ -395,10 +395,15 @@ fun SidebarContent(
                 val isUnavail = profile.id in unavailableIds
                 var accMenu by remember { mutableStateOf(false) }
 
+                val accentColor = remember(profile.accent) {
+                    profile.accent?.trim()?.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }?.let { hex ->
+                        runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = extra.surfaceRaised,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, extra.border.copy(alpha = 0.75f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor?.copy(alpha = 0.65f) ?: extra.border.copy(alpha = 0.75f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -494,6 +499,15 @@ fun SidebarContent(
                                         Text("${w.remaining}%", style = MaterialTheme.typography.labelSmall, color = extra.subtleText)
                                     }
                                 }
+                            }
+                        } else if (usage?.issue != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { scope.launch { repo.refreshUsage(profile.id, true) } }.padding(horizontal = 14.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(usage.detail ?: usage.issue, style = MaterialTheme.typography.labelSmall, color = extra.warnAccent, maxLines = 2, modifier = Modifier.weight(1f))
+                                Icon(Icons.Rounded.Refresh, t(2034), tint = extra.warnAccent, modifier = Modifier.size(14.dp))
                             }
                         }
 
@@ -686,7 +700,7 @@ fun SidebarContent(
                             repo.refreshState()
                         }
                     }, modifier = Modifier.fillMaxWidth()) {
-                        Text(op.optString("oldName", op.optString("id")))
+                        Text(t(40, "name" to op.optString("oldName", op.optString("id"))))
                     }
                 }
             }

@@ -163,11 +163,21 @@ data class ChatFileRef(
 data class ChatMessage(
     val id: String,
     val role: String,
+    val kind: String = "",
+    val title: String = "",
     val text: String = "",
+    val status: String = "",
+    val warning: Boolean = false,
     val final: Boolean = false,
     val sentAt: Long? = null,
     val durationMs: Long? = null,
     val turnId: String? = null,
+    val turnOutcome: String? = null,
+    val acpMessageId: String? = null,
+    val editTurn: Boolean = false,
+    val autoReviewDecision: String? = null,
+    val autoReviewReason: String? = null,
+    val skills: List<String> = emptyList(),
     val files: List<ChatFileRef> = emptyList(),
     val raw: JSONObject = JSONObject(),
 )
@@ -469,25 +479,38 @@ object JsonParsers {
         availableResets = if (o.has("availableResets") && !o.isNull("availableResets")) o.optInt("availableResets") else null,
     )
 
-    fun parseChatMessage(o: JSONObject) = ChatMessage(
-        id = o.optString("id"),
-        role = o.optString("role"),
-        text = o.optString("text"),
-        final = o.optBoolean("final"),
-        sentAt = if (o.has("sentAt") && !o.isNull("sentAt")) o.optLong("sentAt") else null,
-        durationMs = if (o.has("durationMs") && !o.isNull("durationMs")) o.optLong("durationMs") else null,
-        turnId = o.optStringOrNull("turnId"),
-        files = o.optJSONArray("files").toObjectList().map {
-            ChatFileRef(
-                name = it.optString("name"),
-                kind = it.optString("kind"),
-                mime = it.optString("mime"),
-                url = it.optString("url"),
-                range = it.optString("range"),
-            )
-        },
-        raw = o,
-    )
+    fun parseChatMessage(o: JSONObject): ChatMessage {
+        val review = o.optJSONObject("autoReview")
+        return ChatMessage(
+            id = o.optString("id"),
+            role = o.optString("role"),
+            kind = o.optString("kind"),
+            title = o.optString("title"),
+            text = o.optString("text"),
+            status = o.optString("status"),
+            warning = o.optBoolean("warning"),
+            final = o.optBoolean("final"),
+            sentAt = if (o.has("sentAt") && !o.isNull("sentAt")) o.optLong("sentAt") else null,
+            durationMs = if (o.has("durationMs") && !o.isNull("durationMs")) o.optLong("durationMs") else null,
+            turnId = o.optStringOrNull("turnId"),
+            turnOutcome = o.optStringOrNull("turnOutcome"),
+            acpMessageId = o.optStringOrNull("acpMessageId"),
+            editTurn = o.optBoolean("editTurn"),
+            autoReviewDecision = review?.optStringOrNull("decision"),
+            autoReviewReason = review?.optStringOrNull("reason"),
+            skills = o.optJSONArray("skills").toStringList(),
+            files = o.optJSONArray("files").toObjectList().map {
+                ChatFileRef(
+                    name = it.optString("name"),
+                    kind = it.optString("kind"),
+                    mime = it.optString("mime"),
+                    url = it.optString("url"),
+                    range = it.optString("range"),
+                )
+            },
+            raw = o,
+        )
+    }
 
     fun parseChatPacket(o: JSONObject): ChatPacket {
         val settingsObj = o.optJSONObject("settings")

@@ -267,6 +267,7 @@ fun BotsScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boolean
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { taskText = ""; showTaskDialog = true }) { Text(t(2045)) }
                         OutlinedButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "test").put("id", botId)) }; loadBot(botId) } }) { Text(t(2037)) }
+                        OutlinedButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "check").put("id", botId)) }; loadBot(botId) } }) { Text(t(612)) }
                         OutlinedButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "clear").put("id", botId)) }; loadBot(botId) } }) { Text(t(2036)) }
                         OutlinedButton(onClick = { loadBot(botId) }) { Icon(Icons.Rounded.Refresh, t(2034), modifier = Modifier.size(15.dp)) }
                     }
@@ -531,6 +532,8 @@ fun ProxyScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boolea
     var pName by remember { mutableStateOf("") }
     var pLink by remember { mutableStateOf("") }
     var pJson by remember { mutableStateOf("") }
+    var pProtocol by remember { mutableStateOf("vless") }
+    var pUuid by remember { mutableStateOf("") }
     var pAddress by remember { mutableStateOf("") }
     var pPort by remember { mutableStateOf("443") }
     var pUser by remember { mutableStateOf("") }
@@ -677,12 +680,26 @@ fun ProxyScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boolea
                     if (pType == "xray") {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(selected = pMode == "link", onClick = { pMode = "link" }, label = { Text(t(1013)) })
+                            FilterChip(selected = pMode == "manual", onClick = { pMode = "manual" }, label = { Text(t(1014)) })
                             FilterChip(selected = pMode == "json", onClick = { pMode = "json" }, label = { Text(t(1015)) })
                         }
-                        if (pMode == "link") {
-                            OutlinedTextField(value = pLink, onValueChange = { pLink = it }, label = { Text(t(1017)) }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                        } else {
-                            OutlinedTextField(value = pJson, onValueChange = { pJson = it }, label = { Text(t(1018)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                        when (pMode) {
+                            "link" -> OutlinedTextField(value = pLink, onValueChange = { pLink = it }, label = { Text(t(1017)) }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            "manual" -> {
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "shadowsocks" to "SS").forEach { (k, l) ->
+                                        FilterChip(selected = pProtocol == k, onClick = { pProtocol = k }, label = { Text(l) })
+                                    }
+                                }
+                                OutlinedTextField(value = pAddress, onValueChange = { pAddress = it }, label = { Text(t(1020)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = pPort, onValueChange = { pPort = it.filter(Char::isDigit) }, label = { Text(t(1021)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                if (pProtocol == "vless" || pProtocol == "vmess") {
+                                    OutlinedTextField(value = pUuid, onValueChange = { pUuid = it }, label = { Text("UUID") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    OutlinedTextField(value = pPass, onValueChange = { pPass = it }, label = { Text(t(1023)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                            else -> OutlinedTextField(value = pJson, onValueChange = { pJson = it }, label = { Text(t(1018)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
                         }
                     } else {
                         OutlinedTextField(value = pAddress, onValueChange = { pAddress = it }, label = { Text(t(1020)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -696,7 +713,14 @@ fun ProxyScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boolea
                 Button(enabled = pName.isNotBlank(), onClick = {
                     val prof = JSONObject().put("name", pName.trim())
                     if (pType == "xray") {
-                        if (pMode == "link") prof.put("link", pLink.trim()) else prof.put("json", pJson.trim())
+                        when (pMode) {
+                            "link" -> prof.put("link", pLink.trim())
+                            "manual" -> {
+                                prof.put("protocol", pProtocol).put("address", pAddress.trim()).put("port", pPort.toIntOrNull() ?: 443)
+                                if (pProtocol == "vless" || pProtocol == "vmess") prof.put("uuid", pUuid.trim()) else prof.put("password", pPass)
+                            }
+                            else -> prof.put("json", pJson.trim())
+                        }
                     } else {
                         prof.put("protocol", pType).put("address", pAddress.trim()).put("port", pPort.toIntOrNull() ?: 1080)
                             .put("username", pUser.trim()).put("password", pPass)
@@ -719,7 +743,7 @@ fun ProxyScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boolea
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = subName, onValueChange = { subName = it }, label = { Text(t(823)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = subUrl, onValueChange = { subUrl = it }, placeholder = { Text("https://…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = subHours, onValueChange = { subHours = it.filter(Char::isDigit) }, label = { Text("Hours") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subHours, onValueChange = { subHours = it.filter(Char::isDigit) }, label = { Text(t(1021)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {

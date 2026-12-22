@@ -694,6 +694,14 @@ fun SecurityScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boo
                 OutlinedButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "security/log", tok, JSONObject().put("action", "read")) }; repo.refreshState(); reload() } }) { Text(t(2035)) }
                 OutlinedButton(onClick = { confirmClear = true }) { Text(t(2036)) }
             }
+            OutlinedTextField(
+                value = filterTool,
+                onValueChange = { filterTool = it },
+                placeholder = { Text(t(1234)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = { IconButton(onClick = ::reload) { Icon(Icons.Rounded.Refresh, t(2034), modifier = Modifier.size(16.dp)) } },
+            )
             if (logEntries.isEmpty()) Text(t(2028), color = extra.subtleText, style = MaterialTheme.typography.bodySmall)
             logEntries.take(50).forEach { e ->
                 Text(
@@ -1069,9 +1077,9 @@ fun AccountsScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boo
                             val sid = loginSessionId ?: ls?.optString("id").orEmpty()
                             val submitted = loginCodeInput.trim()
                             loginCodeInput = ""
-                            scope.launch {
-                                repo.runAuthed { b, tok -> repo.api.post(b, "sessions/login-code", tok, JSONObject().put("id", sid).put("code", submitted)) }
-                            }
+                            val ep = if (submitted.startsWith("http://") || submitted.startsWith("https://")) "sessions/oauth" else "sessions/login-code"
+                            val payload = if (ep == "sessions/oauth") JSONObject().put("id", sid).put("callback", submitted) else JSONObject().put("id", sid).put("code", submitted)
+                            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, ep, tok, payload) } }
                         }, modifier = Modifier.fillMaxWidth()) { Text(t(251)) }
                     }
                 }
@@ -1094,11 +1102,25 @@ fun AccountsScreen(state: AppUiState, repo: UtaruRepository, showBackButton: Boo
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = {
                             scope.launch {
+                                repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "compact")) }
+                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "list")) }
+                                storageItems = res?.optJSONArray("items").toObjectList()
+                            }
+                        }) { Text("Compact") }
+                        OutlinedButton(onClick = {
+                            scope.launch {
                                 repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "clean")) }
                                 val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "list")) }
                                 storageItems = res?.optJSONArray("items").toObjectList()
                             }
                         }) { Text(t(2036)) }
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "undo")) }
+                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "list")) }
+                                storageItems = res?.optJSONArray("items").toObjectList()
+                            }
+                        }) { Text(t(2042)) }
                         OutlinedButton(onClick = {
                             scope.launch {
                                 repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, JSONObject().put("profile", pid).put("action", "delete-backups")) }
