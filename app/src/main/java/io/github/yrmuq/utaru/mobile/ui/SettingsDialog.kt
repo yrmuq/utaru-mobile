@@ -319,7 +319,7 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
                     context = context,
                     label = "utaru-dev-metrics",
                     text = metrics.toExportJson(),
-                    toast = if (isRu) "Dev-значения скопированы в буфер" else "Dev values copied to clipboard",
+                    copiedToast = if (isRu) "Dev-значения скопированы в буфер" else "Dev values copied to clipboard",
                 )
             },
             modifier = Modifier.weight(1f),
