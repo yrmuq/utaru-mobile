@@ -364,6 +364,14 @@ private fun UtaruWorkspaceShell(
                 activeChatProfile = activeChatProfile,
                 activeProjectName = activeChatScope?.projectName,
                 activeChatReadOnly = activeChatReadOnly,
+                onOpenChatHome = {
+                    if (!wide) {
+                        sidebarOpen = true
+                    } else {
+                        workspaceView = WorkspaceView.CHAT
+                        repo.closeChat()
+                    }
+                },
                 onBrandDevTap = { openSettings("dev") },
             )
 

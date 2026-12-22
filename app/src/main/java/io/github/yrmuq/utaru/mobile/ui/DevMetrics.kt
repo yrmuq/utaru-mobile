@@ -32,10 +32,10 @@ data class DevMetrics(
     val sidebarHeaderIcon: Int = 22,
     val sidebarAccountAvatar: Int = 26,
     val sidebarAccountText: Int = 16,
-    val sidebarProjectText: Int = 15,
+    val sidebarProjectText: Int = 17,
     val sidebarChatText: Int = 15,
     val sidebarRowIcon: Int = 20,
-    val sidebarBotAvatar: Int = 34,
+    val sidebarBotAvatar: Int = 48,
     val sidebarBotText: Int = 15,
     val sidebarFooterText: Int = 14,
     // Chat
@@ -164,7 +164,7 @@ data class DevMetrics(
             DevMetricDef("sidebarProjectText", "Боковая панель", "Sidebar", "Название проекта", "Project title", "sp", Defaults.sidebarProjectText, 11, 24) { it.sidebarProjectText },
             DevMetricDef("sidebarChatText", "Боковая панель", "Sidebar", "Название чата в списке", "Chat row title", "sp", Defaults.sidebarChatText, 11, 24) { it.sidebarChatText },
             DevMetricDef("sidebarRowIcon", "Боковая панель", "Sidebar", "Значки в строках дерева", "Tree row icons", "dp", Defaults.sidebarRowIcon, 12, 32) { it.sidebarRowIcon },
-            DevMetricDef("sidebarBotAvatar", "Боковая панель", "Sidebar", "Портрет бота в списке", "Bot portrait", "dp", Defaults.sidebarBotAvatar, 20, 64) { it.sidebarBotAvatar },
+            DevMetricDef("sidebarBotAvatar", "Боковая панель", "Sidebar", "Портрет бота в списке", "Bot portrait", "dp", Defaults.sidebarBotAvatar, 24, 72) { it.sidebarBotAvatar },
             DevMetricDef("sidebarBotText", "Боковая панель", "Sidebar", "Название бота", "Bot name", "sp", Defaults.sidebarBotText, 11, 24) { it.sidebarBotText },
             DevMetricDef("sidebarFooterText", "Боковая панель", "Sidebar", "Подвал (Настройки и версии CLI)", "Footer (Settings & CLI versions)", "sp", Defaults.sidebarFooterText, 10, 22) { it.sidebarFooterText },
 

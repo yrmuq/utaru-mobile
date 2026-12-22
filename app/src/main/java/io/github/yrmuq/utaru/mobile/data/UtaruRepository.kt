@@ -104,8 +104,8 @@ class UtaruRepository(
             activeServer = store.activeServer(),
             unlocked = !store.biometricLock,
             language = store.language,
-            theme = store.theme,
-            syncDeviceTheme = store.syncDeviceTheme,
+            theme = if (store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true)) "auto" else store.theme,
+            syncDeviceTheme = store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true),
             materialYou = store.materialYou,
             chatFont = store.chatFont,
             chatFontSize = store.chatFontSize,
@@ -214,10 +214,11 @@ class UtaruRepository(
     }
 
     fun updateTheme(pref: String, syncServer: Boolean = true) {
-        store.theme = pref
-        if (store.syncDeviceTheme) store.syncDeviceTheme = false
-        _ui.update { it.copy(theme = pref, syncDeviceTheme = false) }
-        if (syncServer && _ui.value.authenticated) {
+        val isAuto = pref.equals("auto", ignoreCase = true)
+        store.theme = if (isAuto) "auto" else pref
+        store.syncDeviceTheme = isAuto
+        _ui.update { it.copy(theme = store.theme, syncDeviceTheme = isAuto) }
+        if (!isAuto && syncServer && _ui.value.authenticated) {
             scope.launch {
                 runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatTheme", pref)) }
             }
@@ -226,7 +227,14 @@ class UtaruRepository(
 
     fun updateSyncDeviceTheme(enabled: Boolean) {
         store.syncDeviceTheme = enabled
-        _ui.update { it.copy(syncDeviceTheme = enabled) }
+        if (enabled) {
+            store.theme = "auto"
+            _ui.update { it.copy(syncDeviceTheme = true, theme = "auto") }
+        } else {
+            val fallback = if (store.theme.equals("auto", ignoreCase = true)) "dark" else store.theme
+            store.theme = fallback
+            _ui.update { it.copy(syncDeviceTheme = false, theme = fallback) }
+        }
     }
 
     fun updateMaterialYou(enabled: Boolean) {
@@ -580,9 +588,12 @@ class UtaruRepository(
         val serverTheme = (snap.preferences["chatTheme"] as? String)?.takeIf { it.isNotBlank() }
         val serverBotLayout = (snap.preferences["botLayout"] as? String)?.takeIf { it in setOf("horizontal", "vertical") }
 
+        val followDeviceTheme = store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true)
         if (serverShowAll != null) store.showAllChats = serverShowAll
         if (serverDensity != null) store.chatDensity = serverDensity
-        if (serverTheme != null && serverTheme != "auto") store.theme = serverTheme
+        if (!followDeviceTheme && serverTheme != null && !serverTheme.equals("auto", ignoreCase = true)) {
+            store.theme = serverTheme
+        }
         if (serverBotLayout != null) store.botLayout = serverBotLayout
 
         _ui.update {
@@ -591,7 +602,8 @@ class UtaruRepository(
                 offlineMode = false,
                 showAllChats = serverShowAll ?: it.showAllChats,
                 density = serverDensity ?: it.density,
-                theme = serverTheme ?: it.theme,
+                theme = if (followDeviceTheme) "auto" else (serverTheme ?: it.theme),
+                syncDeviceTheme = followDeviceTheme,
                 botLayout = serverBotLayout ?: it.botLayout,
             )
         }

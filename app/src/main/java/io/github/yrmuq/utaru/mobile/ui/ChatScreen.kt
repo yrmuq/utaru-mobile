@@ -487,16 +487,25 @@ fun ChatScreen(
         }
     }
 
-    // 3) When the keyboard opens while at the bottom, keep the chat and latest statuses lifted above IME
+    // 3) When the keyboard opens while at the bottom, keep the chat lifted above IME without snapping back on user scroll
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
     var stickToBottomOnIme by remember(chatScopeKey) { mutableStateOf(true) }
-    LaunchedEffect(isNearBottom, imeBottomPx) {
+    LaunchedEffect(isNearBottom, listState.isScrollInProgress) {
         if (imeBottomPx == 0) {
             stickToBottomOnIme = isNearBottom
-        } else if (stickToBottomOnIme && timeline.isNotEmpty()) {
-            listState.scrollToItem(bottomSentinelIndex)
+        } else if (listState.isScrollInProgress && !isNearBottom) {
+            stickToBottomOnIme = false
         }
+    }
+    LaunchedEffect(imeBottomPx) {
+        if (imeBottomPx > prevImeBottomPx && stickToBottomOnIme && timeline.isNotEmpty()) {
+            listState.scrollToItem(bottomSentinelIndex)
+        } else if (imeBottomPx == 0) {
+            stickToBottomOnIme = isNearBottom
+        }
+        prevImeBottomPx = imeBottomPx
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->

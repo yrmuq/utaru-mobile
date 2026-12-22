@@ -86,6 +86,7 @@ import kotlin.math.hypot
 
 enum class SidebarMode { CHATS, PROJECTS }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SidebarContent(
     state: AppUiState,
@@ -126,8 +127,8 @@ fun SidebarContent(
 
     val sidebarListState = rememberLazyListState()
     var pullDownAccumPx by remember { mutableFloatStateOf(0f) }
-    val pullOpenThresholdPx = with(density) { 36.dp.toPx() }
-    val pullCloseThresholdPx = with(density) { 40.dp.toPx() }
+    val pullOpenThresholdPx = with(density) { 110.dp.toPx() }
+    val pullCloseThresholdPx = with(density) { 96.dp.toPx() }
 
     val pullSearchConnection = remember(mode, showSearch, pullOpenThresholdPx) {
         object : NestedScrollConnection {
@@ -526,19 +527,20 @@ fun SidebarContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                UtaruIconBtn(onClick = { toggleAccount(profile.id) }, size = (m.sidebarRowIcon + 12).dp) {
-                                    UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
-                                }
                                 Box(modifier = Modifier.weight(1f)) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(6.dp))
-                                            .clickable { showAccMenu = true }
-                                            .padding(vertical = 4.dp),
+                                            .combinedClickable(
+                                                onClick = { toggleAccount(profile.id) },
+                                                onLongClick = { showAccMenu = true },
+                                            )
+                                            .padding(vertical = 4.dp, horizontal = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
+                                        UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
                                         UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = m.sidebarAccountAvatar.dp)
                                         Text(
                                             text = profile.label,
@@ -547,6 +549,7 @@ fun SidebarContent(
                                             color = sbInk.fg,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
                                         )
                                         if (profile.deleting) {
                                             Text(t(78), style = MaterialTheme.typography.labelSmall, color = p.warning)
@@ -626,6 +629,12 @@ fun SidebarContent(
                                         Text(t(37), style = MaterialTheme.typography.labelMedium)
                                     }
                                 } else {
+                                    UsageQuotaWidget(
+                                        profile = profile,
+                                        usage = state.usages[profile.id],
+                                        repo = repo,
+                                        surfaceColor = p.sidebar,
+                                    )
                                     UtaruIconBtn(
                                         onClick = { newProjectName = ""; newProjectTarget = profile.id to null },
                                         size = (m.sidebarRowIcon + 14).dp,
@@ -701,15 +710,20 @@ fun SidebarContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                UtaruIconBtn(onClick = { toggleList(list.id) }, size = 22.dp) {
-                                    UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
-                                }
                                 Box(modifier = Modifier.weight(1f)) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { showListMenu = true }.padding(vertical = 2.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .combinedClickable(
+                                                onClick = { toggleList(list.id) },
+                                                onLongClick = { showListMenu = true },
+                                            )
+                                            .padding(vertical = 4.dp, horizontal = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
+                                        UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
                                         Box(
                                             modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(p.selected),
                                             contentAlignment = Alignment.Center,
@@ -1088,7 +1102,7 @@ private fun SidebarBotsBlock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    UtaruBotAvatar(bot.avatar, size = (m.sidebarBotAvatar - 4).coerceAtLeast(20).dp)
+                    UtaruBotAvatar(bot.avatar, size = (m.sidebarBotAvatar - 14).coerceAtLeast(24).dp)
                     Text(
                         text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
                         fontSize = m.sidebarBotText.sp,
@@ -1152,6 +1166,7 @@ private fun SidebarBotsBlock(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidebarProjectBlock(
     project: ProjectItem,
@@ -1207,15 +1222,20 @@ private fun SidebarProjectBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            UtaruIconBtn(onClick = onToggleProject, size = (m.sidebarRowIcon + 12).dp) {
-                UtaruTreeCaret(expanded = expanded, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
-            }
             Box(modifier = Modifier.weight(1f)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { showProjMenu = true }.padding(vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            onClick = onToggleProject,
+                            onLongClick = { showProjMenu = true },
+                        )
+                        .padding(vertical = 5.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    UtaruTreeCaret(expanded = expanded, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
                     Text(
                         text = project.name,
                         fontSize = m.sidebarProjectText.sp,
@@ -1256,7 +1276,7 @@ private fun SidebarProjectBlock(
 
         if (expanded) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 1.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 30.dp, top = 1.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 liveSessions.forEach { sess ->
@@ -1389,7 +1409,9 @@ private fun SidebarChatRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            UtaruActivityDot(activity, activeColor = fg, mutedColor = muted)
+            if (activity != "idle") {
+                UtaruActivityDot(activity, activeColor = fg, mutedColor = muted)
+            }
             if (isForeign && ownerProfile != null) {
                 UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = (m.sidebarAccountAvatar - 6).coerceAtLeast(16).dp)
             }

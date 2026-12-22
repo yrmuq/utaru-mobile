@@ -7,11 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,14 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -59,10 +55,10 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Persistent Utaru #topbar with brand logo (or active chat avatar + project name inside a chat)
- * and horizontally scrollable #usage-strip of per-account quota cards.
+ * Persistent Utaru #topbar:
+ * - Main screen: brand logo + "Utaru" (5-tap Dev trigger)
+ * - Open chat: clickable account avatar + project name on the left, compact usage widget pinned to the right.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UtaruTopBar(
     state: AppUiState,
@@ -71,21 +67,20 @@ fun UtaruTopBar(
     activeChatProfile: ProfileItem? = null,
     activeProjectName: String? = null,
     activeChatReadOnly: Boolean = false,
+    onOpenChatHome: () -> Unit = {},
     onBrandDevTap: () -> Unit = {},
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
     val headerInk = p.headerInk
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val baseUrl = repo.currentBaseUrl()
 
     var brandTapCount by remember { mutableIntStateOf(0) }
-    var issueDialog by remember { mutableStateOf<Pair<ProfileItem, UsageSnapshot>?>(null) }
-    var resetDialog by remember { mutableStateOf<Pair<ProfileItem, UsageSnapshot>?>(null) }
-    var resetPendingKey by remember { mutableStateOf<String?>(null) }
-    var resetBusy by remember { mutableStateOf(false) }
+    val inOpenChat = !activeProjectName.isNullOrBlank()
+    val focusedProfile = if (inOpenChat && focusedProfileId != null) {
+        state.state.profiles.firstOrNull { it.id == focusedProfileId && it.signedIn }
+    } else null
 
     Column(
         modifier = Modifier
@@ -97,18 +92,20 @@ fun UtaruTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(m.topBarHeight.dp)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val inOpenChat = !activeProjectName.isNullOrBlank()
-
             if (inOpenChat) {
-                // Active chat identity: account avatar + project name (replaces Utaru logo)
+                // Active chat identity: clickable account avatar + project name returns to main screen
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.widthIn(max = 180.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenChatHome)
+                        .padding(vertical = 3.dp, horizontal = 2.dp),
                 ) {
                     if (activeChatProfile != null) {
                         UtaruAccountAvatar(
@@ -125,13 +122,24 @@ fun UtaruTopBar(
                         color = headerInk.fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (activeChatReadOnly) {
                         Text(t(31), style = MaterialTheme.typography.labelSmall, color = headerInk.muted)
                     }
                 }
+
+                // Right-aligned compact usage widget for the open chat's account
+                if (focusedProfile != null) {
+                    UsageQuotaWidget(
+                        profile = focusedProfile,
+                        usage = state.usages[focusedProfile.id],
+                        repo = repo,
+                        surfaceColor = p.header,
+                    )
+                }
             } else {
-                // Brand logo + Utaru
+                // Brand logo + Utaru on main screen (usage widgets live in each account row)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -155,168 +163,205 @@ fun UtaruTopBar(
                         color = headerInk.fg,
                     )
                 }
+                Spacer(Modifier.weight(1f))
             }
+        }
+        UtaruDivider()
+    }
+}
 
-            // #usage-strip (inside an active chat, show only that chat's account limits without avatar)
-            val signedInProfiles = state.state.profiles.filter {
-                it.signedIn && (focusedProfileId == null || it.id == focusedProfileId)
+/**
+ * Compact quota widget shared between open-chat TopBar and main-screen account rows:
+ * - No avatar, no account name, no refresh icon (tapping refreshes; long-press Codex opens reset dialog).
+ * - Single window (e.g. weekly only): `% + countdown` above bar.
+ * - Two windows (5h + weekly): 2 stacked rows (5h on top, weekly on bottom) with `[bar] % countdown`.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun UsageQuotaWidget(
+    profile: ProfileItem,
+    usage: UsageSnapshot?,
+    repo: UtaruRepository,
+    surfaceColor: Color = LocalUtaruColors.current.header,
+    modifier: Modifier = Modifier,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
+    val ink = p.inkFor(surfaceColor)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var issueDialog by remember { mutableStateOf(false) }
+    var resetDialog by remember { mutableStateOf(false) }
+    var resetPendingKey by remember { mutableStateOf<String?>(null) }
+    var resetBusy by remember { mutableStateOf(false) }
+
+    val sortedWindows = remember(usage?.windows) {
+        val ws = usage?.windows.orEmpty()
+        ws.sortedBy { w ->
+            val l = w.label.trim().lowercase()
+            when {
+                l.endsWith("h") || l.endsWith("m") -> 0
+                l.endsWith("w") || l.endsWith("d") || l == "weekly" -> 1
+                else -> 2
             }
-            if (signedInProfiles.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    signedInProfiles.forEach { profile ->
-                        val usage = state.usages[profile.id]
-                        val providerColor = resolveAccountAccent(profile.accent, profile.provider)
-                        val isStale = usage?.stale == true
+        }
+    }
+
+    if (usage == null || (sortedWindows.isEmpty() && !usage.unavailable && usage.issue.isNullOrBlank())) {
+        return
+    }
+
+    val providerColor = resolveAccountAccent(profile.accent, profile.provider)
+    val isStale = usage.stale
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(surfaceColor)
+            .drawBehind {
+                val strokeW = 1.dp.toPx()
+                val sideW = 2.dp.toPx()
+                val effect = if (isStale) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
+                drawRoundRect(
+                    color = p.border,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                    style = Stroke(width = strokeW, pathEffect = effect),
+                )
+                drawLine(providerColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+                drawLine(providerColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+            }
+            .combinedClickable(
+                onClick = { scope.launch { repo.refreshUsage(profile.id, force = true) } },
+                onLongClick = {
+                    if (profile.provider == "codex") {
+                        resetPendingKey = UUID.randomUUID().toString()
+                        resetDialog = true
+                    }
+                },
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when {
+            sortedWindows.size >= 2 -> {
+                // Two stacked rows: 5h on top, weekly on bottom; bar on left, % + countdown on right
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    sortedWindows.take(2).forEach { w ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .widthIn(min = if (inOpenChat) 124.dp else 156.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(p.header)
-                                .drawBehind {
-                                    // Top/bottom 1dp border (dashed if stale) + 2dp left/right provider stripe
-                                    val strokeW = 1.dp.toPx()
-                                    val sideW = 2.dp.toPx()
-                                    val effect = if (isStale) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
-                                    drawRoundRect(
-                                        color = p.border,
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
-                                        style = Stroke(width = strokeW, pathEffect = effect),
-                                    )
-                                    drawLine(providerColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
-                                    drawLine(providerColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
-                                }
-                                .combinedClickable(
-                                    onClick = { scope.launch { repo.refreshUsage(profile.id, force = true) } },
-                                    onLongClick = {
-                                        if (profile.provider == "codex" && usage != null) {
-                                            resetPendingKey = UUID.randomUUID().toString()
-                                            resetDialog = profile to usage
-                                        }
-                                    },
-                                )
-                                .padding(horizontal = 9.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(2.5.dp))
+                                    .background(p.buttons),
                             ) {
-                                if (!inOpenChat) {
-                                    UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = m.topBarQuotaAvatar.dp)
-                                }
-                                Text(
-                                    text = profile.label,
-                                    fontSize = m.topBarQuotaName.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = headerInk.fg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 96.dp),
-                                )
-                            }
-
-                            if (usage != null && usage.windows.isNotEmpty()) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    usage.windows.forEach { w ->
-                                        Column(
-                                            modifier = Modifier.widthIn(min = 52.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    text = localizeWindowLabel(w.label, t),
-                                                    fontSize = m.topBarQuotaText.sp,
-                                                    color = headerInk.muted,
-                                                    lineHeight = (m.topBarQuotaText + 2).sp,
-                                                )
-                                                Text(
-                                                    text = "${w.remaining}%",
-                                                    fontSize = m.topBarQuotaText.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = headerInk.fg,
-                                                    lineHeight = (m.topBarQuotaText + 2).sp,
-                                                )
-                                                w.resetAt?.let { ra ->
-                                                    if (ra > System.currentTimeMillis()) {
-                                                        Text(
-                                                            text = t.formatResetCountdown(ra),
-                                                            fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
-                                                            color = headerInk.muted,
-                                                            lineHeight = (m.topBarQuotaText + 1).sp,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(56.dp)
-                                                    .height(4.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(p.buttons),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxHeight()
-                                                        .fillMaxWidth((w.remaining / 100f).coerceIn(0f, 1f))
-                                                        .background(providerColor),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (usage?.unavailable == true) {
-                                Text(t(52), fontSize = m.topBarQuotaText.sp, color = headerInk.muted)
-                            }
-
-                            if (!usage?.issue.isNullOrBlank()) {
-                                val sevColor = if (usage?.stale == true) p.warning else p.error
                                 Box(
                                     modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .border(1.dp, sevColor, CircleShape)
-                                        .clickable { issueDialog = profile to usage!! },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("!", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sevColor)
-                                }
-                            } else {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = t(54),
-                                    tint = headerInk.muted,
-                                    modifier = Modifier.size(14.dp),
+                                        .fillMaxHeight()
+                                        .fillMaxWidth((w.remaining / 100f).coerceIn(0f, 1f))
+                                        .background(providerColor),
                                 )
+                            }
+                            Text(
+                                text = "${w.remaining}%",
+                                fontSize = m.topBarQuotaText.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ink.fg,
+                                lineHeight = (m.topBarQuotaText + 1).sp,
+                                maxLines = 1,
+                            )
+                            w.resetAt?.let { ra ->
+                                if (ra > System.currentTimeMillis()) {
+                                    Text(
+                                        text = t.formatResetCountdown(ra),
+                                        fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
+                                        color = ink.muted,
+                                        lineHeight = (m.topBarQuotaText + 1).sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+
+            sortedWindows.size == 1 -> {
+                // Single window (no 5h): % + countdown above bar
+                val w = sortedWindows.first()
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${w.remaining}%",
+                            fontSize = m.topBarQuotaText.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ink.fg,
+                            lineHeight = (m.topBarQuotaText + 1).sp,
+                            maxLines = 1,
+                        )
+                        w.resetAt?.let { ra ->
+                            if (ra > System.currentTimeMillis()) {
+                                Text(
+                                    text = t.formatResetCountdown(ra),
+                                    fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
+                                    color = ink.muted,
+                                    lineHeight = (m.topBarQuotaText + 1).sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(68.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(2.5.dp))
+                            .background(p.buttons),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth((w.remaining / 100f).coerceIn(0f, 1f))
+                                .background(providerColor),
+                        )
+                    }
+                }
+            }
+
+            usage.unavailable -> {
+                Text(t(52), fontSize = m.topBarQuotaText.sp, color = ink.muted)
+            }
         }
-        UtaruDivider()
+
+        if (!usage.issue.isNullOrBlank()) {
+            val sevColor = if (usage.stale) p.warning else p.error
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, sevColor, CircleShape)
+                    .clickable { issueDialog = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("!", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sevColor)
+            }
+        }
     }
 
     // #usage-issue-popover dialog
-    issueDialog?.let { (profile, usage) ->
+    if (issueDialog) {
         val winInk = p.windowInk
         AlertDialog(
-            onDismissRequest = { issueDialog = null },
+            onDismissRequest = { issueDialog = false },
             containerColor = p.windows,
             titleContentColor = winInk.fg,
             textContentColor = winInk.fg,
@@ -339,22 +384,22 @@ fun UtaruTopBar(
             },
             confirmButton = {
                 UtaruActionButton(onClick = {
-                    issueDialog = null
+                    issueDialog = false
                     scope.launch { repo.refreshUsage(profile.id, force = true) }
                 }) { Text(t(54), style = MaterialTheme.typography.bodySmall) }
             },
             dismissButton = {
-                UtaruActionButton(onClick = { issueDialog = null }) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(onClick = { issueDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
             },
         )
     }
 
     // Codex usage reset redemption dialog (with explicit confirmation + persisted idempotency key)
-    resetDialog?.let { (profile, usage) ->
+    if (resetDialog) {
         val winInk = p.windowInk
         val resets = usage.availableResets ?: 0
         AlertDialog(
-            onDismissRequest = { if (!resetBusy) resetDialog = null },
+            onDismissRequest = { if (!resetBusy) resetDialog = false },
             containerColor = p.windows,
             titleContentColor = winInk.fg,
             textContentColor = winInk.fg,
@@ -390,7 +435,7 @@ fun UtaruTopBar(
                                     }
                                     repo.setNotice(msg)
                                     repo.refreshUsage(profile.id, force = true)
-                                    resetDialog = null
+                                    resetDialog = false
                                 } else {
                                     repo.setNotice(t(282))
                                 }
@@ -400,24 +445,10 @@ fun UtaruTopBar(
                 }
             },
             dismissButton = {
-                UtaruActionButton(enabled = !resetBusy, onClick = { resetDialog = null }) {
+                UtaruActionButton(enabled = !resetBusy, onClick = { resetDialog = false }) {
                     Text(t(12), style = MaterialTheme.typography.bodySmall)
                 }
             },
         )
     }
-}
-
-private fun localizeWindowLabel(raw: String, t: io.github.yrmuq.utaru.mobile.data.I18n): String {
-    val clean = raw.trim().lowercase()
-    val hMatch = Regex("^(\\d+)h$").matchEntire(clean)
-    if (hMatch != null) return t(382, "count" to hMatch.groupValues[1])
-    val dMatch = Regex("^(\\d+)d$").matchEntire(clean)
-    if (dMatch != null) {
-        val d = dMatch.groupValues[1].toIntOrNull() ?: 0
-        return if (d == 7) t(383, "count" to 1) else t(394, "count" to d)
-    }
-    val wMatch = Regex("^(\\d+)w$").matchEntire(clean)
-    if (wMatch != null) return t(383, "count" to wMatch.groupValues[1])
-    return raw
 }

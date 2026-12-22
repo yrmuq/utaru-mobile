@@ -992,9 +992,10 @@ private fun SettingsMainTab(
 
     // 6. Theme (t(3)): built-in + custom server INI themes + device sync + Material You (Android 12+)
     val isRu = t.code == "ru"
+    val isSystemTheme = state.syncDeviceTheme || state.theme.equals("auto", ignoreCase = true)
     SettingsCheckboxRow(
         label = if (isRu) "Синхронизировать тему с устройством" else "Sync theme with device",
-        checked = state.syncDeviceTheme,
+        checked = isSystemTheme,
         onCheckedChange = { repo.updateSyncDeviceTheme(it) },
     )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1007,7 +1008,7 @@ private fun SettingsMainTab(
 
     val builtInThemes = listOf("auto" to t(4), "dark" to t(5), "light" to t(6), "silver" to t(305))
     val customThemes = state.appearance.themes
-    val currentThemeLabel = if (state.syncDeviceTheme) {
+    val currentThemeLabel = if (isSystemTheme) {
         t(4)
     } else {
         builtInThemes.firstOrNull { it.first == state.theme }?.second
@@ -1043,7 +1044,7 @@ private fun SettingsMainTab(
                 modifier = Modifier.background(p.submenu).widthIn(min = 190.dp),
             ) {
                 builtInThemes.forEach { (id, label) ->
-                    val active = state.theme == id
+                    val active = if (id == "auto") isSystemTheme else (!isSystemTheme && state.theme == id)
                     DropdownMenuItem(
                         text = {
                             Text(

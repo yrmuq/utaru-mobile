@@ -602,14 +602,16 @@ fun UtaruTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val context = LocalContext.current
-    val effectiveTheme = if (syncDeviceTheme) (if (systemDark) "dark" else "light") else themePreference
+    val followDevice = syncDeviceTheme || themePreference.equals("auto", ignoreCase = true)
+    val effectiveTheme = if (followDevice) (if (systemDark) "dark" else "light") else themePreference
     val basePalette = IniThemeEngine.resolvePalette(effectiveTheme, systemDark, customThemes, builtInThemes)
+    val isDarkResolved = if (followDevice) systemDark else basePalette.isDark
     val useDynamic = materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val dynamicScheme = if (useDynamic) {
-        if (basePalette.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        if (isDarkResolved) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else null
     val palette = if (dynamicScheme != null) {
-        IniThemeEngine.fromDynamicColorScheme(dynamicScheme, basePalette.isDark)
+        IniThemeEngine.fromDynamicColorScheme(dynamicScheme, isDarkResolved)
     } else {
         basePalette
     }
