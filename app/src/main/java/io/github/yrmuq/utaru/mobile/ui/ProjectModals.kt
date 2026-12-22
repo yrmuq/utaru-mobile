@@ -468,7 +468,7 @@ fun ProjectSettingsDialog(
                                 subtitle = t(1407),
                                 subtitleWarn = skillsWrite,
                                 checked = skillsWrite,
-                                onToggle = { skillsWrite = it },
+                                onCheckedChange = { skillsWrite = it },
                             )
                             UtaruDivider()
                             val skillsArr = catalog?.optJSONArray("skills").toObjectList()
@@ -500,7 +500,7 @@ fun ProjectSettingsDialog(
                                 subtitle = t(1409),
                                 subtitleWarn = pluginsWrite,
                                 checked = pluginsWrite,
-                                onToggle = { pluginsWrite = it },
+                                onCheckedChange = { pluginsWrite = it },
                             )
                             UtaruDivider()
                             val pluginsArr = catalog?.optJSONArray("plugins").toObjectList()
