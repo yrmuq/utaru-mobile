@@ -1569,7 +1569,7 @@ fun ChatScreen(
     }
 
     // --- Structured Chat Status Dialog (zero raw JSON!) ---
-    if (showStatusDialog) {
+    if (showStatusDialog && active != null) {
         ChatStatusDialog(
             info = statusInfoJson,
             projectName = active.projectName,

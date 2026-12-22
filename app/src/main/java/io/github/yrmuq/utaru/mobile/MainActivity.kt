@@ -14,7 +14,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -297,8 +296,9 @@ private fun UtaruWorkspaceShell(
     var splitRatio by remember { mutableFloatStateOf(repo.store.splitRatio) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
-        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val containerWidth = maxWidth
+        val wide = containerWidth >= 840.dp
+        val maxWidthPx = with(density) { containerWidth.toPx() }
         // On phone start with drawer open when no active chat; on wide start open
         var sidebarOpen by remember(wide) { mutableStateOf(wide || state.activeChat == null) }
 
@@ -494,7 +494,7 @@ private fun UtaruWorkspaceShell(
                     // Phone: Main workspace underneath + slide-over #sidebar drawer with #sidebar-backdrop!
                     mainWorkspaceNode(Modifier.fillMaxSize())
 
-                    AnimatedVisibility(visible = sidebarOpen, enter = fadeIn(), exit = fadeOut()) {
+                    androidx.compose.animation.AnimatedVisibility(visible = sidebarOpen, enter = fadeIn(), exit = fadeOut()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -506,12 +506,12 @@ private fun UtaruWorkspaceShell(
                         )
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = sidebarOpen,
                         enter = slideInHorizontally { -it },
                         exit = slideOutHorizontally { -it },
                     ) {
-                        val drawerWidth = (maxWidth * 0.86f).coerceIn(260.dp, 360.dp)
+                        val drawerWidth = (containerWidth * 0.86f).coerceIn(260.dp, 360.dp)
                         Row(
                             modifier = Modifier
                                 .width(drawerWidth)

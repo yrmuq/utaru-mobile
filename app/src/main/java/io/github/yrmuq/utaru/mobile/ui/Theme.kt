@@ -37,6 +37,7 @@ import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.R
 import org.json.JSONObject
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 @Immutable
 data class SurfaceInk(
@@ -242,9 +243,9 @@ object IniThemeEngine {
     }
 
     fun toHex(color: Color): String {
-        val r = (color.red * 255f).toInt().coerceIn(0, 255)
-        val g = (color.green * 255f).toInt().coerceIn(0, 255)
-        val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+        val r = (color.red * 255f).roundToInt().coerceIn(0, 255)
+        val g = (color.green * 255f).roundToInt().coerceIn(0, 255)
+        val b = (color.blue * 255f).roundToInt().coerceIn(0, 255)
         return "#%02x%02x%02x".format(r, g, b)
     }
 
