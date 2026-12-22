@@ -269,8 +269,18 @@ fun UtaruBotAvatar(
     portrait: Int,
     size: Dp = 31.dp,
     modifier: Modifier = Modifier,
+    circular: Boolean = true,
 ) {
     val idx = portrait.coerceIn(0, 9)
+    if (!circular) {
+        AsyncImage(
+            model = "file:///android_asset/avatars/bots/$idx.webp",
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
+        return
+    }
     val (scale, tx, ty) = when (idx) {
         0 -> Triple(1.09f, 0.02f, -0.06f)
         1 -> Triple(1.08f, 0.01f, -0.05f)

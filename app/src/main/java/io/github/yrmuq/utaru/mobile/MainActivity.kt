@@ -77,6 +77,7 @@ import io.github.yrmuq.utaru.mobile.ui.ProjectDiffDialog
 import io.github.yrmuq.utaru.mobile.ui.SecurityJournalDialog
 import io.github.yrmuq.utaru.mobile.ui.SettingsScreen
 import io.github.yrmuq.utaru.mobile.ui.SidebarContent
+import io.github.yrmuq.utaru.mobile.ui.SidebarCreateAction
 import io.github.yrmuq.utaru.mobile.ui.SidebarMode
 import io.github.yrmuq.utaru.mobile.ui.SplitChatPane
 import io.github.yrmuq.utaru.mobile.ui.ThemeEditorDialog
@@ -282,6 +283,8 @@ private fun UtaruWorkspaceShell(
     val scope = rememberCoroutineScope()
 
     var sidebarMode by remember { mutableStateOf(SidebarMode.CHATS) }
+    var showArchived by remember { mutableStateOf(false) }
+    var pendingCreateAction by remember { mutableStateOf<SidebarCreateAction?>(null) }
     var workspaceView by remember { mutableStateOf(WorkspaceView.CHAT) }
     var selectedBotId by remember { mutableStateOf<String?>(null) }
     var selectedGithubRepo by remember { mutableStateOf<String?>(null) }
@@ -360,6 +363,25 @@ private fun UtaruWorkspaceShell(
             UtaruTopBar(
                 state = state,
                 repo = repo,
+                sidebarMode = sidebarMode,
+                wideLayout = wide,
+                showArchived = showArchived,
+                onModeChange = { nextMode ->
+                    sidebarMode = nextMode
+                    if (nextMode == SidebarMode.PROJECTS) {
+                        workspaceView = WorkspaceView.GITHUB
+                    } else {
+                        if (workspaceView == WorkspaceView.GITHUB) workspaceView = WorkspaceView.CHAT
+                        if (!wide) sidebarOpen = true
+                    }
+                },
+                onToggleArchived = { showArchived = !showArchived },
+                onAddAccount = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.ACCOUNT },
+                onAddProject = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.PROJECT },
+                onAddList = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.LIST },
+                onCreateBot = { showCreateBot = true },
+                onOpenSecurityJournal = { showSecurityJournal = true },
+                onOpenSettings = { tab -> openSettings(tab) },
                 focusedProfileId = focusedQuotaProfileId,
                 activeChatProfile = activeChatProfile,
                 activeProjectName = activeChatScope?.projectName,
@@ -382,16 +404,11 @@ private fun UtaruWorkspaceShell(
                         repo = repo,
                         mode = sidebarMode,
                         wideLayout = wide,
+                        showArchived = showArchived,
+                        pendingCreateAction = pendingCreateAction,
+                        onConsumeCreateAction = { pendingCreateAction = null },
                         selectedBotId = if (workspaceView == WorkspaceView.BOT) selectedBotId else null,
                         selectedGithubRepo = selectedGithubRepo,
-                        onModeChange = { nextMode ->
-                            sidebarMode = nextMode
-                            if (nextMode == SidebarMode.PROJECTS) {
-                                workspaceView = WorkspaceView.GITHUB
-                            } else if (workspaceView == WorkspaceView.GITHUB) {
-                                workspaceView = WorkspaceView.CHAT
-                            }
-                        },
                         onOpenChat = { profId, projName, chatId ->
                             workspaceView = WorkspaceView.CHAT
                             repo.openChat(profId, projName, chatId)
@@ -411,14 +428,12 @@ private fun UtaruWorkspaceShell(
                             workspaceView = WorkspaceView.BOT
                             if (!wide) sidebarOpen = false
                         },
-                        onCreateBot = { showCreateBot = true },
                         onSelectGithubRepo = { r ->
                             selectedGithubRepo = r
                             workspaceView = WorkspaceView.GITHUB
                             if (!wide) sidebarOpen = false
                         },
                         onOpenSettings = { tab -> openSettings(tab) },
-                        onOpenSecurityJournal = { showSecurityJournal = true },
                         onOpenAccountLogin = { loginProfile = it },
                         onOpenAccountStorage = { storageProfile = it },
                         onOpenOrchestrator = { orchestratorProfileId = it.id },

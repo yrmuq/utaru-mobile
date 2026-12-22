@@ -21,7 +21,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,8 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -56,13 +63,26 @@ import java.util.UUID
 
 /**
  * Persistent Utaru #topbar:
- * - Main screen: brand logo + "Utaru" (5-tap Dev trigger)
- * - Open chat: clickable account avatar + project name on the left, compact usage widget pinned to the right.
+ * - Main screen: brand logo (5-tap Dev trigger, no app title), Chats/Projects switcher (no caret),
+ *   filter menu, +, security shield with badge, and settings gear.
+ * - Open chat on phone: clickable account avatar + project name on the left, compact usage widget on the right.
+ * - Open chat on tablet: sidebar controls on the left, active chat header + usage widget on the right.
  */
 @Composable
 fun UtaruTopBar(
     state: AppUiState,
     repo: UtaruRepository,
+    sidebarMode: SidebarMode = SidebarMode.CHATS,
+    wideLayout: Boolean = false,
+    showArchived: Boolean = false,
+    onModeChange: (SidebarMode) -> Unit = {},
+    onToggleArchived: () -> Unit = {},
+    onAddAccount: () -> Unit = {},
+    onAddProject: () -> Unit = {},
+    onAddList: () -> Unit = {},
+    onCreateBot: () -> Unit = {},
+    onOpenSecurityJournal: () -> Unit = {},
+    onOpenSettings: (initialTab: String) -> Unit = {},
     focusedProfileId: String? = null,
     activeChatProfile: ProfileItem? = null,
     activeProjectName: String? = null,
@@ -77,7 +97,12 @@ fun UtaruTopBar(
     val baseUrl = repo.currentBaseUrl()
 
     var brandTapCount by remember { mutableIntStateOf(0) }
+    var showModeMenu by remember { mutableStateOf(false) }
+    var showFilterMenu by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
+
     val inOpenChat = !activeProjectName.isNullOrBlank()
+    val showSidebarControls = !inOpenChat || wideLayout
     val focusedProfile = if (inOpenChat && focusedProfileId != null) {
         state.state.profiles.firstOrNull { it.id == focusedProfileId && it.signedIn }
     } else null
@@ -94,9 +119,182 @@ fun UtaruTopBar(
                 .height(m.topBarHeight.dp)
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (showSidebarControls) {
+                // Brand sheep icon only (5-tap Dev trigger)
+                Image(
+                    painter = painterResource(R.drawable.ic_utaru_logo),
+                    contentDescription = "Utaru",
+                    modifier = Modifier
+                        .size(m.topBarLogo.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            brandTapCount += 1
+                            if (brandTapCount >= 5) {
+                                brandTapCount = 0
+                                onBrandDevTap()
+                            }
+                        },
+                )
+
+                // Chats / Projects mode switcher (no caret)
+                Box {
+                    Text(
+                        text = if (sidebarMode == SidebarMode.CHATS) t(1178) else t(8),
+                        fontSize = m.sidebarHeaderTitle.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = headerInk.fg,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable { showModeMenu = true }
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                    )
+                    DropdownMenu(
+                        expanded = showModeMenu,
+                        onDismissRequest = { showModeMenu = false },
+                        modifier = Modifier.background(p.submenu),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(t(1178), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showModeMenu = false; onModeChange(SidebarMode.CHATS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t(8), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showModeMenu = false; onModeChange(SidebarMode.PROJECTS) },
+                        )
+                    }
+                }
+
+                // Filter menu (Chats mode only)
+                if (sidebarMode == SidebarMode.CHATS) {
+                    Box {
+                        UtaruIconBtn(
+                            onClick = { showFilterMenu = true },
+                            active = showArchived || state.showAllChats,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = t(263),
+                                tint = headerInk.fg,
+                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showFilterMenu,
+                            onDismissRequest = { showFilterMenu = false },
+                            modifier = Modifier.background(p.submenu),
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Checkbox(checked = state.showAllChats, onCheckedChange = null)
+                                        Text(t(2006), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
+                                    }
+                                },
+                                onClick = { repo.updateShowAllChats(!state.showAllChats) },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Checkbox(checked = showArchived, onCheckedChange = null)
+                                        Text(t(1139), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
+                                    }
+                                },
+                                onClick = { onToggleArchived() },
+                            )
+                        }
+                    }
+                }
+
+                if (!inOpenChat) {
+                    Spacer(Modifier.weight(1f))
+                }
+
+                // Add menu (+) in Chats mode
+                if (sidebarMode == SidebarMode.CHATS) {
+                    Box {
+                        UtaruIconBtn(
+                            onClick = { showAddMenu = true },
+                            active = showAddMenu,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = t(1173),
+                                tint = headerInk.fg,
+                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false },
+                            modifier = Modifier.background(p.submenu),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(t(10), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                onClick = { showAddMenu = false; onAddAccount() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                onClick = { showAddMenu = false; onAddProject() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(1212), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                onClick = { showAddMenu = false; onAddList() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(804), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                onClick = { showAddMenu = false; onCreateBot() },
+                            )
+                        }
+                    }
+                }
+
+                // Security journal shield with unread badge
+                val secUnread = state.state.securityUnread
+                Box {
+                    UtaruIconBtn(onClick = onOpenSecurityJournal) {
+                        Icon(
+                            Icons.Rounded.Security,
+                            contentDescription = t(1113),
+                            tint = if (secUnread > 0) p.warning else headerInk.fg,
+                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                        )
+                    }
+                    if (secUnread > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(p.error)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = if (secUnread > 99) "99+" else "$secUnread",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.errorInk.fg,
+                            )
+                        }
+                    }
+                }
+
+                // Settings gear icon
+                UtaruIconBtn(onClick = { onOpenSettings("list") }) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = t(295),
+                        tint = headerInk.fg,
+                        modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                    )
+                }
+            }
+
             if (inOpenChat) {
+                if (wideLayout) {
+                    Spacer(Modifier.width(8.dp))
+                }
                 // Active chat identity: clickable account avatar + project name returns to main screen
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -135,35 +333,8 @@ fun UtaruTopBar(
                         profile = focusedProfile,
                         usage = state.usages[focusedProfile.id],
                         repo = repo,
-                        surfaceColor = p.header,
                     )
                 }
-            } else {
-                // Brand logo + Utaru on main screen (usage widgets live in each account row)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable {
-                        brandTapCount += 1
-                        if (brandTapCount >= 5) {
-                            brandTapCount = 0
-                            onBrandDevTap()
-                        }
-                    },
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_utaru_logo),
-                        contentDescription = "Utaru",
-                        modifier = Modifier.size(m.topBarLogo.dp).clip(RoundedCornerShape(6.dp)),
-                    )
-                    Text(
-                        text = "Utaru",
-                        fontSize = m.topBarBrandText.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = headerInk.fg,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
             }
         }
         UtaruDivider()
@@ -171,7 +342,8 @@ fun UtaruTopBar(
 }
 
 /**
- * Compact quota widget shared between open-chat TopBar and main-screen account rows:
+ * Compact quota banner widget shared between open-chat TopBar and main-screen account rows:
+ * - Distinct banner fill (`p.buttons`) with thin outer border (dashed when stale) and no side accent bars.
  * - No avatar, no account name, no refresh icon (tapping refreshes; long-press Codex opens reset dialog).
  * - Single window (e.g. weekly only): `% + countdown` above bar.
  * - Two windows (5h + weekly): 2 stacked rows (5h on top, weekly on bottom) with `[bar] % countdown`.
@@ -182,13 +354,14 @@ fun UsageQuotaWidget(
     profile: ProfileItem,
     usage: UsageSnapshot?,
     repo: UtaruRepository,
-    surfaceColor: Color = LocalUtaruColors.current.header,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
-    val ink = p.inkFor(surfaceColor)
+    val cardBg = p.buttons
+    val ink = p.inkFor(cardBg)
+    val trackBg = ink.fg.copy(alpha = 0.14f)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -219,18 +392,15 @@ fun UsageQuotaWidget(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(surfaceColor)
+            .background(cardBg)
             .drawBehind {
                 val strokeW = 1.dp.toPx()
-                val sideW = 2.dp.toPx()
                 val effect = if (isStale) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
                 drawRoundRect(
                     color = p.border,
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
                     style = Stroke(width = strokeW, pathEffect = effect),
                 )
-                drawLine(providerColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
-                drawLine(providerColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
             }
             .combinedClickable(
                 onClick = { scope.launch { repo.refreshUsage(profile.id, force = true) } },
@@ -259,7 +429,7 @@ fun UsageQuotaWidget(
                                     .width(44.dp)
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(2.5.dp))
-                                    .background(p.buttons),
+                                    .background(trackBg),
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -325,7 +495,7 @@ fun UsageQuotaWidget(
                             .width(68.dp)
                             .height(5.dp)
                             .clip(RoundedCornerShape(2.5.dp))
-                            .background(p.buttons),
+                            .background(trackBg),
                     ) {
                         Box(
                             modifier = Modifier

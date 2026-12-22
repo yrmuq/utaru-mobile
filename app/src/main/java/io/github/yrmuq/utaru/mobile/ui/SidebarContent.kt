@@ -35,13 +35,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -86,6 +83,8 @@ import kotlin.math.hypot
 
 enum class SidebarMode { CHATS, PROJECTS }
 
+enum class SidebarCreateAction { ACCOUNT, PROJECT, LIST }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SidebarContent(
@@ -93,17 +92,17 @@ fun SidebarContent(
     repo: UtaruRepository,
     mode: SidebarMode,
     wideLayout: Boolean,
+    showArchived: Boolean,
+    pendingCreateAction: SidebarCreateAction?,
+    onConsumeCreateAction: () -> Unit,
     selectedBotId: String?,
     selectedGithubRepo: String?,
-    onModeChange: (SidebarMode) -> Unit,
     onOpenChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
     onOpenSplitChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
     onRestartChat: (profileId: String, projectName: String, chatId: String) -> Unit,
     onOpenBot: (botId: String) -> Unit,
-    onCreateBot: () -> Unit,
     onSelectGithubRepo: (String?) -> Unit,
     onOpenSettings: (initialTab: String) -> Unit,
-    onOpenSecurityJournal: () -> Unit,
     onOpenAccountLogin: (ProfileItem) -> Unit,
     onOpenAccountStorage: (ProfileItem) -> Unit,
     onOpenOrchestrator: (ProfileItem) -> Unit,
@@ -118,12 +117,8 @@ fun SidebarContent(
     val density = LocalDensity.current
     val baseUrl = repo.currentBaseUrl()
 
-    var showModeMenu by remember { mutableStateOf(false) }
-    var showFilterMenu by remember { mutableStateOf(false) }
-    var showAddMenu by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var showArchived by remember { mutableStateOf(false) }
 
     val sidebarListState = rememberLazyListState()
     var pullDownAccumPx by remember { mutableFloatStateOf(0f) }
@@ -198,6 +193,26 @@ fun SidebarContent(
     var renameChatText by remember { mutableStateOf("") }
     var deleteChatTarget by remember { mutableStateOf<Triple<String, String, ChatItem>?>(null) }
 
+    LaunchedEffect(pendingCreateAction) {
+        when (pendingCreateAction) {
+            SidebarCreateAction.ACCOUNT -> {
+                accountEditorTarget = true to null
+                onConsumeCreateAction()
+            }
+            SidebarCreateAction.PROJECT -> {
+                newProjectName = ""
+                newProjectTarget = null to null
+                onConsumeCreateAction()
+            }
+            SidebarCreateAction.LIST -> {
+                listDialogName = ""
+                showNewListDialog = true
+                onConsumeCreateAction()
+            }
+            null -> Unit
+        }
+    }
+
     val profiles = state.state.profiles
     val profileById = remember(profiles) { profiles.associateBy { it.id } }
     val lists = remember(state.state.projectLists) { state.state.projectLists.sortedBy { it.position } }
@@ -255,164 +270,6 @@ fun SidebarContent(
                 }
             },
     ) {
-        // #sidebar-header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .clickable { showModeMenu = true }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = if (mode == SidebarMode.CHATS) t(1178) else t(8),
-                        fontSize = m.sidebarHeaderTitle.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = sbInk.fg,
-                    )
-                    Text("▾", fontSize = (m.sidebarHeaderTitle - 4).coerceAtLeast(10).sp, color = sbInk.muted)
-                }
-                DropdownMenu(
-                    expanded = showModeMenu,
-                    onDismissRequest = { showModeMenu = false },
-                    modifier = Modifier.background(p.submenu),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(t(1178), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                        onClick = { showModeMenu = false; onModeChange(SidebarMode.CHATS) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(t(8), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                        onClick = { showModeMenu = false; onModeChange(SidebarMode.PROJECTS) },
-                    )
-                }
-            }
-
-            if (mode == SidebarMode.CHATS) {
-                Box {
-                    UtaruIconBtn(
-                        onClick = { showFilterMenu = true },
-                        active = showArchived || state.showAllChats,
-                    ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = t(263), tint = sbInk.fg, modifier = Modifier.size(m.sidebarHeaderIcon.dp))
-                    }
-                    DropdownMenu(
-                        expanded = showFilterMenu,
-                        onDismissRequest = { showFilterMenu = false },
-                        modifier = Modifier.background(p.submenu),
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Checkbox(checked = state.showAllChats, onCheckedChange = null)
-                                    Text(t(2006), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
-                                }
-                            },
-                            onClick = { repo.updateShowAllChats(!state.showAllChats) },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Checkbox(checked = showArchived, onCheckedChange = null)
-                                    Text(t(1139), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
-                                }
-                            },
-                            onClick = { showArchived = !showArchived },
-                        )
-                    }
-                }
-
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            if (mode == SidebarMode.CHATS) {
-                Box {
-                    UtaruIconBtn(
-                        onClick = { showAddMenu = true },
-                        active = showAddMenu,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = t(1173),
-                            tint = sbInk.fg,
-                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showAddMenu,
-                        onDismissRequest = { showAddMenu = false },
-                        modifier = Modifier.background(p.submenu),
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(t(10), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showAddMenu = false; accountEditorTarget = true to null },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showAddMenu = false; newProjectName = ""; newProjectTarget = null to null },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t(1212), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showAddMenu = false; listDialogName = ""; showNewListDialog = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t(804), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showAddMenu = false; onCreateBot() },
-                        )
-                    }
-                }
-            }
-
-            // Security journal shield with unread badge (between + and Settings gear)
-            val secUnread = state.state.securityUnread
-            Box {
-                UtaruIconBtn(onClick = onOpenSecurityJournal) {
-                    Icon(
-                        Icons.Rounded.Security,
-                        contentDescription = t(1113),
-                        tint = if (secUnread > 0) p.warning else sbInk.fg,
-                        modifier = Modifier.size(m.sidebarHeaderIcon.dp),
-                    )
-                }
-                if (secUnread > 0) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.error)
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = if (secUnread > 99) "99+" else "$secUnread",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = p.errorInk.fg,
-                        )
-                    }
-                }
-            }
-
-            // Settings gear icon
-            UtaruIconBtn(onClick = { onOpenSettings("list") }) {
-                Icon(
-                    Icons.Rounded.Settings,
-                    contentDescription = t(295),
-                    tint = sbInk.fg,
-                    modifier = Modifier.size(m.sidebarHeaderIcon.dp),
-                )
-            }
-        }
-        UtaruDivider()
-
         // Search bar
         AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
             Row(
@@ -633,7 +490,6 @@ fun SidebarContent(
                                         profile = profile,
                                         usage = state.usages[profile.id],
                                         repo = repo,
-                                        surfaceColor = p.sidebar,
                                     )
                                     UtaruIconBtn(
                                         onClick = { newProjectName = ""; newProjectTarget = profile.id to null },
@@ -1119,7 +975,7 @@ private fun SidebarBotsBlock(
             }
         }
     } else {
-        // Circular portrait avatar strip (.bot-grid)
+        // Borderless transparent portrait avatar strip (.bot-grid)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1128,16 +984,13 @@ private fun SidebarBotsBlock(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             bots.forEach { bot ->
-                val isSelected = bot.id == selectedBotId
                 Box(
                     modifier = Modifier
-                        .size((m.sidebarBotAvatar + 6).dp)
-                        .clip(CircleShape)
-                        .border(if (isSelected) 2.dp else 1.dp, if (isSelected) p.link else p.border, CircleShape)
+                        .size(m.sidebarBotAvatar.dp)
                         .clickable { onOpenBot(bot.id) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    UtaruBotAvatar(bot.avatar, size = m.sidebarBotAvatar.dp)
+                    UtaruBotAvatar(bot.avatar, size = m.sidebarBotAvatar.dp, circular = false)
                     if (bot.paused) {
                         Box(
                             modifier = Modifier
