@@ -255,7 +255,6 @@ fun ProjectSettingsDialog(
     project: ProjectItem,
     state: AppUiState,
     repo: UtaruRepository,
-    onOpenDiff: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val t = repo.i18n
@@ -391,14 +390,11 @@ fun ProjectSettingsDialog(
 
                             UtaruDivider()
 
-                            // Diff & Remote Control actions
+                            // Remote Control actions
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                UtaruActionButton(onClick = { onDismiss(); onOpenDiff(project.name) }) {
-                                    Text(t(1227), style = MaterialTheme.typography.bodySmall)
-                                }
                                 val remStatus = remote?.status ?: "disabled"
                                 val remEnabled = remStatus == "enabled" || remStatus == "starting"
                                 val remLabel = when (remStatus) {

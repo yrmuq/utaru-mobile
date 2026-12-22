@@ -379,7 +379,6 @@ private fun UtaruWorkspaceShell(
                         onOpenAccountStorage = { storageProfile = it },
                         onOpenOrchestrator = { orchestratorProfileId = it.id },
                         onOpenRecovery = { showRecovery = true },
-                        onOpenDiff = { diffProjectName = it },
                         modifier = mod,
                     )
                 }
@@ -400,11 +399,9 @@ private fun UtaruWorkspaceShell(
                                 ChatScreen(
                                     state = state,
                                     repo = repo,
-                                    wideLayout = wide,
                                     onOpenSecurityJournal = { showSecurityJournal = true },
                                     onOpenDiff = { diffProjectName = it },
                                     onOpenOrchestrator = { orchestratorProfileId = it },
-                                    onOpenSplitChat = { pr, pj, ch -> repo.openSplitChat(pr, pj, ch) },
                                     modifier = mod,
                                 )
                             }
@@ -424,11 +421,9 @@ private fun UtaruWorkspaceShell(
                                     ChatScreen(
                                         state = state,
                                         repo = repo,
-                                        wideLayout = true,
                                         onOpenSecurityJournal = { showSecurityJournal = true },
                                         onOpenDiff = { diffProjectName = it },
                                         onOpenOrchestrator = { orchestratorProfileId = it },
-                                        onOpenSplitChat = { pr, pj, ch -> repo.openSplitChat(pr, pj, ch) },
                                         modifier = Modifier.weight(1f - splitRatio).fillMaxHeight(),
                                     )
                                     // Draggable split divider (persisted!)
@@ -459,11 +454,9 @@ private fun UtaruWorkspaceShell(
                                 ChatScreen(
                                     state = state,
                                     repo = repo,
-                                    wideLayout = wide,
                                     onOpenSecurityJournal = { showSecurityJournal = true },
                                     onOpenDiff = { diffProjectName = it },
                                     onOpenOrchestrator = { orchestratorProfileId = it },
-                                    onOpenSplitChat = { pr, pj, ch -> repo.openSplitChat(pr, pj, ch) },
                                     modifier = mod,
                                 )
                             }

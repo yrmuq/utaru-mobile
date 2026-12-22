@@ -128,10 +128,6 @@ class ServerStore(context: Context) {
         get() = prefs.getString("bot_layout", "horizontal") ?: "horizontal"
         set(value) = prefs.edit { putString("bot_layout", value) }
 
-    var subagentDays: Int
-        get() = prefs.getInt("subagent_days", 7)
-        set(value) = prefs.edit { putInt("subagent_days", value) }
-
     var sidebarWidthDp: Int
         get() = prefs.getInt("sidebar_width_dp", 300).coerceIn(220, 480)
         set(value) = prefs.edit { putInt("sidebar_width_dp", value.coerceIn(220, 480)) }

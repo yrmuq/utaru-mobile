@@ -105,6 +105,7 @@ data class SessionItem(
     val view: String = "utaru",
     val connecting: Boolean = false,
     val writable: Boolean = true,
+    val subagent: Boolean = false,
 )
 
 data class BotSummary(
@@ -270,19 +271,6 @@ data class StepItem(
     val status: String,
 )
 
-data class AgentItem(
-    val id: String,
-    val title: String,
-    val role: String = "",
-    val status: String = "idle",
-    val chatId: String? = null,
-    val profile: String? = null,
-    val project: String? = null,
-    val task: String = "",
-    val result: String = "",
-    val startedAt: Long? = null,
-)
-
 data class SelectOption(
     val id: String,
     val label: String,
@@ -333,8 +321,6 @@ data class ChatPacket(
     val scheduledMissed: Int = 0,
     val hasSteps: Boolean = false,
     val steps: List<StepItem> = emptyList(),
-    val hasAgents: Boolean = false,
-    val agents: List<AgentItem> = emptyList(),
     val hasPhase: Boolean = false,
     val phase: ChatPhase? = null,
     val hasTaskElapsedMs: Boolean = false,
@@ -461,6 +447,10 @@ object JsonParsers {
         view = o.optString("view", "utaru"),
         connecting = o.optBoolean("connecting"),
         writable = o.optBoolean("writable", true),
+        subagent = o.optBoolean("subagent") ||
+            o.optInt("subagent", 0) != 0 ||
+            !o.optStringOrNull("parentChat").isNullOrBlank() ||
+            !o.optStringOrNull("parent_chat").isNullOrBlank(),
     )
 
     fun parseState(o: JSONObject): StateSnapshot {
@@ -482,15 +472,26 @@ object JsonParsers {
                 list = p.optStringOrNull("list"),
                 note = p.optString("note"),
                 chats = p.optJSONArray("chats").toObjectList().map { c ->
+                    val parent = c.optStringOrNull("parentChat")
+                        ?: c.optStringOrNull("parent_chat")
+                        ?: c.optStringOrNull("parentConversationId")
+                    val isSubagent = c.optBoolean("subagent") ||
+                        c.optInt("subagent", 0) != 0 ||
+                        !parent.isNullOrBlank() ||
+                        !c.optStringOrNull("agentRole").isNullOrBlank() ||
+                        !c.optStringOrNull("agent_role").isNullOrBlank() ||
+                        !c.optStringOrNull("nickname").isNullOrBlank() ||
+                        !c.optStringOrNull("agent_nickname").isNullOrBlank() ||
+                        c.optString("source").equals("subagent", ignoreCase = true)
                     ChatItem(
                         id = c.optString("id"),
                         profile = c.optString("profile"),
-                        title = c.optString("title"),
+                        title = c.optStringOrNull("title").orEmpty(),
                         updated = c.optLong("updated"),
                         archived = c.optBoolean("archived"),
                         unread = c.optBoolean("unread"),
-                        subagent = c.optBoolean("subagent"),
-                        parentChat = c.optStringOrNull("parentChat"),
+                        subagent = isSubagent,
+                        parentChat = parent,
                     )
                 },
             )
@@ -759,21 +760,6 @@ object JsonParsers {
             hasSteps = o.has("steps"),
             steps = o.optJSONArray("steps").toObjectList().map {
                 StepItem(it.optString("title"), it.optString("status"))
-            },
-            hasAgents = o.has("agents"),
-            agents = o.optJSONArray("agents").toObjectList().map {
-                AgentItem(
-                    id = it.optString("id"),
-                    title = it.optString("title", it.optString("name")),
-                    role = it.optString("role"),
-                    status = it.optString("status", "idle"),
-                    chatId = it.optStringOrNull("chat"),
-                    profile = it.optStringOrNull("profile"),
-                    project = it.optStringOrNull("project"),
-                    task = it.optString("task"),
-                    result = it.optString("result"),
-                    startedAt = if (it.has("startedAt") && !it.isNull("startedAt")) it.optLong("startedAt") else null,
-                )
             },
             hasPhase = hasPhase,
             phase = phaseObj?.let {

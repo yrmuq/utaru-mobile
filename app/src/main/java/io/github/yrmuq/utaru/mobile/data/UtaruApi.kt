@@ -252,9 +252,6 @@ class UtaruApi(
     fun chatSnapshot(baseUrl: String, token: String, sessionId: String): ChatPacket =
         JsonParsers.parseChatPacket(get(baseUrl, "chat/snapshot?id=${UtaruUrls.encodeSegment(sessionId)}", token))
 
-    fun chatAgents(baseUrl: String, token: String, profile: String, project: String, chat: String): JSONObject =
-        get(baseUrl, "chat/agents?profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(chat)}", token)
-
     fun sendPrompt(baseUrl: String, token: String, sessionId: String, text: String, files: List<AttachmentDraft>, skills: List<String>, queue: Boolean = false) {
         val body = JSONObject().apply {
             put("id", sessionId)

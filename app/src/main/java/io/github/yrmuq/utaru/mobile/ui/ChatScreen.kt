@@ -30,6 +30,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +56,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
@@ -65,9 +67,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.ForkRight
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -78,8 +77,6 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -109,21 +106,28 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import coil3.compose.AsyncImage
-import io.github.yrmuq.utaru.mobile.data.AgentItem
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ApprovalItem
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
@@ -334,11 +338,9 @@ private fun buildTimeline(
 fun ChatScreen(
     state: AppUiState,
     repo: UtaruRepository,
-    wideLayout: Boolean,
     onOpenSecurityJournal: () -> Unit,
     onOpenDiff: (String) -> Unit,
     onOpenOrchestrator: (String) -> Unit,
-    onOpenSplitChat: (String, String, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
@@ -360,23 +362,16 @@ fun ChatScreen(
     val expandedItems = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     var btwCard by remember(chatScopeKey) { mutableStateOf<Triple<String, String?, Boolean>?>(null) } // (question, answerOrError, loading)
     var toolsTrayExpanded by remember { mutableStateOf(false) }
-    var subagentsExpanded by remember(chatScopeKey) { mutableStateOf(false) }
-    var swarmGoal by remember(chatScopeKey) { mutableStateOf("") }
     var stepsExpanded by remember(chatScopeKey) { mutableStateOf(false) }
 
     var showAddMenu by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var modelSubmenu by remember { mutableStateOf("root") }
-    var showCommandsMenu by remember { mutableStateOf(false) }
-    var showStatusDialog by remember { mutableStateOf(false) }
-    var statusInfoJson by remember { mutableStateOf<JSONObject?>(null) }
     var showSkillsDialog by remember { mutableStateOf(false) }
     var availableSkills by remember { mutableStateOf<List<SkillItem>>(emptyList()) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var scheduleResponse by remember { mutableStateOf(ScheduleResponse()) }
-    var showBtwDialog by remember { mutableStateOf(false) }
-    var btwQuestion by remember { mutableStateOf("") }
     var editMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editMessageText by remember { mutableStateOf("") }
     var editQueueTarget by remember { mutableStateOf<Triple<QueueItem, Boolean, Pair<List<String>, List<AttachmentDraft>>>?>(null) }
@@ -425,11 +420,6 @@ fun ChatScreen(
     LaunchedEffect(chatScopeKey) {
         if (active != null && !active.isDemo) {
             draft = repo.loadDraft(active.profileId, active.projectName, active.chatId)
-            val cid = active.chatId
-            if (cid != null) {
-                val res = repo.runAuthed { b, tok -> repo.api.chatAgents(b, tok, active.profileId, active.projectName, cid) }
-                swarmGoal = res?.optJSONObject("swarm")?.optString("goal").orEmpty()
-            }
         }
     }
 
@@ -620,7 +610,7 @@ fun ChatScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 52.dp, bottom = 12.dp, start = 9.dp, end = 9.dp),
+                    contentPadding = PaddingValues(top = 52.dp, bottom = 48.dp, start = 9.dp, end = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -741,40 +731,12 @@ fun ChatScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    if (!settings?.commands.isNullOrEmpty()) {
-                                        Box {
-                                            UtaruActionButton(
-                                                onClick = { showCommandsMenu = true },
-                                                padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
-                                            ) { Text(t(311), style = MaterialTheme.typography.labelMedium) }
-                                            DropdownMenu(expanded = showCommandsMenu, onDismissRequest = { showCommandsMenu = false }, modifier = Modifier.background(p.submenu)) {
-                                                settings?.commands.orEmpty().forEach { cmd ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("/$cmd", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                                        onClick = {
-                                                            showCommandsMenu = false
-                                                            scope.launch { repo.chatCommand("command", JSONObject().put("name", cmd).put("text", "")) }
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (!active.isDemo) {
-                                        UtaruActionButton(
-                                            onClick = { onOpenDiff(active.projectName) },
-                                            padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
-                                        ) { Text(t(1227), style = MaterialTheme.typography.labelMedium) }
-                                    }
                                     if (settings?.canFork == true) {
                                         UtaruActionButton(
                                             enabled = !isBusy,
                                             onClick = { scope.launch { repo.chatCommand("fork") } },
                                             padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
                                         ) { Text(t(1225), style = MaterialTheme.typography.labelMedium) }
-                                    }
-                                    UtaruIconBtn(onClick = { btwQuestion = ""; showBtwDialog = true }, size = 26.dp) {
-                                        Icon(Icons.Rounded.HelpOutline, t(1254), tint = p.headerInk.fg, modifier = Modifier.size(16.dp))
                                     }
                                     UtaruIconBtn(onClick = { scope.launch { repo.stopActiveSession() } }, size = 26.dp) {
                                         Icon(Icons.Rounded.Close, t(741), tint = p.error, modifier = Modifier.size(16.dp))
@@ -784,21 +746,6 @@ fun ChatScreen(
 
                             UtaruIconBtn(onClick = { toolsTrayExpanded = !toolsTrayExpanded }, size = 26.dp) {
                                 Text(if (toolsTrayExpanded) "▸" else "◂", fontSize = 11.sp, color = p.headerInk.fg)
-                            }
-
-                            if (!active.isDemo) {
-                                UtaruIconBtn(
-                                    onClick = {
-                                        val sid = active.sessionId ?: return@UtaruIconBtn
-                                        scope.launch {
-                                            statusInfoJson = repo.runAuthed { b, tok -> repo.api.get(b, "chat/status?id=${UtaruUrls.encodeSegment(sid)}", tok) }
-                                            showStatusDialog = true
-                                        }
-                                    },
-                                    size = 26.dp,
-                                ) {
-                                    Icon(Icons.Rounded.Info, t(1265), tint = p.headerInk.fg, modifier = Modifier.size(17.dp))
-                                }
                             }
 
                             Box {
@@ -830,74 +777,6 @@ fun ChatScreen(
                         }
                     }
 
-                    // Collapsible Subagents & Swarm bar (#web-chat-agents)
-                    if (state.chatAgents.isNotEmpty()) {
-                        val activeCount = state.chatAgents.count { isBusyStatus(it.status) }
-                        Column(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .widthIn(max = 830.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(p.windows.copy(alpha = 0.94f))
-                                .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable { subagentsExpanded = !subagentsExpanded },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                UtaruTreeCaret(expanded = subagentsExpanded, color = p.windowInk.muted)
-                                Text(
-                                    t(1329, "active" to activeCount, "total" to state.chatAgents.size),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = p.windowInk.fg,
-                                )
-                                if (swarmGoal.isNotBlank()) {
-                                    Text(
-                                        "· $swarmGoal",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = p.windowInk.muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            if (subagentsExpanded) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    state.chatAgents.forEach { ag ->
-                                        val clickableSub = !ag.chatId.isNullOrBlank()
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(p.buttons)
-                                                .border(1.dp, p.border, RoundedCornerShape(999.dp))
-                                                .clickable(enabled = clickableSub) {
-                                                    val cid = ag.chatId ?: return@clickable
-                                                    val pid = ag.profile ?: active.profileId
-                                                    val prj = ag.project ?: active.projectName
-                                                    if (wideLayout) onOpenSplitChat(pid, prj, cid)
-                                                    else repo.openChat(pid, prj, cid)
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            UtaruActivityDot(ag.status, activeColor = p.buttonsInk.fg, mutedColor = p.buttonsInk.muted)
-                                            Text(ag.title.ifBlank { ag.role }, style = MaterialTheme.typography.labelSmall, color = p.buttonsInk.fg, maxLines = 1)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Error banner if present
                     if (!state.error.isNullOrBlank()) {
                         Row(
@@ -919,17 +798,8 @@ fun ChatScreen(
                         }
                     }
                 }
-            }
 
-            // --- Dock below transcript (never overlaps messages!) ---
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // #web-chat-overlay row: [sticky status] | [centered ↓ jump] | [amber Stop + timer]
+                // Transparent floating #web-chat-overlay row over transcript: [sticky status] | [centered ↓ jump] | [amber Stop + timer]
                 val statusNotice = when {
                     state.chatInfo?.connecting == true -> t(1327)
                     state.chatConnection == "reconnecting" -> t(1320)
@@ -940,7 +810,11 @@ fun ChatScreen(
                 val showJump = !isNearBottom && timeline.size > 2
                 if (statusNotice.isNotBlank() || showJump || isBusy) {
                     Row(
-                        modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                            .widthIn(max = 830.dp)
+                            .fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -964,14 +838,14 @@ fun ChatScreen(
                         if (showJump) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
                                     .background(p.input)
                                     .border(1.dp, p.border, CircleShape)
                                     .clickable { scope.launch { listState.animateScrollToItem(bottomSentinelIndex) } },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, t(374), tint = p.inputInk.fg, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size(18.dp))
                             }
                         }
 
@@ -997,6 +871,16 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
+
+            // --- Dock below transcript ---
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
 
                 // #web-chat-steps (collapsible with done/total)
                 if (state.chatSteps.isNotEmpty() && state.density != "minimal") {
@@ -1292,7 +1176,7 @@ fun ChatScreen(
                             )
                         }
 
-                        // #web-chat-toolbar: [+] [Clock] [Queue?] ... [ModeShield] [Model · Effort] [Send/Mic]
+                        // #web-chat-toolbar: [+] [Clock] ... [ModeShield] [Model · Effort] [Send/Mic]
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1309,15 +1193,19 @@ fun ChatScreen(
                                 ) {
                                     Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(24.dp))
                                 }
-                                DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }, modifier = Modifier.background(p.submenu)) {
-                                    DropdownMenuItem(
-                                        text = { Text(t(743), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
-                                        leadingIcon = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                                AnchoredAbovePopup(
+                                    expanded = showAddMenu,
+                                    onDismissRequest = { showAddMenu = false },
+                                    horizontalAnchor = PopupHorizontalAnchor.START,
+                                ) {
+                                    AnchoredPopupRow(
+                                        label = t(743),
+                                        leading = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
                                         onClick = { showAddMenu = false; filePicker.launch(arrayOf("*/*")) },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text(t(744), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
-                                        leadingIcon = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                                    AnchoredPopupRow(
+                                        label = t(744),
+                                        leading = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             showAddMenu = false
                                             scope.launch {
@@ -1374,14 +1262,8 @@ fun ChatScreen(
 
                             // Right controls (#web-chat-send-controls)
                             val hasPayload = draft.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
-                            if (isBusy && hasPayload) {
-                                UtaruActionButton(
-                                    onClick = { submitComposer(queue = true) },
-                                    padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                ) { Text(t(1304), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)) }
-                            }
 
-                            // Mode shield (#web-chat-mode)
+                            // Mode shield (#web-chat-mode) with popup anchored directly above it
                             if (!settings?.modes.isNullOrEmpty()) {
                                 Box {
                                     Box(
@@ -1393,18 +1275,17 @@ fun ChatScreen(
                                     ) {
                                         UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = 23.dp)
                                     }
-                                    DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }, modifier = Modifier.background(p.submenu)) {
+                                    AnchoredAbovePopup(
+                                        expanded = showModeMenu,
+                                        onDismissRequest = { showModeMenu = false },
+                                        horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                                    ) {
                                         settings?.modes.orEmpty().forEach { opt ->
                                             val cur = opt.id == settings?.modeCurrent
-                                            DropdownMenuItem(
-                                                leadingIcon = { UtaruModeShield(modeId = opt.id, surfaceColor = p.submenu, size = 18.dp) },
-                                                text = {
-                                                    Text(
-                                                        opt.label,
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
-                                                        color = if (cur) p.selectedInk.fg else p.submenuInk.fg,
-                                                    )
-                                                },
+                                            AnchoredPopupRow(
+                                                label = opt.label,
+                                                selected = cur,
+                                                leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
                                                 onClick = {
                                                     showModeMenu = false
                                                     scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "mode").put("value", opt.id)) }
@@ -1415,7 +1296,7 @@ fun ChatScreen(
                                 }
                             }
 
-                            // Model + Effort selector (#web-chat-model)
+                            // Model + Effort selector (#web-chat-model) with popup anchored directly above it
                             if (!settings?.models.isNullOrEmpty()) {
                                 val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
                                 val currentModelObj = sortedModels.firstOrNull { it.id == settings?.modelCurrent }
@@ -1440,17 +1321,23 @@ fun ChatScreen(
                                             .clickable { modelSubmenu = "root"; showModelMenu = true }
                                             .padding(horizontal = 8.dp, vertical = 7.dp),
                                     )
-                                    DropdownMenu(expanded = showModelMenu, onDismissRequest = { showModelMenu = false }, modifier = Modifier.background(p.submenu)) {
+                                    AnchoredAbovePopup(
+                                        expanded = showModelMenu,
+                                        onDismissRequest = { showModelMenu = false },
+                                        horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                                    ) {
                                         when (modelSubmenu) {
                                             "effort" -> {
-                                                DropdownMenuItem(
-                                                    text = { Text("← ${t(309)}", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.muted) },
+                                                AnchoredPopupRow(
+                                                    label = "← ${t(309)}",
+                                                    textColor = p.submenuInk.muted,
                                                     onClick = { modelSubmenu = "root" },
                                                 )
                                                 allowedEfforts.forEach { opt ->
                                                     val cur = opt.id == settings?.effortCurrent
-                                                    DropdownMenuItem(
-                                                        text = { Text((if (cur) "✓ " else "") + t.localizeEffort(opt.id), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                                    AnchoredPopupRow(
+                                                        label = (if (cur) "✓ " else "") + t.localizeEffort(opt.id),
+                                                        selected = cur,
                                                         onClick = {
                                                             showModelMenu = false
                                                             scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "effort").put("value", opt.id)) }
@@ -1459,14 +1346,16 @@ fun ChatScreen(
                                                 }
                                             }
                                             "summary" -> {
-                                                DropdownMenuItem(
-                                                    text = { Text("← ${t(1220)}", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.muted) },
+                                                AnchoredPopupRow(
+                                                    label = "← ${t(1220)}",
+                                                    textColor = p.submenuInk.muted,
                                                     onClick = { modelSubmenu = "root" },
                                                 )
                                                 settings?.summaries.orEmpty().forEach { opt ->
                                                     val cur = opt.id == settings?.summaryCurrent
-                                                    DropdownMenuItem(
-                                                        text = { Text((if (cur) "✓ " else "") + t.localizeSummary(opt.id), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                                    AnchoredPopupRow(
+                                                        label = (if (cur) "✓ " else "") + t.localizeSummary(opt.id),
+                                                        selected = cur,
                                                         onClick = {
                                                             showModelMenu = false
                                                             scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "summary").put("value", opt.id)) }
@@ -1477,14 +1366,9 @@ fun ChatScreen(
                                             else -> {
                                                 sortedModels.forEach { opt ->
                                                     val cur = opt.id == settings?.modelCurrent
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Text(
-                                                                (if (cur) "✓ " else "") + ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
-                                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
-                                                                color = p.submenuInk.fg,
-                                                            )
-                                                        },
+                                                    AnchoredPopupRow(
+                                                        label = (if (cur) "✓ " else "") + ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
+                                                        selected = cur,
                                                         onClick = {
                                                             showModelMenu = false
                                                             scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "model").put("value", opt.id)) }
@@ -1493,21 +1377,22 @@ fun ChatScreen(
                                                 }
                                                 if (allowedEfforts.isNotEmpty()) {
                                                     UtaruDivider()
-                                                    DropdownMenuItem(
-                                                        text = { Text("${t(309)}: ${t.localizeEffort(settings?.effortCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                                    AnchoredPopupRow(
+                                                        label = "${t(309)}: ${t.localizeEffort(settings?.effortCurrent.orEmpty())} ▸",
                                                         onClick = { modelSubmenu = "effort" },
                                                     )
                                                 }
                                                 if (!settings?.summaries.isNullOrEmpty()) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("${t(1220)}: ${t.localizeSummary(settings?.summaryCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                                    AnchoredPopupRow(
+                                                        label = "${t(1220)}: ${t.localizeSummary(settings?.summaryCurrent.orEmpty())} ▸",
                                                         onClick = { modelSubmenu = "summary" },
                                                     )
                                                 }
                                                 if (profileObj?.provider == "antigravity" && !active.isDemo) {
                                                     UtaruDivider()
-                                                    DropdownMenuItem(
-                                                        text = { Text(t(1273), style = MaterialTheme.typography.bodyMedium, color = p.link) },
+                                                    AnchoredPopupRow(
+                                                        label = t(1273),
+                                                        textColor = p.link,
                                                         onClick = { showModelMenu = false; onOpenOrchestrator(profileObj.id) },
                                                     )
                                                 }
@@ -1568,22 +1453,6 @@ fun ChatScreen(
                 }
             }
         }
-    }
-
-    // --- Structured Chat Status Dialog (zero raw JSON!) ---
-    if (showStatusDialog && active != null) {
-        ChatStatusDialog(
-            info = statusInfoJson,
-            projectName = active.projectName,
-            repo = repo,
-            onDismiss = { showStatusDialog = false },
-            onReload = {
-                val sid = active.sessionId ?: return@ChatStatusDialog
-                scope.launch {
-                    statusInfoJson = repo.runAuthed { b, tok -> repo.api.get(b, "chat/status?id=${UtaruUrls.encodeSegment(sid)}", tok) }
-                }
-            },
-        )
     }
 
     // Skills picker dialog
@@ -1653,31 +1522,6 @@ fun ChatScreen(
             availableSkills = availableSkills,
             onDismiss = { showScheduleDialog = false },
             onUpdated = { scheduleResponse = it },
-        )
-    }
-
-    // /btw dialog
-    if (showBtwDialog) {
-        val winInk = p.windowInk
-        AlertDialog(
-            onDismissRequest = { showBtwDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1254), style = MaterialTheme.typography.titleSmall) },
-            text = { UtaruInputField(value = btwQuestion, onValueChange = { btwQuestion = it }, singleLine = false, minLines = 2, maxLines = 4, placeholder = t(307)) },
-            confirmButton = {
-                UtaruActionButton(enabled = btwQuestion.isNotBlank(), accent = true, onClick = {
-                    val q = btwQuestion.trim(); showBtwDialog = false
-                    btwCard = Triple(q, null, true)
-                    scope.launch {
-                        val res = repo.chatCommand("btw", JSONObject().put("question", q))
-                        val ans = res?.optString("answer")?.ifBlank { res.optString("text") }
-                        btwCard = Triple(q, ans ?: repo.ui.value.error ?: t(1324), false)
-                    }
-                }) { Text(t(312), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showBtwDialog = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
         )
     }
 
@@ -1884,105 +1728,6 @@ fun SplitChatPane(
                 Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(20.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun ChatStatusDialog(
-    info: JSONObject?,
-    projectName: String,
-    repo: UtaruRepository,
-    onDismiss: () -> Unit,
-    onReload: () -> Unit,
-) {
-    val t = repo.i18n
-    val p = LocalUtaruColors.current
-    val winInk = p.windowInk
-    val scope = rememberCoroutineScope()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = p.windows,
-        titleContentColor = winInk.fg,
-        textContentColor = winInk.fg,
-        title = { Text(t(1265), style = MaterialTheme.typography.titleSmall) },
-        text = {
-            Column(
-                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (info == null) {
-                    Text(t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                } else {
-                    val sess = info.optJSONObject("info")
-                    val set = info.optJSONObject("settings")
-                    val perms = info.optJSONArray("permissions").toObjectList()
-                    val reviews = info.optJSONArray("autoReview").toObjectList()
-
-                    Text(t(1284), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                    StatusKvRow("Session", sess?.optString("id").orEmpty())
-                    StatusKvRow("Status", sess?.optString("status").orEmpty())
-                    StatusKvRow(t(308), set?.optJSONObject("model")?.optString("current").orEmpty())
-                    StatusKvRow(t(320), set?.optJSONObject("mode")?.optString("current").orEmpty())
-                    set?.optJSONObject("effort")?.optString("current")?.takeIf { it.isNotBlank() }?.let {
-                        StatusKvRow(t(309), t.localizeEffort(it))
-                    }
-
-                    UtaruDivider()
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(t(1266), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                        if (perms.isNotEmpty()) {
-                            UtaruActionButton(danger = true, onClick = {
-                                scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "projects/permissions/reset", tok, JSONObject().put("project", projectName)) }
-                                    onReload()
-                                }
-                            }, padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)) {
-                                Text(t(1268), style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                    if (perms.isEmpty()) {
-                        Text(t(1267), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    } else {
-                        perms.forEach { pm ->
-                            Text(
-                                pm.optString("rule", pm.optString("key", pm.optString("tool"))),
-                                style = UtaruMonoStyle.copy(fontSize = 11.sp),
-                                color = winInk.fg,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).border(1.dp, p.border, RoundedCornerShape(5.dp)).padding(6.dp),
-                            )
-                        }
-                    }
-
-                    if (reviews.isNotEmpty()) {
-                        UtaruDivider()
-                        Text(t(1269), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                        reviews.take(10).forEach { rv ->
-                            val dec = rv.optString("decision")
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).border(1.dp, p.border, RoundedCornerShape(5.dp)).padding(6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(rv.optString("title", rv.optString("tool")), style = MaterialTheme.typography.labelSmall, color = winInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(t(if (dec == "escalated") 1253 else 1252), style = MaterialTheme.typography.labelSmall, color = if (dec == "escalated") p.warning else p.success)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { UtaruActionButton(onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
-    )
-}
-
-@Composable
-private fun StatusKvRow(k: String, v: String) {
-    val winInk = LocalUtaruColors.current.windowInk
-    if (v.isBlank()) return
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(k, style = MaterialTheme.typography.labelSmall, color = winInk.muted, modifier = Modifier.width(86.dp))
-        Text(v, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.fg, modifier = Modifier.weight(1f))
     }
 }
 
@@ -2940,4 +2685,98 @@ private suspend fun saveFileToDownloads(context: Context, file: File): Boolean =
             true
         }
     }.getOrDefault(false)
+}
+
+private enum class PopupHorizontalAnchor { START, CENTER, END }
+
+@Composable
+private fun AnchoredAbovePopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    horizontalAnchor: PopupHorizontalAnchor = PopupHorizontalAnchor.CENTER,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!expanded) return
+    val p = LocalUtaruColors.current
+    val density = LocalDensity.current
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+
+    val positionProvider = remember(horizontalAnchor, gapPx, marginPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val preferredX = when (horizontalAnchor) {
+                    PopupHorizontalAnchor.START -> anchorBounds.left
+                    PopupHorizontalAnchor.CENTER -> anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+                    PopupHorizontalAnchor.END -> anchorBounds.right - popupContentSize.width
+                }
+                val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                val x = preferredX.coerceIn(marginPx, maxX)
+                val preferredY = anchorBounds.top - popupContentSize.height - gapPx
+                val y = preferredY.coerceAtLeast(marginPx)
+                return IntOffset(x, y)
+            }
+        }
+    }
+
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(min = 176.dp, max = 280.dp)
+                .heightIn(max = 360.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = p.submenu,
+            border = BorderStroke(1.dp, p.border),
+            shadowElevation = 10.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnchoredPopupRow(
+    label: String,
+    selected: Boolean = false,
+    textColor: Color? = null,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val fg = textColor ?: if (selected) p.selectedInk.fg else p.submenuInk.fg
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (selected) p.selected else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        leading?.invoke()
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = fg,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }

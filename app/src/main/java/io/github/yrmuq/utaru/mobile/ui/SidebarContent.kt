@@ -94,7 +94,6 @@ fun SidebarContent(
     onOpenAccountStorage: (ProfileItem) -> Unit,
     onOpenOrchestrator: (ProfileItem) -> Unit,
     onOpenRecovery: () -> Unit,
-    onOpenDiff: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
@@ -110,7 +109,6 @@ fun SidebarContent(
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
-    var showSubagents by remember { mutableStateOf(false) }
     var showDevDialog by remember { mutableStateOf(false) }
 
     // Persisted collapse/expand maps seeded from ServerStore
@@ -222,7 +220,7 @@ fun SidebarContent(
                 Box {
                     UtaruIconBtn(
                         onClick = { showFilterMenu = true },
-                        active = showArchived || showSubagents || state.showAllChats,
+                        active = showArchived || state.showAllChats,
                     ) {
                         Icon(Icons.Rounded.Tune, contentDescription = t(263), tint = sbInk.fg, modifier = Modifier.size(15.dp))
                     }
@@ -248,15 +246,6 @@ fun SidebarContent(
                                 }
                             },
                             onClick = { showArchived = !showArchived },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Checkbox(checked = showSubagents, onCheckedChange = null)
-                                    Text(t(2025), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
-                                }
-                            },
-                            onClick = { showSubagents = !showSubagents },
                         )
                     }
                 }
@@ -541,7 +530,6 @@ fun SidebarContent(
                                                 expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
                                                 archiveExpanded = expandedArchives[proj.name] == true,
                                                 showArchived = showArchived,
-                                                showSubagents = showSubagents,
                                                 query = query,
                                                 wideLayout = wideLayout,
                                                 expandedChatRowId = expandedChatRowId,
@@ -549,7 +537,6 @@ fun SidebarContent(
                                                 onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                                 onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
                                                 onOpenProjectSettings = { projectSettingsTarget = proj },
-                                                onOpenDiff = { onOpenDiff(proj.name) },
                                                 onOpenChat = onOpenChat,
                                                 onOpenSplitChat = onOpenSplitChat,
                                                 onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
@@ -638,7 +625,6 @@ fun SidebarContent(
                                             expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
                                             archiveExpanded = expandedArchives[proj.name] == true,
                                             showArchived = showArchived,
-                                            showSubagents = showSubagents,
                                             query = query,
                                             wideLayout = wideLayout,
                                             expandedChatRowId = expandedChatRowId,
@@ -646,7 +632,6 @@ fun SidebarContent(
                                             onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                             onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
                                             onOpenProjectSettings = { projectSettingsTarget = proj },
-                                            onOpenDiff = { onOpenDiff(proj.name) },
                                             onOpenChat = onOpenChat,
                                             onOpenSplitChat = onOpenSplitChat,
                                             onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
@@ -703,7 +688,6 @@ fun SidebarContent(
                                             expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
                                             archiveExpanded = expandedArchives[proj.name] == true,
                                             showArchived = showArchived,
-                                            showSubagents = showSubagents,
                                             query = query,
                                             wideLayout = wideLayout,
                                             expandedChatRowId = expandedChatRowId,
@@ -711,7 +695,6 @@ fun SidebarContent(
                                             onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                             onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
                                             onOpenProjectSettings = { projectSettingsTarget = proj },
-                                            onOpenDiff = { onOpenDiff(proj.name) },
                                             onOpenChat = onOpenChat,
                                             onOpenSplitChat = onOpenSplitChat,
                                             onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
@@ -948,7 +931,6 @@ fun SidebarContent(
             project = proj,
             state = state,
             repo = repo,
-            onOpenDiff = onOpenDiff,
             onDismiss = { projectSettingsTarget = null },
         )
     }
@@ -1180,7 +1162,6 @@ private fun SidebarProjectBlock(
     expanded: Boolean,
     archiveExpanded: Boolean,
     showArchived: Boolean,
-    showSubagents: Boolean,
     query: String,
     wideLayout: Boolean,
     expandedChatRowId: String?,
@@ -1188,7 +1169,6 @@ private fun SidebarProjectBlock(
     onToggleArchive: () -> Unit,
     onExpandChatRow: (String) -> Unit,
     onOpenProjectSettings: () -> Unit,
-    onOpenDiff: () -> Unit,
     onOpenChat: (String, String, String?) -> Unit,
     onOpenSplitChat: (String, String, String?) -> Unit,
     onRenameChat: (String, ChatItem) -> Unit,
@@ -1201,7 +1181,7 @@ private fun SidebarProjectBlock(
 
     val matchingChats = project.chats.filter { ch ->
         val matchesAccount = state.showAllChats || project.profile == null || ch.profile == project.profile
-        val matchesSub = showSubagents || !ch.subagent
+        val matchesSub = !ch.subagent
         val matchesQuery = query.isEmpty() || ch.title.lowercase().contains(query) || project.name.lowercase().contains(query)
         matchesAccount && matchesSub && matchesQuery
     }
@@ -1210,7 +1190,11 @@ private fun SidebarProjectBlock(
     val activeChats = matchingChats.filter { !it.archived }
     val archivedChats = matchingChats.filter { it.archived }
     val liveSessions = state.state.sessions.filter { s ->
-        s.project == project.name && (s.chat == null || project.chats.none { it.id == s.chat })
+        s.project == project.name &&
+            !s.subagent &&
+            s.mode != "shell" &&
+            (state.showAllChats || project.profile == null || s.profile == project.profile) &&
+            (s.chat == null || project.chats.none { it.id == s.chat && it.profile == s.profile })
     }
     val hasActive = state.activeChat?.projectName == project.name
 
@@ -1259,10 +1243,6 @@ private fun SidebarProjectBlock(
                     DropdownMenuItem(
                         text = { Text(t(293), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                         onClick = { showProjMenu = false; onOpenProjectSettings() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(t(1227), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                        onClick = { showProjMenu = false; onOpenDiff() },
                     )
                 }
             }
@@ -1405,9 +1385,6 @@ private fun SidebarChatRow(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         UtaruActivityDot(activity, activeColor = fg, mutedColor = muted)
-        if (chat.subagent) {
-            Text("↳", fontSize = 12.sp, color = p.link)
-        }
         if (isForeign && ownerProfile != null) {
             UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = 15.dp)
         }

@@ -64,7 +64,6 @@ data class AppUiState(
     val chatScheduledPending: Int = 0,
     val chatScheduledMissed: Int = 0,
     val chatSteps: List<StepItem> = emptyList(),
-    val chatAgents: List<AgentItem> = emptyList(),
     val chatPhase: ChatPhase? = null,
     val chatElapsedMs: Long? = null,
     val chatTurnId: String? = null,
@@ -83,7 +82,6 @@ data class AppUiState(
     val chatFontSize: Int = 13,
     val density: String = "compact",
     val botLayout: String = "horizontal",
-    val subagentDays: Int = 7,
     val biometricLock: Boolean = false,
     val showAllChats: Boolean = false,
     val pendingOpenChatSignal: Int = 0,
@@ -107,7 +105,6 @@ class UtaruRepository(
             chatFontSize = store.chatFontSize,
             density = store.chatDensity,
             botLayout = store.botLayout,
-            subagentDays = store.subagentDays,
             biometricLock = store.biometricLock,
             showAllChats = store.showAllChats,
             appearance = store.cachedAppearanceJson?.let { raw ->
@@ -245,16 +242,6 @@ class UtaruRepository(
         if (_ui.value.authenticated) {
             scope.launch {
                 runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("botLayout", layout)) }
-            }
-        }
-    }
-
-    fun updateSubagentDays(days: Int) {
-        store.subagentDays = days
-        _ui.update { it.copy(subagentDays = days) }
-        if (_ui.value.authenticated) {
-            scope.launch {
-                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("subagentDays", days)) }
             }
         }
     }
@@ -554,13 +541,11 @@ class UtaruRepository(
         val serverDensity = (snap.preferences["chatDensity"] as? String)?.takeIf { it in setOf("full", "compact", "minimal") }
         val serverTheme = (snap.preferences["chatTheme"] as? String)?.takeIf { it.isNotBlank() }
         val serverBotLayout = (snap.preferences["botLayout"] as? String)?.takeIf { it in setOf("horizontal", "vertical") }
-        val serverSubDays = (snap.preferences["subagentDays"] as? Number)?.toInt()
 
         if (serverShowAll != null) store.showAllChats = serverShowAll
         if (serverDensity != null) store.chatDensity = serverDensity
         if (serverTheme != null && serverTheme != "auto") store.theme = serverTheme
         if (serverBotLayout != null) store.botLayout = serverBotLayout
-        if (serverSubDays != null) store.subagentDays = serverSubDays
 
         _ui.update {
             it.copy(
@@ -570,7 +555,6 @@ class UtaruRepository(
                 density = serverDensity ?: it.density,
                 theme = serverTheme ?: it.theme,
                 botLayout = serverBotLayout ?: it.botLayout,
-                subagentDays = serverSubDays ?: it.subagentDays,
             )
         }
         db.dao().saveSnapshot(CachedSnapshotEntity(server.id, snap.raw.toString(), System.currentTimeMillis()))
@@ -601,7 +585,6 @@ class UtaruRepository(
                 chatScheduledPending = 0,
                 chatScheduledMissed = 0,
                 chatSteps = emptyList(),
-                chatAgents = emptyList(),
                 chatPhase = null,
                 chatElapsedMs = null,
                 chatTurnId = null,
@@ -752,7 +735,6 @@ class UtaruRepository(
                 chatApprovals = demoApprovals,
                 chatQueued = emptyList(),
                 chatSteps = emptyList(),
-                chatAgents = emptyList(),
                 chatPhase = null,
                 chatConnection = "open",
             )
@@ -775,7 +757,6 @@ class UtaruRepository(
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
                 chatSteps = emptyList(),
-                chatAgents = emptyList(),
                 chatPhase = null,
                 chatConnection = "idle",
             )
@@ -1176,7 +1157,6 @@ class UtaruRepository(
                 chatScheduledPending = if (packet.full || packet.hasScheduled) packet.scheduledPending else state.chatScheduledPending,
                 chatScheduledMissed = if (packet.full || packet.hasScheduled) packet.scheduledMissed else state.chatScheduledMissed,
                 chatSteps = if (packet.full || packet.hasSteps) packet.steps else state.chatSteps,
-                chatAgents = if (packet.full || packet.hasAgents) packet.agents else state.chatAgents,
                 chatPhase = if (packet.full || packet.hasPhase) packet.phase else state.chatPhase,
                 chatElapsedMs = if (packet.full || packet.hasTaskElapsedMs) packet.taskElapsedMs else state.chatElapsedMs,
                 chatTurnId = if (packet.full || packet.hasTurnId) packet.turnId else state.chatTurnId,

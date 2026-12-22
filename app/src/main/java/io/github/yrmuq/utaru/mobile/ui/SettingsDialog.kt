@@ -360,27 +360,7 @@ private fun SettingsMainTab(
         repo.refreshVoiceConfig()
     }
 
-    // 1. Keep subagent chats for (t(1091))
-    val subagentOptions = listOf(
-        "1" to t(1092),
-        "2" to t(1093),
-        "3" to t(1094),
-        "7" to t(1095),
-        "14" to t(1096),
-        "30" to t(1097),
-        "0" to t(1098),
-    )
-    val subagentCur = state.subagentDays.toString()
-    SettingsRow(t(1091)) {
-        SettingsDropdown(
-            selectedLabel = subagentOptions.firstOrNull { it.first == subagentCur }?.second ?: t(1093),
-            options = subagentOptions,
-            selectedId = subagentCur,
-            onSelect = { it.toIntOrNull()?.let { days -> repo.updateSubagentDays(days) } },
-        )
-    }
-
-    // 2. Bot layout (t(1104): Horizontal t(1105) / Vertical t(1106))
+    // 1. Bot layout (t(1104): Horizontal t(1105) / Vertical t(1106))
     val botLayoutOptions = listOf("horizontal" to t(1105), "vertical" to t(1106))
     SettingsRow(t(1104)) {
         SettingsDropdown(
