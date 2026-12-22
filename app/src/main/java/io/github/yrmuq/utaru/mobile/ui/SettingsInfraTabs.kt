@@ -887,9 +887,18 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
             confirmButton = {
                 UtaruActionButton(enabled = installName.isNotBlank(), accent = true, onClick = {
                     val id = installName.trim(); val arr = JSONArray().apply { files.forEach { put(it) } }
+                    val existingList = if (kind == "plugins") pluginsList else items
+                    val isExisting = existingList.any { it.optString("id") == id }
                     pendingInstall = null
                     scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)) }
+                        val saveBody = JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)
+                        if (isExisting) {
+                            val opened = repo.runAuthed { b, tok ->
+                                repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "open").put("id", id))
+                            }
+                            opened?.optString("version")?.takeIf { it.isNotBlank() }?.let { saveBody.put("version", it) }
+                        }
+                        repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, saveBody) }
                         reload()
                     }
                 }) { Text(t(1376), style = MaterialTheme.typography.bodySmall) }

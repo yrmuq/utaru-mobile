@@ -273,6 +273,8 @@ fun ProjectSettingsDialog(
     val selectedTools = remember { mutableStateListOf<String>() }
     val selectedSkills = remember { mutableStateListOf<String>() }
     val selectedPlugins = remember { mutableStateListOf<String>() }
+    var skillsWrite by remember { mutableStateOf(false) }
+    var pluginsWrite by remember { mutableStateOf(false) }
     var policyLoaded by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -287,6 +289,8 @@ fun ProjectSettingsDialog(
             selectedTools.clear(); selectedTools.addAll(pol?.optJSONArray("tools").toStringList())
             selectedSkills.clear(); selectedSkills.addAll(pol?.optJSONArray("skills").toStringList())
             selectedPlugins.clear(); selectedPlugins.addAll(pol?.optJSONArray("plugins").toStringList())
+            skillsWrite = pol?.optBoolean("skillsWrite", false) == true
+            pluginsWrite = pol?.optBoolean("pluginsWrite", false) == true
             policyLoaded = true
         }
     }
@@ -459,6 +463,14 @@ fun ProjectSettingsDialog(
 
                         "skills" -> {
                             Text(t(1151), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                            PolicyToggleRow(
+                                label = t(1406),
+                                subtitle = t(1407),
+                                subtitleWarn = skillsWrite,
+                                checked = skillsWrite,
+                                onToggle = { skillsWrite = it },
+                            )
+                            UtaruDivider()
                             val skillsArr = catalog?.optJSONArray("skills").toObjectList()
                             val allKeys = skillsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -483,6 +495,14 @@ fun ProjectSettingsDialog(
 
                         "plugins" -> {
                             Text(t(1152), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                            PolicyToggleRow(
+                                label = t(1408),
+                                subtitle = t(1409),
+                                subtitleWarn = pluginsWrite,
+                                checked = pluginsWrite,
+                                onToggle = { pluginsWrite = it },
+                            )
+                            UtaruDivider()
                             val pluginsArr = catalog?.optJSONArray("plugins").toObjectList()
                             val allKeys = pluginsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -561,6 +581,8 @@ fun ProjectSettingsDialog(
                                         .put("tools", JSONArray(selectedTools))
                                         .put("skills", JSONArray(selectedSkills))
                                         .put("plugins", JSONArray(selectedPlugins))
+                                        .put("skillsWrite", skillsWrite)
+                                        .put("pluginsWrite", pluginsWrite)
                                     repo.runAuthed { b, tok ->
                                         repo.api.post(b, "policy", tok, JSONObject().put("project", targetName).put("policy", polBody))
                                     }
