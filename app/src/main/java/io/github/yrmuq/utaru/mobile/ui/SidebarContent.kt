@@ -2,7 +2,6 @@ package io.github.yrmuq.utaru.mobile.ui
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,72 +9,42 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOff
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,552 +53,677 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import io.github.yrmuq.utaru.mobile.R
 import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.BotSummary
 import io.github.yrmuq.utaru.mobile.data.ChatItem
-import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.ProjectItem
 import io.github.yrmuq.utaru.mobile.data.ProjectListItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 
-enum class NavSection {
-    HOME,
-    CHAT,
-    BOTS,
-    GITHUB,
-    INTEGRATIONS,
-    EXTENSIONS,
-    SECURITY,
-    PROXY,
-    ACCOUNTS,
-    SETTINGS,
-}
-
-private data class NewProjectTarget(
-    val open: Boolean = false,
-    val profileId: String? = null,
-    val listId: String? = null,
-)
+enum class SidebarMode { CHATS, PROJECTS }
 
 @Composable
 fun SidebarContent(
     state: AppUiState,
     repo: UtaruRepository,
-    selectedSection: NavSection,
-    onSelectSection: (NavSection) -> Unit,
+    mode: SidebarMode,
+    wideLayout: Boolean,
+    devUnlocked: Boolean,
+    selectedBotId: String?,
+    selectedGithubRepo: String?,
+    onModeChange: (SidebarMode) -> Unit,
     onOpenChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
+    onOpenSplitChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
+    onOpenBot: (botId: String) -> Unit,
+    onCreateBot: () -> Unit,
+    onSelectGithubRepo: (String?) -> Unit,
+    onOpenSettings: (initialTab: String) -> Unit,
+    onOpenAccountLogin: (ProfileItem) -> Unit,
+    onOpenAccountStorage: (ProfileItem) -> Unit,
+    onOpenOrchestrator: (ProfileItem) -> Unit,
+    onOpenRecovery: () -> Unit,
+    onOpenDiff: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
-    val context = LocalContext.current
-    val extra = LocalUtaruColors.current
+    val p = LocalUtaruColors.current
+    val sbInk = p.sidebarInk
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val baseUrl = repo.currentBaseUrl()
 
-    var searchVisible by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
+    var showFilterMenu by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var pullAccum by remember { mutableFloatStateOf(0f) }
+    var showArchived by remember { mutableStateOf(false) }
+    var showSubagents by remember { mutableStateOf(false) }
+    var showDevDialog by remember { mutableStateOf(false) }
 
-    val expandedAccounts = remember { mutableStateMapOf<String, Boolean>() }
-    val expandedLists = remember { mutableStateMapOf<String, Boolean>() }
-    val expandedProjects = remember { mutableStateMapOf<String, Boolean>() }
+    // Persisted collapse/expand maps seeded from ServerStore
+    val collapsedAccounts = remember {
+        mutableStateMapOf<String, Boolean>().apply {
+            repo.store.collapsedAccounts.forEach { put(it, true) }
+        }
+    }
+    val collapsedLists = remember {
+        mutableStateMapOf<String, Boolean>().apply {
+            repo.store.collapsedLists.forEach { put(it, true) }
+        }
+    }
+    val expandedProjects = remember {
+        mutableStateMapOf<String, Boolean>().apply {
+            repo.store.expandedProjects.forEach { put(it, true) }
+        }
+    }
     val expandedArchives = remember { mutableStateMapOf<String, Boolean>() }
+    var expandedChatRowId by remember { mutableStateOf<String?>(null) }
 
-    var modeMenu by remember { mutableStateOf(false) }
-    var headerAddMenu by remember { mutableStateOf(false) }
-    var newProjectTarget by remember { mutableStateOf(NewProjectTarget()) }
+    // Modals opened directly from sidebar
+    var accountEditorTarget by remember { mutableStateOf<Pair<Boolean, ProfileItem?>?>(null) }
+    var deleteAccountTarget by remember { mutableStateOf<ProfileItem?>(null) }
+    var logoutAccountTarget by remember { mutableStateOf<ProfileItem?>(null) }
+    var newProjectTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) } // (profileId, listId)
     var newProjectName by remember { mutableStateOf("") }
-    var listDialogTarget by remember { mutableStateOf<Pair<Boolean, ProjectListItem?>>(false to null) }
+    var projectSettingsTarget by remember { mutableStateOf<ProjectItem?>(null) }
+    var showNewListDialog by remember { mutableStateOf(false) }
     var listDialogName by remember { mutableStateOf("") }
+    var renameListTarget by remember { mutableStateOf<ProjectListItem?>(null) }
+    var deleteListTarget by remember { mutableStateOf<ProjectListItem?>(null) }
     var renameChatTarget by remember { mutableStateOf<Triple<String, String, ChatItem>?>(null) }
     var renameChatText by remember { mutableStateOf("") }
+    var deleteChatTarget by remember { mutableStateOf<Triple<String, String, ChatItem>?>(null) }
 
-    // Account edit dialog right from home tree
-    var editAccountTarget by remember { mutableStateOf<ProfileItem?>(null) }
-    var editAccountLabel by remember { mutableStateOf("") }
-    var editAccountAccent by remember { mutableStateOf("") }
-
-    // Project settings dialog (rename, note, bind account/list, remote control, diff, delete)
-    var settingsProject by remember { mutableStateOf<ProjectItem?>(null) }
-    var projNewName by remember { mutableStateOf("") }
-    var projNote by remember { mutableStateOf("") }
-    var projBindProfile by remember { mutableStateOf<String?>(null) }
-    var projBindList by remember { mutableStateOf<String?>(null) }
-    var diffDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-    var confirmDelete by remember { mutableStateOf<Triple<String, String, suspend () -> Unit>?>(null) }
-
-    val query = searchQuery.trim().lowercase()
     val profiles = state.state.profiles
-    val projects = state.state.projects
-    val projectLists = state.state.projectLists
-    val validListIds = remember(projectLists) { projectLists.map { it.id }.toSet() }
-    val pendingOps = state.state.raw.optJSONArray("pending").toObjectList()
-    val unavailableIds = remember(state.state.raw) {
-        val arr = state.state.raw.optJSONArray("unavailable") ?: return@remember emptySet<String>()
-        List(arr.length()) { arr.optString(it) }.toSet()
-    }
-    val remoteItems = state.state.raw.optJSONArray("remote").toObjectList()
+    val profileById = remember(profiles) { profiles.associateBy { it.id } }
+    val lists = remember(state.state.projectLists) { state.state.projectLists.sortedBy { it.position } }
+    val validListIds = remember(lists) { lists.map { it.id }.toSet() }
+    val validProfileIds = remember(profiles) { profiles.map { it.id }.toSet() }
+    val query = searchQuery.trim().lowercase()
 
-    val pullToSearch = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (searchVisible && available.y < -12f && searchQuery.isEmpty() &&
-                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-                ) {
-                    searchVisible = false
-                    pullAccum = 0f
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput &&
-                    listState.firstVisibleItemIndex == 0 &&
-                    listState.firstVisibleItemScrollOffset == 0 &&
-                    available.y > 0f
-                ) {
-                    pullAccum += available.y
-                    if (pullAccum > 70f) {
-                        searchVisible = true
-                        pullAccum = 0f
-                    }
-                } else if (available.y < 0f) {
-                    pullAccum = 0f
-                }
-                return Offset.Zero
-            }
-        }
+    fun toggleAccount(id: String) {
+        val next = !(collapsedAccounts[id] ?: false)
+        collapsedAccounts[id] = next
+        repo.store.collapsedAccounts = collapsedAccounts.filterValues { it }.keys.toSet()
     }
 
-    val fallbackProjects = remember(projects, validListIds, query) {
-        projects.filter { p ->
-            p.profile.isNullOrBlank() && (p.list.isNullOrBlank() || p.list !in validListIds) &&
-                projectMatchesQuery(p, query)
-        }
+    fun toggleList(id: String) {
+        val next = !(collapsedLists[id] ?: false)
+        collapsedLists[id] = next
+        repo.store.collapsedLists = collapsedLists.filterValues { it }.keys.toSet()
+    }
+
+    fun toggleProject(name: String) {
+        val next = !(expandedProjects[name] ?: false)
+        expandedProjects[name] = next
+        repo.store.expandedProjects = expandedProjects.filterValues { it }.keys.toSet()
     }
 
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .background(extra.sidebar)
-            .statusBarsPadding()
+            .background(p.sidebar)
             .navigationBarsPadding(),
     ) {
-        // Header: mode switcher (Чаты / Проекты), showAllChats filter, refresh, + menu
+        // #sidebar-header
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_utaru_logo),
-                contentDescription = "Utaru",
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)),
-            )
-            Box(modifier = Modifier.weight(1f)) {
+            Box {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { modeMenu = true }
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showModeMenu = true }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        if (selectedSection == NavSection.GITHUB) t(8) else t(1178),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1,
+                        text = if (mode == SidebarMode.CHATS) t(1178) else t(8),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = sbInk.fg,
                     )
-                    Icon(Icons.Rounded.ExpandMore, t(1209), modifier = Modifier.size(18.dp))
+                    Text("▾", fontSize = 11.sp, color = sbInk.muted)
                 }
-                DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                    DropdownMenuItem(text = { Text(t(1178)) }, onClick = { modeMenu = false; onSelectSection(NavSection.HOME) })
-                    DropdownMenuItem(text = { Text("GitHub ${t(8)}") }, onClick = { modeMenu = false; onSelectSection(NavSection.GITHUB) })
-                }
-            }
-            IconButton(
-                onClick = { repo.updateShowAllChats(!state.showAllChats) },
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (state.showAllChats) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-            ) {
-                Icon(Icons.Rounded.FilterList, t(263), tint = if (state.showAllChats) MaterialTheme.colorScheme.onPrimaryContainer else extra.subtleText, modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = { scope.launch { repo.refreshAll() } }, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.Refresh, t(2034), tint = extra.subtleText, modifier = Modifier.size(18.dp))
-            }
-            Box {
-                IconButton(
-                    onClick = { headerAddMenu = true },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                DropdownMenu(
+                    expanded = showModeMenu,
+                    onDismissRequest = { showModeMenu = false },
+                    modifier = Modifier.background(p.submenu),
                 ) {
-                    Icon(Icons.Rounded.Add, t(1173), tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                    DropdownMenuItem(
+                        text = { Text(t(1178), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                        onClick = { showModeMenu = false; onModeChange(SidebarMode.CHATS) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t(8), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                        onClick = { showModeMenu = false; onModeChange(SidebarMode.PROJECTS) },
+                    )
                 }
-                DropdownMenu(expanded = headerAddMenu, onDismissRequest = { headerAddMenu = false }) {
-                    DropdownMenuItem(text = { Text(t(1174)) }, leadingIcon = { Icon(Icons.Rounded.AccountCircle, null) }, onClick = { headerAddMenu = false; onSelectSection(NavSection.ACCOUNTS) })
-                    DropdownMenuItem(text = { Text(t(1175)) }, leadingIcon = { Icon(Icons.Rounded.SmartToy, null) }, onClick = { headerAddMenu = false; onSelectSection(NavSection.BOTS) })
-                    DropdownMenuItem(text = { Text(t(1211)) }, leadingIcon = { Icon(Icons.Rounded.Layers, null) }, onClick = { headerAddMenu = false; listDialogName = ""; listDialogTarget = true to null })
-                    DropdownMenuItem(text = { Text(t(8)) }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { headerAddMenu = false; newProjectName = ""; newProjectTarget = NewProjectTarget(open = true, profileId = profiles.firstOrNull()?.id) })
+            }
+
+            if (mode == SidebarMode.CHATS) {
+                Box {
+                    UtaruIconBtn(
+                        onClick = { showFilterMenu = true },
+                        active = showArchived || showSubagents || state.showAllChats,
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = t(263), tint = sbInk.fg, modifier = Modifier.size(15.dp))
+                    }
+                    DropdownMenu(
+                        expanded = showFilterMenu,
+                        onDismissRequest = { showFilterMenu = false },
+                        modifier = Modifier.background(p.submenu),
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Checkbox(checked = state.showAllChats, onCheckedChange = null)
+                                    Text(t(2006), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
+                                }
+                            },
+                            onClick = { repo.updateShowAllChats(!state.showAllChats) },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Checkbox(checked = showArchived, onCheckedChange = null)
+                                    Text(t(1139), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
+                                }
+                            },
+                            onClick = { showArchived = !showArchived },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Checkbox(checked = showSubagents, onCheckedChange = null)
+                                    Text(t(2025), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
+                                }
+                            },
+                            onClick = { showSubagents = !showSubagents },
+                        )
+                    }
+                }
+
+                UtaruIconBtn(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }, active = showSearch) {
+                    Icon(Icons.Rounded.Search, contentDescription = t(1234), tint = sbInk.fg, modifier = Modifier.size(15.dp))
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (mode == SidebarMode.CHATS) {
+                Box {
+                    UtaruActionButton(
+                        onClick = { showAddMenu = true },
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(t(1173), style = MaterialTheme.typography.bodySmall)
+                    }
+                    DropdownMenu(
+                        expanded = showAddMenu,
+                        onDismissRequest = { showAddMenu = false },
+                        modifier = Modifier.background(p.submenu),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(t(10), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showAddMenu = false; accountEditorTarget = true to null },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showAddMenu = false; newProjectName = ""; newProjectTarget = null to null },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t(1212), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showAddMenu = false; listDialogName = ""; showNewListDialog = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t(804), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showAddMenu = false; onCreateBot() },
+                        )
+                    }
                 }
             }
         }
+        UtaruDivider()
 
-        if (!state.error.isNullOrBlank()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().background(extra.danger.copy(alpha = 0.14f)).padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.error, style = MaterialTheme.typography.bodySmall, color = extra.danger, modifier = Modifier.weight(1f))
-                TextButton(onClick = { repo.clearMessages() }) { Text(t(27), style = MaterialTheme.typography.labelSmall) }
-            }
-        }
-
-        // Slim pull-down search bar (hidden by default)
-        AnimatedVisibility(visible = searchVisible || query.isNotEmpty()) {
+        // Search bar
+        AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(extra.surfaceRaised)
-                    .border(1.dp, extra.border, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Rounded.Search, null, tint = extra.subtleText, modifier = Modifier.size(16.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (searchQuery.isEmpty()) Text(t(1234), style = MaterialTheme.typography.bodySmall, color = extra.subtleText)
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                IconButton(onClick = { searchQuery = ""; searchVisible = false }, modifier = Modifier.size(22.dp)) {
-                    Icon(Icons.Rounded.Close, t(27), tint = extra.subtleText, modifier = Modifier.size(15.dp))
-                }
+                UtaruInputField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = t(1235),
+                    modifier = Modifier.weight(1f),
+                    trailing = if (searchQuery.isNotEmpty()) {
+                        {
+                            UtaruIconBtn(onClick = { searchQuery = "" }, size = 20.dp) {
+                                Icon(Icons.Rounded.Close, t(27), tint = p.inputInk.muted, modifier = Modifier.size(13.dp))
+                            }
+                        }
+                    } else null,
+                )
             }
         }
 
-        HorizontalDivider(color = extra.border.copy(alpha = 0.7f))
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .nestedScroll(pullToSearch)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // Bots bar directly in tree (mirrors botUi.sidebar())
-            if (query.isEmpty() && state.state.bots.isNotEmpty()) {
-                item(key = "bots_strip") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        state.state.bots.forEach { bot ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = extra.surfaceRaised,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, if (bot.approval) extra.warnBorder else extra.border.copy(alpha = 0.7f)),
-                                modifier = Modifier.clickable { onSelectSection(NavSection.BOTS) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(Icons.Rounded.SmartToy, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                                    Text(bot.name, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    if (bot.unread > 0 || bot.approval) {
-                                        Box(modifier = Modifier.size(7.dp).background(if (bot.approval) extra.warnAccent else MaterialTheme.colorScheme.primary, CircleShape))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (profiles.isEmpty() && projectLists.isEmpty() && fallbackProjects.isEmpty()) {
-                item { Text(t(2028), style = MaterialTheme.typography.bodySmall, color = extra.subtleText, modifier = Modifier.padding(14.dp)) }
-            }
-
-            // 1. Accounts -> Projects (strictly p.profile === account.id) -> Chats
-            items(profiles, key = { "acc_${it.id}" }) { profile ->
-                val idx = profiles.indexOfFirst { it.id == profile.id }
-                val accountProjects = projects.filter { p -> p.profile == profile.id && projectMatchesQuery(p, query) }
-                if (query.isNotEmpty() && accountProjects.isEmpty()) return@items
-                val isExpanded = if (query.isNotEmpty()) true else (expandedAccounts[profile.id] ?: true)
-                val usage = state.usages[profile.id]
-                val needsLogin = !profile.signedIn && !profile.deleting
-                val isUnavail = profile.id in unavailableIds
-                var accMenu by remember { mutableStateOf(false) }
-
-                val accentColor = remember(profile.accent) {
-                    profile.accent?.trim()?.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }?.let { hex ->
-                        runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = extra.surfaceRaised,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor?.copy(alpha = 0.65f) ?: extra.border.copy(alpha = 0.75f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        // Main sidebar scroll content
+        if (mode == SidebarMode.PROJECTS) {
+            GitHubSidebarList(
+                repo = repo,
+                selectedRepo = selectedGithubRepo,
+                onSelectRepo = onSelectGithubRepo,
+                onOpenVault = { onOpenSettings("vault") },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Recovery prompt banner if hidden chats detected
+                if (state.state.recoveryCount > 0) {
+                    item(key = "recovery-banner") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { expandedAccounts[profile.id] = !isExpanded }
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(p.warning.copy(alpha = 0.14f))
+                                .border(1.dp, p.warning, RoundedCornerShape(7.dp))
+                                .clickable { onOpenRecovery() }
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Icon(if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = extra.subtleText, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Rounded.Person, null, tint = if (needsLogin) extra.warnAccent else MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(profile.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val sub = when {
-                                    profile.deleting -> t(89)
-                                    needsLogin -> t(300)
-                                    isUnavail -> "${profile.provider} !"
-                                    else -> profile.provider
-                                }
-                                Text(sub, style = MaterialTheme.typography.labelSmall, color = if (needsLogin || isUnavail) extra.warnAccent else extra.subtleText)
-                            }
-                            if (!profile.deleting && !needsLogin) {
-                                IconButton(onClick = { newProjectName = ""; newProjectTarget = NewProjectTarget(open = true, profileId = profile.id) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Rounded.Add, t(279, "name" to profile.label), modifier = Modifier.size(17.dp))
-                                }
-                            }
-                            Box {
-                                IconButton(onClick = { accMenu = true }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Rounded.MoreVert, null, modifier = Modifier.size(16.dp))
-                                }
-                                DropdownMenu(expanded = accMenu, onDismissRequest = { accMenu = false }) {
-                                    DropdownMenuItem(text = { Text(t(275)) }, onClick = {
-                                        accMenu = false; editAccountTarget = profile; editAccountLabel = profile.label; editAccountAccent = profile.accent.orEmpty()
-                                    })
-                                    if (profile.provider == "antigravity") {
-                                        DropdownMenuItem(text = { Text(t(1237)) }, onClick = { accMenu = false; onSelectSection(NavSection.ACCOUNTS) })
-                                    }
-                                    if (idx > 0) {
-                                        DropdownMenuItem(text = { Text(t(257)) }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) }, onClick = {
-                                            accMenu = false
-                                            val prev = profiles[idx - 1].id
-                                            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "profiles/reorder", tok, JSONObject().put("profile", profile.id).put("before", prev)) }; repo.refreshState() }
-                                        })
-                                    }
-                                    if (idx < profiles.lastIndex) {
-                                        DropdownMenuItem(text = { Text(t(258)) }, leadingIcon = { Icon(Icons.Rounded.ArrowDownward, null) }, onClick = {
-                                            accMenu = false
-                                            val after = profiles.getOrNull(idx + 2)?.id
-                                            scope.launch {
-                                                val body = JSONObject().put("profile", profile.id).put("before", after ?: JSONObject.NULL)
-                                                repo.runAuthed { b, tok -> repo.api.post(b, "profiles/reorder", tok, body) }
-                                                repo.refreshState()
-                                            }
-                                        })
-                                    }
-                                    if (profile.signedIn) {
-                                        DropdownMenuItem(text = { Text(t(1241)) }, onClick = {
-                                            accMenu = false
-                                            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "profiles/logout", tok, JSONObject().put("profile", profile.id)) }; repo.refreshAll() }
-                                        })
-                                    }
-                                    DropdownMenuItem(text = { Text(t(78), color = extra.danger) }, onClick = {
-                                        accMenu = false
-                                        confirmDelete = Triple(t(78), profile.label) {
-                                            repo.runAuthed { b, tok -> repo.api.post(b, "profiles/delete", tok, JSONObject().put("profile", profile.id).put("confirm", true)) }
-                                            repo.refreshAll()
-                                        }
-                                    })
-                                }
-                            }
+                            Text(
+                                "${t(701)} (${state.state.recoveryCount})",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = p.warning,
+                            )
+                            Text("→", color = p.warning)
                         }
+                    }
+                }
 
-                        if (needsLogin) {
-                            OutlinedButton(onClick = { onSelectSection(NavSection.ACCOUNTS) }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).fillMaxWidth()) {
-                                Text(t(37))
-                            }
+                // Bots section (above accounts, matching web lore.md!)
+                if (state.state.bots.isNotEmpty()) {
+                    item(key = "bots-section") {
+                        SidebarBotsBlock(
+                            bots = state.state.bots,
+                            layout = state.botLayout,
+                            selectedBotId = selectedBotId,
+                            onOpenBot = onOpenBot,
+                            t = t,
+                        )
+                    }
+                }
+
+                // Account cards
+                profiles.forEachIndexed { idx, profile ->
+                    item(key = "acc_${profile.id}") {
+                        val isCollapsed = collapsedAccounts[profile.id] == true && query.isEmpty()
+                        val accountProjects = state.state.projects.filter {
+                            it.profile == profile.id && (it.list == null || it.list !in validListIds)
                         }
+                        val outlineColor = resolveAccountAccent(profile.accent, profile.provider)
+                        var showAccMenu by remember { mutableStateOf(false) }
 
-                        if (usage != null && usage.windows.isNotEmpty()) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                usage.windows.take(2).forEach { w ->
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(w.label, style = MaterialTheme.typography.labelSmall, color = extra.subtleText, modifier = Modifier.width(56.dp), maxLines = 1)
-                                        LinearProgressIndicator(
-                                            progress = { w.remaining.coerceIn(0, 100) / 100f },
-                                            modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)),
-                                            color = when { w.remaining < 15 -> extra.danger; w.remaining < 35 -> extra.warnAccent; else -> MaterialTheme.colorScheme.primary },
-                                            trackColor = extra.border.copy(alpha = 0.6f),
-                                        )
-                                        Text("${w.remaining}%", style = MaterialTheme.typography.labelSmall, color = extra.subtleText)
-                                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .drawBehind {
+                                    val sideW = 2.dp.toPx()
+                                    drawRoundRect(
+                                        color = p.border,
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                                    )
+                                    drawLine(outlineColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+                                    drawLine(outlineColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
                                 }
-                            }
-                        } else if (usage?.issue != null) {
+                                .padding(vertical = 3.dp),
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().clickable { scope.launch { repo.refreshUsage(profile.id, true) } }.padding(horizontal = 14.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                Text(usage.detail ?: usage.issue, style = MaterialTheme.typography.labelSmall, color = extra.warnAccent, maxLines = 2, modifier = Modifier.weight(1f))
-                                Icon(Icons.Rounded.Refresh, t(2034), tint = extra.warnAccent, modifier = Modifier.size(14.dp))
-                            }
-                        }
-
-                        if (isExpanded) {
-                            if (accountProjects.isEmpty()) {
-                                Text(t(if (needsLogin) 300 else 38), style = MaterialTheme.typography.bodySmall, color = extra.subtleText, modifier = Modifier.padding(start = 36.dp, bottom = 8.dp))
-                            } else {
-                                Column(modifier = Modifier.padding(start = 10.dp, end = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    accountProjects.forEach { proj ->
-                                        ProjectTreeNode(
-                                            project = proj,
-                                            query = query,
-                                            state = state,
-                                            selectedSection = selectedSection,
-                                            expanded = if (query.isNotEmpty()) true else (expandedProjects[proj.name] ?: (proj.name == state.activeChat?.projectName)),
-                                            archiveExpanded = if (query.isNotEmpty()) true else (expandedArchives[proj.name] ?: false),
-                                            onToggleExpand = { expandedProjects[proj.name] = !(expandedProjects[proj.name] ?: (proj.name == state.activeChat?.projectName)) },
-                                            onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
-                                            onNewChat = { proj.profile?.let { onOpenChat(it, proj.name, null) } },
-                                            onOpenChat = { chat -> onOpenChat(chat.profile, proj.name, chat.id) },
-                                            onProjectSettings = {
-                                                settingsProject = proj; projNewName = proj.name; projNote = proj.note
-                                                projBindProfile = proj.profile; projBindList = proj.list
-                                            },
-                                            onRenameChat = { chat -> renameChatTarget = Triple(proj.name, chat.profile, chat); renameChatText = chat.title },
-                                            onArchiveChat = { chat ->
-                                                scope.launch {
-                                                    repo.runAuthed { b, tok -> repo.api.post(b, "chats/archive", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("archived", !chat.archived)) }
-                                                    repo.refreshState()
-                                                }
-                                            },
-                                            onDeleteChat = { chat ->
-                                                confirmDelete = Triple(t(29), chat.title.ifBlank { t(30) }) {
-                                                    repo.runAuthed { b, tok -> repo.api.post(b, "chats/delete", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("confirm", true)) }
-                                                    repo.refreshState()
-                                                }
-                                            },
-                                            t = t,
+                                UtaruIconBtn(onClick = { toggleAccount(profile.id) }, size = 22.dp) {
+                                    UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable { showAccMenu = true }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = 20.dp)
+                                        Text(
+                                            text = profile.label,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = sbInk.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                        if (profile.deleting) {
+                                            Text(t(78), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showAccMenu,
+                                        onDismissRequest = { showAccMenu = false },
+                                        modifier = Modifier.background(p.submenu),
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = { showAccMenu = false; newProjectName = ""; newProjectTarget = profile.id to null },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(t(275), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = { showAccMenu = false; accountEditorTarget = false to profile },
+                                        )
+                                        if (profile.provider == "antigravity") {
+                                            DropdownMenuItem(
+                                                text = { Text(t(1237), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = { showAccMenu = false; onOpenAccountStorage(profile) },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(t(1273), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = { showAccMenu = false; onOpenOrchestrator(profile) },
+                                            )
+                                        }
+                                        if (idx > 0) {
+                                            DropdownMenuItem(
+                                                text = { Text(t(257), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = {
+                                                    showAccMenu = false
+                                                    scope.launch {
+                                                        repo.runAuthed { b, tok ->
+                                                            repo.api.post(b, "profiles/reorder", tok, JSONObject().put("profile", profile.id).put("before", profiles[idx - 1].id))
+                                                        }
+                                                        repo.refreshState()
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (idx < profiles.lastIndex) {
+                                            DropdownMenuItem(
+                                                text = { Text(t(258), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = {
+                                                    showAccMenu = false
+                                                    val beforeId = if (idx + 2 < profiles.size) profiles[idx + 2].id else null
+                                                    scope.launch {
+                                                        repo.runAuthed { b, tok ->
+                                                            repo.api.post(b, "profiles/reorder", tok, JSONObject().put("profile", profile.id).put("before", beforeId ?: JSONObject.NULL))
+                                                        }
+                                                        repo.refreshState()
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(if (profile.signedIn) t(1241) else t(37), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = {
+                                                showAccMenu = false
+                                                if (profile.signedIn) logoutAccountTarget = profile else onOpenAccountLogin(profile)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(t(78), style = MaterialTheme.typography.bodySmall, color = p.error) },
+                                            onClick = { showAccMenu = false; deleteAccountTarget = profile },
+                                        )
+                                    }
+                                }
+
+                                if (!profile.signedIn) {
+                                    UtaruActionButton(
+                                        onClick = { onOpenAccountLogin(profile) },
+                                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(t(37), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                } else {
+                                    UtaruIconBtn(
+                                        onClick = { newProjectName = ""; newProjectTarget = profile.id to null },
+                                        size = 24.dp,
+                                    ) {
+                                        Icon(Icons.Rounded.Add, t(9), tint = sbInk.muted, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+
+                            if (!isCollapsed) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                                    if (accountProjects.isEmpty()) {
+                                        Text(
+                                            t(38),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = sbInk.muted,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    } else {
+                                        accountProjects.forEach { proj ->
+                                            SidebarProjectBlock(
+                                                project = proj,
+                                                state = state,
+                                                profileById = profileById,
+                                                baseUrl = baseUrl,
+                                                t = t,
+                                                expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
+                                                archiveExpanded = expandedArchives[proj.name] == true,
+                                                showArchived = showArchived,
+                                                showSubagents = showSubagents,
+                                                query = query,
+                                                wideLayout = wideLayout,
+                                                expandedChatRowId = expandedChatRowId,
+                                                onToggleProject = { toggleProject(proj.name) },
+                                                onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
+                                                onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
+                                                onOpenProjectSettings = { projectSettingsTarget = proj },
+                                                onOpenDiff = { onOpenDiff(proj.name) },
+                                                onOpenChat = onOpenChat,
+                                                onOpenSplitChat = onOpenSplitChat,
+                                                onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
+                                                onToggleArchiveChat = { profId, ch ->
+                                                    scope.launch {
+                                                        repo.runAuthed { b, tok ->
+                                                            repo.api.post(b, "chats/archive", tok, JSONObject().put("profile", profId).put("project", proj.name).put("id", ch.id).put("archived", !ch.archived))
+                                                        }
+                                                        repo.refreshState()
+                                                    }
+                                                },
+                                                onDeleteChat = { profId, ch -> deleteChatTarget = Triple(profId, proj.name, ch) },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // 2. Project Lists (!p.profile && p.list === list.id)
-            items(projectLists, key = { "list_${it.id}" }) { list ->
-                val listProjects = projects.filter { p -> p.profile.isNullOrBlank() && p.list == list.id && projectMatchesQuery(p, query) }
-                if (query.isNotEmpty() && listProjects.isEmpty()) return@items
-                val isExpanded = if (query.isNotEmpty()) true else (expandedLists[list.id] ?: true)
-                var listMenu by remember { mutableStateOf(false) }
+                // Custom Project Lists
+                lists.forEach { list ->
+                    item(key = "list_${list.id}") {
+                        val isCollapsed = collapsedLists[list.id] == true && query.isEmpty()
+                        val listProjects = state.state.projects.filter { it.list == list.id }
+                        var showListMenu by remember { mutableStateOf(false) }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = extra.surfaceRaised,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, extra.border.copy(alpha = 0.75f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { expandedLists[list.id] = !isExpanded }.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                .padding(vertical = 3.dp),
                         ) {
-                            Icon(if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = extra.subtleText, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Rounded.Layers, null, tint = extra.subtleText, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(list.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { newProjectName = ""; newProjectTarget = NewProjectTarget(open = true, listId = list.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Add, t(279, "name" to list.name), modifier = Modifier.size(17.dp))
-                            }
-                            Box {
-                                IconButton(onClick = { listMenu = true }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.MoreVert, null, modifier = Modifier.size(16.dp)) }
-                                DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
-                                    DropdownMenuItem(text = { Text(t(1214)) }, onClick = { listMenu = false; listDialogName = list.name; listDialogTarget = true to list })
-                                    DropdownMenuItem(text = { Text(t(1215), color = extra.danger) }, onClick = {
-                                        listMenu = false
-                                        confirmDelete = Triple(t(1215), list.name) {
-                                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/delete", tok, JSONObject().put("id", list.id)) }
-                                            repo.refreshState()
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                UtaruIconBtn(onClick = { toggleList(list.id) }, size = 22.dp) {
+                                    UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { showListMenu = true }.padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(p.selected),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("≡", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.selectedInk.fg)
                                         }
-                                    })
+                                        Text(list.name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = sbInk.fg)
+                                    }
+                                    DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }, modifier = Modifier.background(p.submenu)) {
+                                        DropdownMenuItem(
+                                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = { showListMenu = false; newProjectName = ""; newProjectTarget = null to list.id },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(t(1366), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = { showListMenu = false; listDialogName = list.name; renameListTarget = list },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(t(1215), style = MaterialTheme.typography.bodySmall, color = p.error) },
+                                            onClick = { showListMenu = false; deleteListTarget = list },
+                                        )
+                                    }
+                                }
+                                UtaruIconBtn(onClick = { newProjectName = ""; newProjectTarget = null to list.id }, size = 24.dp) {
+                                    Icon(Icons.Rounded.Add, t(9), tint = sbInk.muted, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            if (!isCollapsed) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                                    listProjects.forEach { proj ->
+                                        SidebarProjectBlock(
+                                            project = proj,
+                                            state = state,
+                                            profileById = profileById,
+                                            baseUrl = baseUrl,
+                                            t = t,
+                                            expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
+                                            archiveExpanded = expandedArchives[proj.name] == true,
+                                            showArchived = showArchived,
+                                            showSubagents = showSubagents,
+                                            query = query,
+                                            wideLayout = wideLayout,
+                                            expandedChatRowId = expandedChatRowId,
+                                            onToggleProject = { toggleProject(proj.name) },
+                                            onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
+                                            onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
+                                            onOpenProjectSettings = { projectSettingsTarget = proj },
+                                            onOpenDiff = { onOpenDiff(proj.name) },
+                                            onOpenChat = onOpenChat,
+                                            onOpenSplitChat = onOpenSplitChat,
+                                            onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
+                                            onToggleArchiveChat = { profId, ch ->
+                                                scope.launch {
+                                                    repo.runAuthed { b, tok ->
+                                                        repo.api.post(b, "chats/archive", tok, JSONObject().put("profile", profId).put("project", proj.name).put("id", ch.id).put("archived", !ch.archived))
+                                                    }
+                                                    repo.refreshState()
+                                                }
+                                            },
+                                            onDeleteChat = { profId, ch -> deleteChatTarget = Triple(profId, proj.name, ch) },
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (isExpanded) {
-                            if (listProjects.isEmpty()) {
-                                Text(t(38), style = MaterialTheme.typography.bodySmall, color = extra.subtleText, modifier = Modifier.padding(start = 36.dp, bottom = 8.dp))
-                            } else {
-                                Column(modifier = Modifier.padding(start = 10.dp, end = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    listProjects.forEach { proj ->
-                                        ProjectTreeNode(
+                    }
+                }
+
+                // Purgatory (unassigned projects)
+                val unassigned = state.state.projects.filter {
+                    (it.profile == null || it.profile !in validProfileIds) && (it.list == null || it.list !in validListIds)
+                }
+                if (unassigned.isNotEmpty()) {
+                    item(key = "purgatory") {
+                        val isCollapsed = collapsedAccounts["__purgatory__"] == true && query.isEmpty()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                UtaruIconBtn(onClick = { toggleAccount("__purgatory__") }, size = 22.dp) {
+                                    UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
+                                }
+                                Text(t(17), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = sbInk.muted, modifier = Modifier.weight(1f))
+                            }
+                            if (!isCollapsed) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                                    unassigned.forEach { proj ->
+                                        SidebarProjectBlock(
                                             project = proj,
-                                            query = query,
                                             state = state,
-                                            selectedSection = selectedSection,
-                                            expanded = if (query.isNotEmpty()) true else (expandedProjects[proj.name] ?: false),
-                                            archiveExpanded = if (query.isNotEmpty()) true else (expandedArchives[proj.name] ?: false),
-                                            onToggleExpand = { expandedProjects[proj.name] = !(expandedProjects[proj.name] ?: false) },
-                                            onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
-                                            onNewChat = { profiles.firstOrNull()?.id?.let { onOpenChat(it, proj.name, null) } },
-                                            onOpenChat = { chat -> onOpenChat(chat.profile, proj.name, chat.id) },
-                                            onProjectSettings = {
-                                                settingsProject = proj; projNewName = proj.name; projNote = proj.note
-                                                projBindProfile = proj.profile; projBindList = proj.list
-                                            },
-                                            onRenameChat = { chat -> renameChatTarget = Triple(proj.name, chat.profile, chat); renameChatText = chat.title },
-                                            onArchiveChat = { chat ->
-                                                scope.launch {
-                                                    repo.runAuthed { b, tok -> repo.api.post(b, "chats/archive", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("archived", !chat.archived)) }
-                                                    repo.refreshState()
-                                                }
-                                            },
-                                            onDeleteChat = { chat ->
-                                                confirmDelete = Triple(t(29), chat.title.ifBlank { t(30) }) {
-                                                    repo.runAuthed { b, tok -> repo.api.post(b, "chats/delete", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("confirm", true)) }
-                                                    repo.refreshState()
-                                                }
-                                            },
+                                            profileById = profileById,
+                                            baseUrl = baseUrl,
                                             t = t,
+                                            expanded = expandedProjects[proj.name] == true || query.isNotEmpty(),
+                                            archiveExpanded = expandedArchives[proj.name] == true,
+                                            showArchived = showArchived,
+                                            showSubagents = showSubagents,
+                                            query = query,
+                                            wideLayout = wideLayout,
+                                            expandedChatRowId = expandedChatRowId,
+                                            onToggleProject = { toggleProject(proj.name) },
+                                            onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
+                                            onExpandChatRow = { expandedChatRowId = if (expandedChatRowId == it) null else it },
+                                            onOpenProjectSettings = { projectSettingsTarget = proj },
+                                            onOpenDiff = { onOpenDiff(proj.name) },
+                                            onOpenChat = onOpenChat,
+                                            onOpenSplitChat = onOpenSplitChat,
+                                            onRenameChat = { profId, ch -> renameChatText = ch.title; renameChatTarget = Triple(profId, proj.name, ch) },
+                                            onToggleArchiveChat = { profId, ch ->
+                                                scope.launch {
+                                                    repo.runAuthed { b, tok ->
+                                                        repo.api.post(b, "chats/archive", tok, JSONObject().put("profile", profId).put("project", proj.name).put("id", ch.id).put("archived", !ch.archived))
+                                                    }
+                                                    repo.refreshState()
+                                                }
+                                            },
+                                            onDeleteChat = { profId, ch -> deleteChatTarget = Triple(profId, proj.name, ch) },
                                         )
                                     }
                                 }
@@ -638,383 +732,636 @@ fun SidebarContent(
                     }
                 }
             }
+        }
 
-            // 3. Fallback only if project has neither profile nor valid list (mirrors app.js purgatory)
-            if (fallbackProjects.isNotEmpty()) {
-                item(key = "acc_fallback") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = extra.surfaceRaised,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, extra.border.copy(alpha = 0.75f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.FolderOff, null, tint = extra.subtleText, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(t(17), style = MaterialTheme.typography.titleSmall)
-                            }
-                            fallbackProjects.forEach { proj ->
-                                ProjectTreeNode(
-                                    project = proj,
-                                    query = query,
-                                    state = state,
-                                    selectedSection = selectedSection,
-                                    expanded = expandedProjects[proj.name] ?: false,
-                                    archiveExpanded = expandedArchives[proj.name] ?: false,
-                                    onToggleExpand = { expandedProjects[proj.name] = !(expandedProjects[proj.name] ?: false) },
-                                    onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
-                                    onNewChat = { profiles.firstOrNull()?.id?.let { onOpenChat(it, proj.name, null) } },
-                                    onOpenChat = { chat -> onOpenChat(chat.profile, proj.name, chat.id) },
-                                    onProjectSettings = {
-                                        settingsProject = proj; projNewName = proj.name; projNote = proj.note
-                                        projBindProfile = proj.profile; projBindList = proj.list
-                                    },
-                                    onRenameChat = { chat -> renameChatTarget = Triple(proj.name, chat.profile, chat); renameChatText = chat.title },
-                                    onArchiveChat = { chat ->
+        // #sidebar-footer — exact compact web footer: Settings (+ Dev) + CLI versions + App version
+        UtaruDivider()
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                UtaruActionButton(
+                    onClick = { onOpenSettings("main") },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(295), style = MaterialTheme.typography.bodySmall) }
+                if (devUnlocked) {
+                    UtaruActionButton(onClick = { showDevDialog = true }) {
+                        Text("Dev", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            // #cli-versions
+            state.state.releases.forEach { rel ->
+                val provColor = providerDefaultAccent(rel.provider)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    UtaruStatusDot(color = provColor, size = 6.dp)
+                    Text(
+                        text = if (rel.provider == "codex") "Codex" else "Antigravity",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = sbInk.fg,
+                        modifier = Modifier.width(72.dp),
+                    )
+                    Text(
+                        text = rel.current.ifBlank { t(58) },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = sbInk.muted,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    when {
+                        rel.updating -> {
+                            LinearProgressIndicator(
+                                progress = { ((rel.updatePercent ?: 0) / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.width(64.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = provColor,
+                                trackColor = p.buttons,
+                            )
+                        }
+                        rel.available && rel.latest.isNotBlank() -> {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(p.success)
+                                    .clickable(enabled = !rel.busy) {
                                         scope.launch {
-                                            repo.runAuthed { b, tok -> repo.api.post(b, "chats/archive", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("archived", !chat.archived)) }
+                                            repo.runAuthed { b, tok -> repo.api.post(b, "cli/update", tok, JSONObject().put("provider", rel.provider)) }
                                             repo.refreshState()
                                         }
-                                    },
-                                    onDeleteChat = { chat ->
-                                        confirmDelete = Triple(t(29), chat.title.ifBlank { t(30) }) {
-                                            repo.runAuthed { b, tok -> repo.api.post(b, "chats/delete", tok, JSONObject().put("project", proj.name).put("profile", chat.profile).put("id", chat.id).put("confirm", true)) }
-                                            repo.refreshState()
-                                        }
-                                    },
-                                    t = t,
-                                )
+                                    }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            ) {
+                                Text("↑ ${rel.latest}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = p.successInk.fg, maxLines = 1)
                             }
                         }
-                    }
-                }
-            }
-
-            // Pending operations retry
-            if (pendingOps.isNotEmpty()) {
-                items(pendingOps, key = { "pend_${it.optString("id")}" }) { op ->
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "projects/retry", tok, JSONObject().put("id", op.optString("id"))) }
-                            repo.refreshState()
+                        !rel.error.isNullOrBlank() -> {
+                            Text("!", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.error)
                         }
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(t(40, "name" to op.optString("oldName", op.optString("id"))))
+                    }
+                }
+            }
+
+            // #app-version
+            val serverVer = state.state.appRelease?.current?.takeIf { it.isNotBlank() } ?: state.serverInfo?.version
+            if (!serverVer.isNullOrBlank()) {
+                UtaruDivider(alpha = 0.5f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    UtaruStatusDot(color = p.accent, size = 6.dp)
+                    Text("Utaru", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sbInk.fg)
+                    Text(serverVer, style = MaterialTheme.typography.labelSmall, color = sbInk.muted)
+                    Spacer(Modifier.weight(1f))
+                    val appRel = state.state.appRelease
+                    if (appRel?.available == true && appRel.latest.isNotBlank()) {
+                        Text(
+                            text = "↑ ${appRel.latest}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.link,
+                            modifier = Modifier.clickable {
+                                if (appRel.url.startsWith("https://")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, appRel.url.toUri())) }
+                                }
+                            },
+                        )
                     }
                 }
             }
         }
-
-        HorizontalDivider(color = extra.border.copy(alpha = 0.7f))
-
-        // Navigation strip + versions footer
-        Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarToolButton(Icons.Rounded.SmartToy, t(1175), selectedSection == NavSection.BOTS, state.state.bots.sumOf { it.unread }, Modifier.weight(1f)) { onSelectSection(NavSection.BOTS) }
-                SidebarToolButton(Icons.Rounded.Code, "GitHub", selectedSection == NavSection.GITHUB, 0, Modifier.weight(1f)) { onSelectSection(NavSection.GITHUB) }
-                SidebarToolButton(Icons.Rounded.VpnKey, t(574), selectedSection == NavSection.INTEGRATIONS, 0, Modifier.weight(1f)) { onSelectSection(NavSection.INTEGRATIONS) }
-                SidebarToolButton(Icons.Rounded.Extension, t(744), selectedSection == NavSection.EXTENSIONS, 0, Modifier.weight(1f)) { onSelectSection(NavSection.EXTENSIONS) }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarToolButton(Icons.Rounded.Security, t(615), selectedSection == NavSection.SECURITY, state.state.securityUnread, Modifier.weight(1f)) { onSelectSection(NavSection.SECURITY) }
-                SidebarToolButton(Icons.Rounded.Hub, t(1000), selectedSection == NavSection.PROXY, 0, Modifier.weight(1f)) { onSelectSection(NavSection.PROXY) }
-                SidebarToolButton(Icons.Rounded.AccountCircle, t(1174), selectedSection == NavSection.ACCOUNTS, 0, Modifier.weight(1f)) { onSelectSection(NavSection.ACCOUNTS) }
-                SidebarToolButton(Icons.Rounded.Settings, t(295), selectedSection == NavSection.SETTINGS, 0, Modifier.weight(1f)) { onSelectSection(NavSection.SETTINGS) }
-            }
-            val verText = buildString {
-                state.serverInfo?.version?.takeIf { it.isNotBlank() }?.let { append("Server $it") }
-                state.state.releases.forEach { if (it.current.isNotBlank()) append(" · ${it.provider} ${it.current}") }
-            }
-            if (verText.isNotBlank()) {
-                Text(verText, style = MaterialTheme.typography.labelSmall, color = extra.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
-            }
-        }
     }
 
-    if (newProjectTarget.open) {
-        val target = newProjectTarget
-        AlertDialog(
-            onDismissRequest = { newProjectTarget = NewProjectTarget() },
-            title = { Text(t(299)) },
-            text = { OutlinedTextField(value = newProjectName, onValueChange = { newProjectName = it }, singleLine = true, label = { Text(t(823)) }, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = {
-                Button(enabled = newProjectName.isNotBlank(), onClick = {
-                    val name = newProjectName.trim()
-                    newProjectTarget = NewProjectTarget(); newProjectName = ""
-                    scope.launch {
-                        val body = JSONObject().put("name", name)
-                        if (!target.profileId.isNullOrBlank()) body.put("profile", target.profileId)
-                        else if (!target.listId.isNullOrBlank()) body.put("list", target.listId)
-                        repo.runAuthed { b, tok -> repo.api.post(b, "projects", tok, body, idempotent = true) }
-                        repo.refreshState()
-                    }
-                }) { Text(t(299)) }
-            },
-            dismissButton = { TextButton(onClick = { newProjectTarget = NewProjectTarget() }) { Text(t(12)) } },
+    // --- Direct Sidebar Modals ---
+
+    accountEditorTarget?.let { (_, editing) ->
+        AccountEditorDialog(
+            repo = repo,
+            editing = editing,
+            onDismiss = { accountEditorTarget = null },
+            onSaved = { accountEditorTarget = null },
         )
     }
 
-    if (listDialogTarget.first) {
-        val editing = listDialogTarget.second
-        AlertDialog(
-            onDismissRequest = { listDialogTarget = false to null },
-            title = { Text(if (editing == null) t(1212) else t(1214)) },
-            text = { OutlinedTextField(value = listDialogName, onValueChange = { listDialogName = it }, singleLine = true, label = { Text(t(1213)) }, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = {
-                Button(enabled = listDialogName.isNotBlank(), onClick = {
-                    val name = listDialogName.trim()
-                    listDialogTarget = false to null
-                    scope.launch {
-                        if (editing == null) repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, JSONObject().put("name", name)) }
-                        else repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, JSONObject().put("id", editing.id).put("name", name)) }
-                        repo.refreshState()
+    deleteAccountTarget?.let { prof ->
+        ExactNameDeleteDialog(
+            title = t(78),
+            warning = t(79),
+            expectedName = prof.label,
+            t = t,
+            onConfirm = { exact ->
+                deleteAccountTarget = null
+                scope.launch {
+                    repo.runAuthed { b, tok ->
+                        repo.api.post(b, "profiles/delete", tok, JSONObject().put("profile", prof.id).put("confirm", exact))
                     }
-                }) { Text(t(14)) }
+                    repo.refreshState()
+                }
             },
-            dismissButton = { TextButton(onClick = { listDialogTarget = false to null }) { Text(t(12)) } },
+            onDismiss = { deleteAccountTarget = null },
         )
     }
 
-    editAccountTarget?.let { acc ->
+    logoutAccountTarget?.let { prof ->
+        val winInk = p.windowInk
         AlertDialog(
-            onDismissRequest = { editAccountTarget = null },
-            title = { Text(t(275)) },
+            onDismissRequest = { logoutAccountTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(1242, "name" to prof.label), style = MaterialTheme.typography.titleSmall) },
+            text = { Text(t(1243), style = MaterialTheme.typography.bodySmall, color = winInk.muted) },
+            confirmButton = {
+                UtaruActionButton(danger = true, onClick = {
+                    logoutAccountTarget = null
+                    scope.launch {
+                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles/logout", tok, JSONObject().put("profile", prof.id)) }
+                        repo.refreshState()
+                    }
+                }) { Text(t(1241), style = MaterialTheme.typography.bodySmall) }
+            },
+            dismissButton = { UtaruActionButton(onClick = { logoutAccountTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+        )
+    }
+
+    newProjectTarget?.let { (profId, listId) ->
+        val winInk = p.windowInk
+        var selectedProf by remember(profId) { mutableStateOf(profId) }
+        var selectedList by remember(listId) { mutableStateOf(listId) }
+        AlertDialog(
+            onDismissRequest = { newProjectTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(9), style = MaterialTheme.typography.titleSmall) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editAccountLabel, onValueChange = { editAccountLabel = it }, label = { Text(t(823)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = editAccountAccent, onValueChange = { editAccountAccent = it }, label = { Text("#RRGGBB") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                Button(enabled = editAccountLabel.isNotBlank(), onClick = {
-                    editAccountTarget = null
-                    scope.launch {
-                        val body = JSONObject().put("profile", acc.id).put("label", editAccountLabel.trim())
-                        if (editAccountAccent.isNotBlank()) body.put("accent", editAccountAccent.trim())
-                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
-                        repo.refreshState()
-                    }
-                }) { Text(t(14)) }
-            },
-            dismissButton = { TextButton(onClick = { editAccountTarget = null }) { Text(t(12)) } },
-        )
-    }
-
-    settingsProject?.let { proj ->
-        val remote = remoteItems.firstOrNull { it.optString("project") == proj.name }
-        val remoteEnabled = remote?.optBoolean("enabled") == true
-        val remoteUrl = remote?.optString("url").orEmpty()
-        AlertDialog(
-            onDismissRequest = { settingsProject = null },
-            title = { Text("${t(961)} · ${proj.name}") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = projNewName, onValueChange = { projNewName = it }, label = { Text(t(823)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = projNote, onValueChange = { projNote = it }, label = { Text(t(586)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                    Text(t(1174), style = MaterialTheme.typography.labelMedium, color = extra.subtleText)
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        profiles.forEach { p ->
-                            FilterChip(selected = projBindProfile == p.id, onClick = { projBindProfile = p.id; projBindList = null }, label = { Text(p.label) })
-                        }
-                        projectLists.forEach { l ->
-                            FilterChip(selected = projBindProfile == null && projBindList == l.id, onClick = { projBindProfile = null; projBindList = l.id }, label = { Text(l.name) })
+                    UtaruInputField(value = newProjectName, onValueChange = { newProjectName = it }, placeholder = t(18))
+                    Text(t(19), style = MaterialTheme.typography.labelMedium, color = winInk.muted)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        UtaruActionButton(onClick = { selectedProf = null }, selected = selectedProf == null) { Text(t(17), style = MaterialTheme.typography.labelMedium) }
+                        profiles.forEach { prof ->
+                            UtaruActionButton(onClick = { selectedProf = prof.id }, selected = selectedProf == prof.id) { Text(prof.label, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "projects/diff", tok, JSONObject().put("project", proj.name)) }
-                                val diffText = res?.optString("diff").orEmpty().ifBlank {
-                                    res?.optJSONArray("files").toObjectList().joinToString("\n") { f ->
-                                        "${f.optString("status")} ${f.optString("path", f.optString("file"))}".trim()
-                                    }
-                                }
-                                diffDialog = proj.name to diffText.ifBlank { t(2028) }
-                            }
-                        }) { Text(t(1228)) }
-                        if (!proj.profile.isNullOrBlank()) {
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "projects/remote", tok, JSONObject().put("project", proj.name).put("enabled", !remoteEnabled)) }
-                                    repo.refreshState()
-                                }
-                            }) { Text(if (remoteEnabled) t(1005) else "Remote") }
-                        }
-                        if (remoteEnabled && remoteUrl.startsWith("https://")) {
-                            OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, remoteUrl.toUri())) } }) {
-                                Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t(75))
+                    if (lists.isNotEmpty()) {
+                        Text(t(1211), style = MaterialTheme.typography.labelMedium, color = winInk.muted)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            UtaruActionButton(onClick = { selectedList = null }, selected = selectedList == null) { Text("—", style = MaterialTheme.typography.labelMedium) }
+                            lists.forEach { pl ->
+                                UtaruActionButton(onClick = { selectedList = pl.id }, selected = selectedList == pl.id) { Text(pl.name, style = MaterialTheme.typography.labelMedium) }
                             }
                         }
                     }
-                    TextButton(onClick = {
-                        val name = proj.name
-                        settingsProject = null
-                        confirmDelete = Triple(t(294), name) {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "projects/delete", tok, JSONObject().put("name", name).put("confirm", true)) }
-                            repo.refreshState()
-                        }
-                    }) { Text(t(294), color = extra.danger) }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val oldName = proj.name
-                    val nextName = projNewName.trim().ifBlank { oldName }
-                    val note = projNote
-                    val bindP = projBindProfile
-                    val bindL = projBindList
-                    settingsProject = null
+                UtaruActionButton(enabled = newProjectName.isNotBlank(), accent = true, onClick = {
+                    val name = newProjectName.trim()
+                    newProjectTarget = null
                     scope.launch {
-                        var activeName = oldName
-                        if (nextName != oldName) {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "projects/rename", tok, JSONObject().put("name", oldName).put("newName", nextName)) }
-                            if (r != null) activeName = nextName
-                        }
-                        if (note != proj.note) {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "projects/note", tok, JSONObject().put("name", activeName).put("note", note)) }
-                        }
-                        if (bindP != proj.profile || bindL != proj.list) {
-                            val bindBody = JSONObject().put("name", activeName)
-                            bindBody.put("profile", bindP ?: JSONObject.NULL)
-                            bindBody.put("list", bindL ?: JSONObject.NULL)
-                            repo.runAuthed { b, tok -> repo.api.post(b, "projects/bind", tok, bindBody) }
+                        repo.runAuthed { b, tok ->
+                            repo.api.post(
+                                b,
+                                "projects",
+                                tok,
+                                JSONObject().put("name", name)
+                                    .put("profile", selectedProf ?: JSONObject.NULL)
+                                    .put("list", selectedList ?: JSONObject.NULL),
+                            )
                         }
                         repo.refreshState()
                     }
-                }) { Text(t(14)) }
+                }) { Text(t(299), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { TextButton(onClick = { settingsProject = null }) { Text(t(12)) } },
+            dismissButton = { UtaruActionButton(onClick = { newProjectTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
         )
     }
 
-    diffDialog?.let { (projName, diffText) ->
+    projectSettingsTarget?.let { proj ->
+        ProjectSettingsDialog(
+            project = proj,
+            state = state,
+            repo = repo,
+            onOpenDiff = onOpenDiff,
+            onDismiss = { projectSettingsTarget = null },
+        )
+    }
+
+    if (showNewListDialog || renameListTarget != null) {
+        val winInk = p.windowInk
+        val renaming = renameListTarget
         AlertDialog(
-            onDismissRequest = { diffDialog = null },
-            title = { Text("${t(1228)} · $projName") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    Text(diffText.take(6000), style = UtaruMonoStyle)
-                }
+            onDismissRequest = { showNewListDialog = false; renameListTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(if (renaming == null) t(1212) else t(1366), style = MaterialTheme.typography.titleSmall) },
+            text = { UtaruInputField(value = listDialogName, onValueChange = { listDialogName = it }, placeholder = t(1213)) },
+            confirmButton = {
+                UtaruActionButton(enabled = listDialogName.isNotBlank(), accent = true, onClick = {
+                    val name = listDialogName.trim()
+                    showNewListDialog = false; renameListTarget = null
+                    scope.launch {
+                        if (renaming == null) {
+                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, JSONObject().put("name", name)) }
+                        } else {
+                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, JSONObject().put("id", renaming.id).put("name", name)) }
+                        }
+                        repo.refreshState()
+                    }
+                }) { Text(if (renaming == null) t(299) else t(14), style = MaterialTheme.typography.bodySmall) }
             },
-            confirmButton = { TextButton(onClick = { diffDialog = null }) { Text(t(27)) } },
+            dismissButton = { UtaruActionButton(onClick = { showNewListDialog = false; renameListTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
         )
     }
 
-    renameChatTarget?.let { (projName, profileId, chat) ->
+    deleteListTarget?.let { pl ->
+        val winInk = p.windowInk
+        val count = state.state.projects.count { it.list == pl.id }
+        AlertDialog(
+            onDismissRequest = { deleteListTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(1215), style = MaterialTheme.typography.titleSmall) },
+            text = { Text(if (count > 0) t(1216, "count" to count) else t(1217), style = MaterialTheme.typography.bodySmall, color = winInk.muted) },
+            confirmButton = {
+                UtaruActionButton(danger = true, onClick = {
+                    deleteListTarget = null
+                    scope.launch {
+                        repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/delete", tok, JSONObject().put("id", pl.id)) }
+                        repo.refreshState()
+                    }
+                }) { Text(t(29), style = MaterialTheme.typography.bodySmall) }
+            },
+            dismissButton = { UtaruActionButton(onClick = { deleteListTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+        )
+    }
+
+    renameChatTarget?.let { (profId, projName, ch) ->
+        val winInk = p.windowInk
         AlertDialog(
             onDismissRequest = { renameChatTarget = null },
-            title = { Text(t(2040)) },
-            text = { OutlinedTextField(value = renameChatText, onValueChange = { renameChatText = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(47), style = MaterialTheme.typography.titleSmall) },
+            text = { UtaruInputField(value = renameChatText, onValueChange = { renameChatText = it }, placeholder = t(48)) },
             confirmButton = {
-                Button(enabled = renameChatText.isNotBlank(), onClick = {
-                    val next = renameChatText.trim()
+                UtaruActionButton(enabled = renameChatText.isNotBlank(), accent = true, onClick = {
+                    val title = renameChatText.trim()
                     renameChatTarget = null
                     scope.launch {
                         repo.runAuthed { b, tok ->
-                            repo.api.post(b, "chats/title", tok, JSONObject().put("project", projName).put("profile", profileId).put("id", chat.id).put("title", next))
+                            repo.api.post(b, "chats/title", tok, JSONObject().put("profile", profId).put("project", projName).put("id", ch.id).put("title", title))
                         }
                         repo.refreshState()
                     }
-                }) { Text(t(14)) }
+                }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { TextButton(onClick = { renameChatTarget = null }) { Text(t(12)) } },
+            dismissButton = { UtaruActionButton(onClick = { renameChatTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
         )
     }
 
-    confirmDelete?.let { (title, message, action) ->
-        ConfirmActionDialog(title, message, t(29), t(12), onConfirm = { scope.launch { action() } }, onDismiss = { confirmDelete = null })
+    deleteChatTarget?.let { (profId, projName, ch) ->
+        val winInk = p.windowInk
+        AlertDialog(
+            onDismissRequest = { deleteChatTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(292), style = MaterialTheme.typography.titleSmall) },
+            text = { Text(t(51), style = MaterialTheme.typography.bodySmall, color = winInk.muted) },
+            confirmButton = {
+                UtaruActionButton(danger = true, onClick = {
+                    deleteChatTarget = null
+                    scope.launch {
+                        repo.runAuthed { b, tok ->
+                            repo.api.post(b, "chats/delete", tok, JSONObject().put("profile", profId).put("project", projName).put("id", ch.id).put("confirm", true))
+                        }
+                        repo.refreshState()
+                    }
+                }) { Text(t(29), style = MaterialTheme.typography.bodySmall) }
+            },
+            dismissButton = { UtaruActionButton(onClick = { deleteChatTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+        )
     }
-}
 
-private fun projectMatchesQuery(project: ProjectItem, query: String): Boolean {
-    if (query.isEmpty()) return true
-    return project.name.lowercase().contains(query) ||
-        project.note.lowercase().contains(query) ||
-        project.chats.any { it.title.lowercase().contains(query) }
+    if (showDevDialog) {
+        val winInk = p.windowInk
+        AlertDialog(
+            onDismissRequest = { showDevDialog = false },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text("Dev", style = MaterialTheme.typography.titleSmall) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UtaruActionButton(onClick = { showDevDialog = false; onOpenRecovery() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(t(701), style = MaterialTheme.typography.bodySmall)
+                    }
+                    UtaruActionButton(onClick = { showDevDialog = false; repo.openThemeDemo() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(t(432), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { UtaruActionButton(onClick = { showDevDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+        )
+    }
 }
 
 @Composable
-private fun ProjectTreeNode(
-    project: ProjectItem,
-    query: String,
-    state: AppUiState,
-    selectedSection: NavSection,
-    expanded: Boolean,
-    archiveExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onToggleArchive: () -> Unit,
-    onNewChat: () -> Unit,
-    onOpenChat: (ChatItem) -> Unit,
-    onProjectSettings: () -> Unit,
-    onRenameChat: (ChatItem) -> Unit,
-    onArchiveChat: (ChatItem) -> Unit,
-    onDeleteChat: (ChatItem) -> Unit,
+private fun SidebarBotsBlock(
+    bots: List<BotSummary>,
+    layout: String,
+    selectedBotId: String?,
+    onOpenBot: (String) -> Unit,
     t: io.github.yrmuq.utaru.mobile.data.I18n,
 ) {
-    val extra = LocalUtaruColors.current
-    val projectMatches = query.isNotEmpty() && (project.name.lowercase().contains(query) || project.note.lowercase().contains(query))
-    val filteredChats = project.chats.filter { chat ->
-        val visible = query.isNotEmpty() || state.showAllChats ||
-            (!chat.subagent && (project.profile.isNullOrBlank() || chat.profile == project.profile))
-        if (!visible) return@filter false
-        if (query.isEmpty() || projectMatches) return@filter true
-        chat.title.lowercase().contains(query)
-    }
-    val activeChats = filteredChats.filter { !it.archived }.sortedByDescending { it.updated }
-    val archivedChats = if (state.showAllChats || query.isNotEmpty()) filteredChats.filter { it.archived }.sortedByDescending { it.updated } else emptyList()
-    val projectStatus = state.state.sessions.filter { it.project == project.name }.map { it.status }
-    val activityColor = when {
-        "waiting" in projectStatus -> extra.warnAccent
-        "working" in projectStatus || "busy" in projectStatus -> extra.ok
-        else -> null
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onToggleExpand).padding(horizontal = 6.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val p = LocalUtaruColors.current
+    val sbInk = p.sidebarInk
+    if (layout == "vertical") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = extra.subtleText, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(7.dp))
-            Text(
-                if (project.note.isNotBlank()) "${project.name} (${project.note})" else project.name,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (activityColor != null) {
-                Box(modifier = Modifier.padding(end = 6.dp).size(7.dp).background(activityColor, CircleShape))
+            bots.forEach { bot ->
+                val isSelected = bot.id == selectedBotId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isSelected) p.selected else Color.Transparent)
+                        .clickable { onOpenBot(bot.id) }
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    UtaruBotAvatar(bot.avatar, size = 24.dp)
+                    Text(
+                        text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (isSelected) p.selectedInk.fg else sbInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (bot.paused) Text("Ⅱ", fontSize = 11.sp, color = sbInk.muted)
+                    if (bot.approval) UtaruStatusDot(color = p.warning, size = 8.dp)
+                    else if (bot.unread > 0) UtaruStatusDot(color = sbInk.fg, size = 7.dp)
+                }
             }
-            if (!project.profile.isNullOrBlank()) {
-                IconButton(onClick = onNewChat, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Add, t(32), modifier = Modifier.size(16.dp)) }
+        }
+    } else {
+        // Circular portrait avatar strip (.bot-grid)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            bots.forEach { bot ->
+                val isSelected = bot.id == selectedBotId
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .border(if (isSelected) 2.dp else 1.dp, if (isSelected) p.link else p.border, CircleShape)
+                        .clickable { onOpenBot(bot.id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UtaruBotAvatar(bot.avatar, size = 38.dp)
+                    if (bot.paused) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(p.sidebar)
+                                .border(1.dp, p.border, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Ⅱ", fontSize = 8.sp, color = sbInk.muted)
+                        }
+                    } else if (bot.approval || bot.unread > 0 || bot.activity == "working") {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(if (bot.approval) p.warning else if (bot.activity == "working") p.success else p.link)
+                                .border(1.dp, p.sidebar, CircleShape),
+                        )
+                    }
+                }
             }
-            IconButton(onClick = onProjectSettings, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.MoreVert, t(961), modifier = Modifier.size(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun SidebarProjectBlock(
+    project: ProjectItem,
+    state: AppUiState,
+    profileById: Map<String, ProfileItem>,
+    baseUrl: String?,
+    t: io.github.yrmuq.utaru.mobile.data.I18n,
+    expanded: Boolean,
+    archiveExpanded: Boolean,
+    showArchived: Boolean,
+    showSubagents: Boolean,
+    query: String,
+    wideLayout: Boolean,
+    expandedChatRowId: String?,
+    onToggleProject: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onExpandChatRow: (String) -> Unit,
+    onOpenProjectSettings: () -> Unit,
+    onOpenDiff: () -> Unit,
+    onOpenChat: (String, String, String?) -> Unit,
+    onOpenSplitChat: (String, String, String?) -> Unit,
+    onRenameChat: (String, ChatItem) -> Unit,
+    onToggleArchiveChat: (String, ChatItem) -> Unit,
+    onDeleteChat: (String, ChatItem) -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val sbInk = p.sidebarInk
+    var showProjMenu by remember { mutableStateOf(false) }
+
+    val matchingChats = project.chats.filter { ch ->
+        val matchesAccount = state.showAllChats || project.profile == null || ch.profile == project.profile
+        val matchesSub = showSubagents || !ch.subagent
+        val matchesQuery = query.isEmpty() || ch.title.lowercase().contains(query) || project.name.lowercase().contains(query)
+        matchesAccount && matchesSub && matchesQuery
+    }
+    if (query.isNotEmpty() && !project.name.lowercase().contains(query) && matchingChats.isEmpty()) return
+
+    val activeChats = matchingChats.filter { !it.archived }
+    val archivedChats = matchingChats.filter { it.archived }
+    val liveSessions = state.state.sessions.filter { s ->
+        s.project == project.name && (s.chat == null || project.chats.none { it.id == s.chat })
+    }
+    val hasActive = state.activeChat?.projectName == project.name
+
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .padding(start = 6.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            UtaruIconBtn(onClick = onToggleProject, size = 20.dp) {
+                UtaruTreeCaret(expanded = expanded, color = sbInk.muted)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showProjMenu = true }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = project.name,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (hasActive) FontWeight.Bold else FontWeight.SemiBold),
+                        color = sbInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (project.note.isNotBlank()) {
+                        Text(
+                            text = project.note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sbInk.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                DropdownMenu(expanded = showProjMenu, onDismissRequest = { showProjMenu = false }, modifier = Modifier.background(p.submenu)) {
+                    if (project.profile != null) {
+                        DropdownMenuItem(
+                            text = { Text(t(32), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showProjMenu = false; onOpenChat(project.profile, project.name, null) },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(t(293), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                        onClick = { showProjMenu = false; onOpenProjectSettings() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t(1227), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                        onClick = { showProjMenu = false; onOpenDiff() },
+                    )
+                }
+            }
+            if (project.profile != null) {
+                UtaruIconBtn(onClick = { onOpenChat(project.profile, project.name, null) }, size = 22.dp) {
+                    Icon(Icons.Rounded.Add, t(32), tint = sbInk.muted, modifier = Modifier.size(14.dp))
+                }
+            }
         }
 
         if (expanded) {
-            Column(modifier = Modifier.padding(start = 24.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (activeChats.isEmpty() && archivedChats.isEmpty()) {
-                    Text(t(34), style = MaterialTheme.typography.labelSmall, color = extra.subtleText, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                }
-                activeChats.forEach { chat ->
-                    ChatRow(project, chat, selectedSection, state, onOpenChat, onRenameChat, onArchiveChat, onDeleteChat, t)
-                }
-                if (archivedChats.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 1.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                liveSessions.forEach { sess ->
+                    val isSelected = state.activeChat?.sessionId == sess.id
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick = onToggleArchive).padding(horizontal = 8.dp, vertical = 5.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSelected) p.selected else Color.Transparent)
+                            .clickable { onOpenChat(sess.profile, project.name, sess.chat) }
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(if (archiveExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = extra.subtleText, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(t(35, "count" to archivedChats.size), style = MaterialTheme.typography.labelSmall, color = extra.subtleText)
+                        UtaruActivityDot(sess.status, activeColor = if (isSelected) p.selectedInk.fg else sbInk.fg, mutedColor = sbInk.muted)
+                        Text(t(32), style = MaterialTheme.typography.bodySmall, color = if (isSelected) p.selectedInk.fg else sbInk.fg)
+                    }
+                }
+
+                if (activeChats.isEmpty() && liveSessions.isEmpty()) {
+                    Text(
+                        t(34),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = sbInk.muted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+
+                activeChats.forEach { ch ->
+                    val sess = state.state.sessions.firstOrNull { it.chat == ch.id && it.project == project.name }
+                    val activity = when {
+                        sess?.status == "working" || sess?.status == "busy" -> "working"
+                        sess?.status == "waiting" -> "waiting"
+                        ch.unread -> "unread"
+                        else -> "idle"
+                    }
+                    SidebarChatRow(
+                        chat = ch,
+                        project = project,
+                        activity = activity,
+                        isSelected = state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
+                        ownerProfile = profileById[ch.profile],
+                        baseUrl = baseUrl,
+                        t = t,
+                        wideLayout = wideLayout,
+                        actionsExpanded = expandedChatRowId == ch.id,
+                        onToggleActions = { onExpandChatRow(ch.id) },
+                        onClick = { onOpenChat(ch.profile, project.name, ch.id) },
+                        onSplit = { onOpenSplitChat(ch.profile, project.name, ch.id) },
+                        onRename = { onRenameChat(ch.profile, ch) },
+                        onArchive = { onToggleArchiveChat(ch.profile, ch) },
+                        onDelete = { onDeleteChat(ch.profile, ch) },
+                    )
+                }
+
+                if (showArchived && archivedChats.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleArchive() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        UtaruTreeCaret(expanded = archiveExpanded, color = sbInk.muted, size = 8.dp)
+                        Text(t(35, "count" to archivedChats.size), style = MaterialTheme.typography.labelSmall, color = sbInk.muted)
                     }
                     if (archiveExpanded) {
-                        archivedChats.forEach { chat ->
-                            ChatRow(project, chat, selectedSection, state, onOpenChat, onRenameChat, onArchiveChat, onDeleteChat, t)
+                        archivedChats.forEach { ch ->
+                            SidebarChatRow(
+                                chat = ch,
+                                project = project,
+                                activity = if (ch.unread) "unread" else "idle",
+                                isSelected = state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
+                                ownerProfile = profileById[ch.profile],
+                                baseUrl = baseUrl,
+                                t = t,
+                                wideLayout = wideLayout,
+                                actionsExpanded = expandedChatRowId == ch.id,
+                                onToggleActions = { onExpandChatRow(ch.id) },
+                                onClick = { onOpenChat(ch.profile, project.name, ch.id) },
+                                onSplit = { onOpenSplitChat(ch.profile, project.name, ch.id) },
+                                onRename = { onRenameChat(ch.profile, ch) },
+                                onArchive = { onToggleArchiveChat(ch.profile, ch) },
+                                onDelete = { onDeleteChat(ch.profile, ch) },
+                            )
                         }
                     }
                 }
@@ -1024,78 +1371,82 @@ private fun ProjectTreeNode(
 }
 
 @Composable
-private fun ChatRow(
-    project: ProjectItem,
+private fun SidebarChatRow(
     chat: ChatItem,
-    selectedSection: NavSection,
-    state: AppUiState,
-    onOpenChat: (ChatItem) -> Unit,
-    onRenameChat: (ChatItem) -> Unit,
-    onArchiveChat: (ChatItem) -> Unit,
-    onDeleteChat: (ChatItem) -> Unit,
+    project: ProjectItem,
+    activity: String,
+    isSelected: Boolean,
+    ownerProfile: ProfileItem?,
+    baseUrl: String?,
     t: io.github.yrmuq.utaru.mobile.data.I18n,
+    wideLayout: Boolean,
+    actionsExpanded: Boolean,
+    onToggleActions: () -> Unit,
+    onClick: () -> Unit,
+    onSplit: () -> Unit,
+    onRename: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    val extra = LocalUtaruColors.current
-    val active = selectedSection == NavSection.CHAT && state.activeChat?.projectName == project.name && state.activeChat.chatId == chat.id
-    var chatMenu by remember { mutableStateOf(false) }
+    val p = LocalUtaruColors.current
+    val fg = if (isSelected) p.selectedInk.fg else p.sidebarInk.fg
+    val muted = if (isSelected) p.selectedInk.muted else p.sidebarInk.muted
+    val isForeign = project.profile != null && chat.profile != project.profile
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
-            .clickable { onOpenChat(chat) }
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = if (chat.unread) MaterialTheme.colorScheme.primary else extra.subtleText, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(7.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                chat.title.ifBlank { t(30) },
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (chat.unread || active) FontWeight.SemiBold else FontWeight.Normal),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (chat.updated > 0L) {
-                Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(chat.updated)), style = MaterialTheme.typography.labelSmall, color = extra.subtleText, maxLines = 1)
-            }
-        }
-        if (chat.unread) Box(modifier = Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-        Box {
-            IconButton(onClick = { chatMenu = true }, modifier = Modifier.size(26.dp)) { Icon(Icons.Rounded.MoreVert, null, modifier = Modifier.size(14.dp)) }
-            DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
-                DropdownMenuItem(text = { Text(t(2040)) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { chatMenu = false; onRenameChat(chat) })
-                DropdownMenuItem(text = { Text(if (chat.archived) t(2042) else t(2041)) }, leadingIcon = { Icon(Icons.Rounded.Archive, null) }, onClick = { chatMenu = false; onArchiveChat(chat) })
-                DropdownMenuItem(text = { Text(t(29), color = extra.danger) }, leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = extra.danger) }, onClick = { chatMenu = false; onDeleteChat(chat) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun SidebarToolButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    badge: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val extra = LocalUtaruColors.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.surfaceRaised)
-            .border(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else extra.border.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (isSelected) p.selected else Color.Transparent)
+            .border(1.dp, if (isSelected) p.border else Color.Transparent, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box {
-            Icon(icon, label, tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else extra.subtleText, modifier = Modifier.size(18.dp))
-            if (badge > 0) Box(modifier = Modifier.size(8.dp).align(Alignment.TopEnd).background(extra.danger, CircleShape))
+        UtaruActivityDot(activity, activeColor = fg, mutedColor = muted)
+        if (chat.subagent) {
+            Text("↳", fontSize = 12.sp, color = p.link)
         }
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else extra.subtleText)
+        if (isForeign && ownerProfile != null) {
+            UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = 15.dp)
+        }
+        Text(
+            text = chat.title.ifBlank { t(30) },
+            style = MaterialTheme.typography.bodySmall,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (isForeign) {
+            Text(t(31), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
+        }
+
+        // Collapsible action tray matching web .chat-row-actions
+        if (actionsExpanded) {
+            UtaruIconBtn(onClick = onRename, size = 22.dp) {
+                Icon(Icons.Rounded.Edit, t(47), tint = muted, modifier = Modifier.size(13.dp))
+            }
+            if (wideLayout) {
+                UtaruIconBtn(onClick = onSplit, size = 22.dp) {
+                    Icon(Icons.Rounded.VerticalSplit, t(1270), tint = muted, modifier = Modifier.size(13.dp))
+                }
+            }
+            UtaruIconBtn(onClick = onArchive, size = 22.dp) {
+                Icon(
+                    if (chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    if (chat.archived) t(50) else t(49),
+                    tint = muted,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            UtaruIconBtn(onClick = onDelete, size = 22.dp) {
+                Icon(Icons.Rounded.Delete, t(292), tint = p.error, modifier = Modifier.size(13.dp))
+            }
+        }
+        UtaruIconBtn(onClick = onToggleActions, size = 20.dp) {
+            Text(if (actionsExpanded) "▸" else "◂", fontSize = 10.sp, color = muted)
+        }
     }
 }

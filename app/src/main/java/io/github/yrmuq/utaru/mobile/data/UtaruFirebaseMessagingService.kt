@@ -2,25 +2,31 @@ package io.github.yrmuq.utaru.mobile.data
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import io.github.yrmuq.utaru.mobile.UtaruApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class UtaruFirebaseMessagingService : FirebaseMessagingService() {
+    private val fcmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onNewToken(token: String) {
         NotificationHelper.cacheFcmToken(this, token)
-        val store = ServerStore(this)
-        val server = store.activeServer() ?: return
-        val auth = store.loadToken(server.id) ?: return
-        Thread {
-            runCatching {
-                UtaruApi().post(server.baseUrl, "auth/devices/push-token", auth, JSONObject().put("fcmToken", token))
+        val app = application as? UtaruApplication ?: return
+        fcmScope.launch {
+            app.repository.runAuthed { base, authTok ->
+                app.repository.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
             }
-        }.start()
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        val title = message.notification?.title ?: data["title"] ?: "Utaru"
-        val body = message.notification?.body ?: data["body"].orEmpty()
+        val title = data["title"] ?: message.notification?.title ?: "Utaru"
+        val body = data["body"] ?: message.notification?.body ?: ""
+        if (title.isBlank() && body.isBlank()) return
         NotificationHelper.showAlert(
             this,
             title,

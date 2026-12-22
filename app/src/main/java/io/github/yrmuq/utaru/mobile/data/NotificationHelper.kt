@@ -13,11 +13,17 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.yrmuq.utaru.mobile.MainActivity
 import io.github.yrmuq.utaru.mobile.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 object NotificationHelper {
     const val CHANNEL_ALERTS = "utaru_alerts"
     const val CHANNEL_SERVICE = "utaru_sync"
+    private val notifScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var lastFirebaseSignature: String = ""
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -68,27 +74,29 @@ object NotificationHelper {
         val status = repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) } ?: return
         val n = status.second
         if (!n.firebaseConfigured || n.firebaseAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
+        val signature = "${n.firebaseProjectId}|${n.firebaseAppId}|${n.firebaseApiKey}|${n.firebaseSenderId}"
         runCatching {
             val existing = FirebaseApp.getApps(context).firstOrNull { it.name == "utaru_dynamic" }
-            val app = existing ?: FirebaseApp.initializeApp(
-                context,
-                FirebaseOptions.Builder()
-                    .setProjectId(n.firebaseProjectId)
-                    .setApplicationId(n.firebaseAppId)
-                    .setApiKey(n.firebaseApiKey)
-                    .setGcmSenderId(n.firebaseSenderId)
-                    .build(),
-                "utaru_dynamic",
-            )
+            if (existing != null && lastFirebaseSignature.isNotEmpty() && lastFirebaseSignature != signature) {
+                existing.delete()
+            }
+            val app = FirebaseApp.getApps(context).firstOrNull { it.name == "utaru_dynamic" }
+                ?: FirebaseApp.initializeApp(
+                    context,
+                    FirebaseOptions.Builder()
+                        .setProjectId(n.firebaseProjectId)
+                        .setApplicationId(n.firebaseAppId)
+                        .setApiKey(n.firebaseApiKey)
+                        .setGcmSenderId(n.firebaseSenderId)
+                        .build(),
+                    "utaru_dynamic",
+                )
+            lastFirebaseSignature = signature
             app.get(FirebaseMessaging::class.java).token.addOnSuccessListener { token ->
                 cacheFcmToken(context, token)
-                repo.currentBaseUrl()?.let { base ->
-                    repo.currentToken()?.let { authTok ->
-                        Thread {
-                            runCatching {
-                                repo.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
-                            }
-                        }.start()
+                notifScope.launch {
+                    repo.runAuthed { base, authTok ->
+                        repo.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
                     }
                 }
             }

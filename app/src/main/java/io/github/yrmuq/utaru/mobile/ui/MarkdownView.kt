@@ -6,46 +6,60 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import kotlinx.coroutines.delay
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
@@ -90,27 +104,48 @@ private val markdownParser: Parser by lazy {
         .build()
 }
 
-fun copyTextToClipboard(context: Context, label: String, text: String, copiedToast: String = "Copied") {
+fun copyTextToClipboard(context: Context, label: String, text: String, copiedToast: String? = null) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+    if (!copiedToast.isNullOrBlank()) {
+        Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun resolveLinkDestination(raw: String, projectName: String?): String? {
+    val dest = raw.trim()
+    if (dest.isEmpty()) return null
+    val cleaned = dest.removePrefix("sandbox:").removePrefix("file://")
+    return when {
+        cleaned.startsWith("/projects/") || cleaned.startsWith("/uploads/") || cleaned.startsWith("/shared/public/") -> cleaned
+        dest.startsWith("https://") || dest.startsWith("http://") || dest.startsWith("mailto:") -> dest
+        !projectName.isNullOrBlank() && !dest.contains("://") && !dest.startsWith("#") && !dest.startsWith("javascript:", true) -> {
+            val rel = dest.removePrefix("./").trimStart('/')
+            if (rel.isNotEmpty() && !rel.contains("..")) "/projects/$projectName/$rel" else null
+        }
+        else -> null
+    }
 }
 
 /**
- * Pure Jetpack Compose Markdown renderer. Treats all input as untrusted text;
- * never renders HTML, executes scripts, or embeds a WebView.
+ * Pure Jetpack Compose Markdown renderer matching Utaru web typography & colors.
+ * Never executes HTML/JavaScript or uses WebView.
  */
 @Composable
 fun MarkdownContent(
     markdown: String,
     modifier: Modifier = Modifier,
-    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    textColor: Color = LocalUtaruColors.current.agentInk.fg,
+    baseStyle: TextStyle = LocalUtaruChatTypography.current.body,
+    baseUrl: String? = null,
+    projectName: String? = null,
     onLinkClick: (String, String) -> Unit = { _, _ -> },
+    onImageClick: ((String) -> Unit)? = null,
     copiedLabel: String = "Copied",
 ) {
     val document = remember(markdown) { markdownParser.parse(markdown) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        RenderBlockChildren(document, textColor, onLinkClick, copiedLabel)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        RenderBlockChildren(document, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
     }
 }
 
@@ -118,59 +153,74 @@ fun MarkdownContent(
 private fun RenderBlockChildren(
     parent: Node,
     textColor: Color,
+    baseStyle: TextStyle,
+    baseUrl: String?,
+    projectName: String?,
     onLinkClick: (String, String) -> Unit,
+    onImageClick: ((String) -> Unit)?,
     copiedLabel: String,
 ) {
+    val p = LocalUtaruColors.current
     var child = parent.firstChild
     while (child != null) {
         when (child) {
             is Heading -> {
-                val style = when (child.level) {
-                    1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    else -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                val scale = when (child.level) {
+                    1 -> 1.25f
+                    2 -> 1.15f
+                    else -> 1.05f
                 }
                 Text(
-                    text = buildInlineAnnotated(child, onLinkClick),
-                    style = style,
+                    text = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick),
+                    style = baseStyle.copy(
+                        fontSize = (baseStyle.fontSize.value * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     color = textColor,
                 )
             }
             is Paragraph -> {
-                Text(
-                    text = buildInlineAnnotated(child, onLinkClick),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = textColor,
-                )
+                // Check if paragraph contains only an Image node
+                val soleImage = child.firstChild as? Image
+                if (soleImage != null && soleImage.next == null) {
+                    InlineMarkdownImage(soleImage, baseUrl, projectName, textColor, baseStyle, onImageClick)
+                } else {
+                    Text(
+                        text = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick),
+                        style = baseStyle,
+                        color = textColor,
+                    )
+                }
             }
             is FencedCodeBlock -> CodeBlockView(
-                language = child.info.orEmpty().trim(),
                 code = child.literal.orEmpty().trimEnd('\n'),
+                baseStyle = baseStyle,
                 copiedLabel = copiedLabel,
             )
             is IndentedCodeBlock -> CodeBlockView(
-                language = "",
                 code = child.literal.orEmpty().trimEnd('\n'),
+                baseStyle = baseStyle,
                 copiedLabel = copiedLabel,
             )
             is BlockQuote -> {
-                val extra = LocalUtaruColors.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(extra.codeBackground.copy(alpha = 0.5f))
-                        .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        .height(IntrinsicSize.Min)
+                        .padding(vertical = 2.dp),
                 ) {
-                    Spacer(
+                    Box(
                         modifier = Modifier
                             .width(3.dp)
-                            .height(20.dp)
-                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+                            .fillMaxHeight()
+                            .background(p.border, RoundedCornerShape(1.5.dp)),
                     )
                     Spacer(Modifier.width(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        RenderBlockChildren(child, extra.subtleText, onLinkClick, copiedLabel)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        RenderBlockChildren(child, textColor.copy(alpha = 0.85f), baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                     }
                 }
             }
@@ -180,30 +230,24 @@ private fun RenderBlockChildren(
                     while (item != null) {
                         if (item is ListItem) {
                             val marker = item.firstChild as? TaskListItemMarker
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                 if (marker != null) {
                                     Icon(
                                         imageVector = if (marker.isChecked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                                         contentDescription = null,
-                                        tint = if (marker.isChecked) MaterialTheme.colorScheme.primary else LocalUtaruColors.current.subtleText,
-                                        modifier = Modifier.padding(top = 2.dp, end = 6.dp).size(18.dp),
+                                        tint = if (marker.isChecked) p.link else p.bgInk.muted,
+                                        modifier = Modifier.padding(top = 2.dp, end = 6.dp).size(16.dp),
                                     )
                                 } else {
                                     Text(
                                         "•",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(end = 8.dp),
+                                        style = baseStyle,
+                                        color = textColor.copy(alpha = 0.75f),
+                                        modifier = Modifier.padding(end = 7.dp),
                                     )
                                 }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    RenderBlockChildren(item, textColor, onLinkClick, copiedLabel)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    RenderBlockChildren(item, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                                 }
                             }
                         }
@@ -217,21 +261,15 @@ private fun RenderBlockChildren(
                     var item = child.firstChild
                     while (item != null) {
                         if (item is ListItem) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                 Text(
                                     "$index.",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(end = 8.dp),
+                                    style = baseStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = textColor.copy(alpha = 0.75f),
+                                    modifier = Modifier.padding(end = 7.dp),
                                 )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    RenderBlockChildren(item, textColor, onLinkClick, copiedLabel)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    RenderBlockChildren(item, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                                 }
                             }
                             index++
@@ -240,23 +278,22 @@ private fun RenderBlockChildren(
                     }
                 }
             }
-            is TableBlock -> TableBlockView(child, textColor, onLinkClick)
-            is ThematicBreak -> HorizontalDivider(color = LocalUtaruColors.current.border, thickness = 1.dp)
+            is TableBlock -> TableBlockView(child, textColor, baseStyle, projectName, onLinkClick)
+            is ThematicBreak -> HorizontalDivider(color = p.border, thickness = 1.dp)
             is HtmlBlock -> {
-                val raw = child.literal.orEmpty().trim()
-                if (raw.isNotEmpty()) {
-                    Text(
-                        text = raw,
-                        style = UtaruMonoStyle,
-                        color = LocalUtaruColors.current.subtleText,
-                    )
+                val stripped = child.literal.orEmpty()
+                    .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                    .replace(Regex("</?[^>]+>"), "")
+                    .trim()
+                if (stripped.isNotEmpty()) {
+                    Text(text = stripped, style = baseStyle, color = textColor.copy(alpha = 0.85f))
                 }
             }
             is TaskListItemMarker -> Unit
             else -> {
-                val inline = buildInlineAnnotated(child, onLinkClick)
+                val inline = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick)
                 if (inline.text.isNotBlank()) {
-                    Text(text = inline, style = MaterialTheme.typography.bodyLarge, color = textColor)
+                    Text(text = inline, style = baseStyle, color = textColor)
                 }
             }
         }
@@ -265,56 +302,105 @@ private fun RenderBlockChildren(
 }
 
 @Composable
-private fun CodeBlockView(language: String, code: String, copiedLabel: String) {
-    val extra = LocalUtaruColors.current
-    val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(extra.codeBackground)
-            .border(1.dp, extra.border, RoundedCornerShape(10.dp)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = language.ifBlank { "code" },
-                style = MaterialTheme.typography.labelSmall,
-                color = extra.subtleText,
-            )
-            IconButton(
-                onClick = { copyTextToClipboard(context, "code", code, copiedLabel) },
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.ContentCopy,
-                    contentDescription = "Copy",
-                    tint = extra.subtleText,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+private fun InlineMarkdownImage(
+    image: Image,
+    baseUrl: String?,
+    projectName: String?,
+    textColor: Color,
+    baseStyle: TextStyle,
+    onImageClick: ((String) -> Unit)?,
+) {
+    val p = LocalUtaruColors.current
+    val dest = image.destination.orEmpty().trim()
+    val alt = collectPlainText(image).ifBlank { dest.substringAfterLast('/') }
+    val resolvedUrl = when {
+        dest.startsWith("https://") || dest.startsWith("data:image/") -> dest
+        !baseUrl.isNullOrBlank() -> {
+            val local = resolveLinkDestination(dest, projectName)
+            if (local != null && !local.startsWith("http")) UtaruUrls.fileUrl(baseUrl, local) else null
         }
-        HorizontalDivider(color = extra.border.copy(alpha = 0.7f))
-        Text(
-            text = code,
-            style = UtaruMonoStyle,
-            color = MaterialTheme.colorScheme.onSurface,
+        else -> null
+    }
+    if (resolvedUrl != null) {
+        AsyncImage(
+            model = resolvedUrl,
+            contentDescription = alt,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(12.dp),
+                .heightIn(max = 280.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .border(1.dp, p.border, RoundedCornerShape(7.dp))
+                .clickable(enabled = onImageClick != null) { onImageClick?.invoke(resolvedUrl) },
         )
+    } else {
+        Text("[$alt]", style = baseStyle.copy(fontStyle = FontStyle.Italic), color = p.link)
     }
 }
 
 @Composable
-private fun TableBlockView(table: TableBlock, textColor: Color, onLinkClick: (String, String) -> Unit) {
-    val extra = LocalUtaruColors.current
+private fun CodeBlockView(code: String, baseStyle: TextStyle, copiedLabel: String) {
+    val p = LocalUtaruColors.current
+    val codeInk = p.codeInk
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(7.dp))
+            .background(p.code),
+    ) {
+        Text(
+            text = code,
+            style = baseStyle.copy(
+                fontFamily = LocalUtaruChatTypography.current.fontFamily,
+                color = codeInk.fg,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 12.dp, end = 40.dp, top = 10.dp, bottom = 10.dp),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(5.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(p.buttons.copy(alpha = 0.9f))
+                .border(1.dp, p.border, RoundedCornerShape(5.dp))
+                .clickable {
+                    copyTextToClipboard(context, "code", code, copiedLabel)
+                    copied = true
+                }
+                .padding(5.dp),
+        ) {
+            Icon(
+                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                contentDescription = copiedLabel,
+                tint = if (copied) p.success else p.buttonsInk.fg,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TableBlockView(
+    table: TableBlock,
+    textColor: Color,
+    baseStyle: TextStyle,
+    projectName: String?,
+    onLinkClick: (String, String) -> Unit,
+) {
+    val p = LocalUtaruColors.current
     val rows = remember(table) {
         val collected = mutableListOf<Pair<Boolean, List<TableCell>>>()
         var section = table.firstChild
@@ -343,29 +429,38 @@ private fun TableBlockView(table: TableBlock, textColor: Color, onLinkClick: (St
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, extra.border, RoundedCornerShape(8.dp)),
+            .border(1.dp, p.border),
     ) {
         rows.forEachIndexed { idx, (isHeader, cells) ->
             Row(
-                modifier = Modifier.background(if (isHeader) extra.codeBackground else Color.Transparent),
+                modifier = Modifier
+                    .height(IntrinsicSize.Min)
+                    .background(if (isHeader) p.buttons else Color.Transparent),
             ) {
-                cells.forEach { cell ->
+                cells.forEachIndexed { cIdx, cell ->
+                    val align = when (cell.alignment) {
+                        TableCell.Alignment.CENTER -> TextAlign.Center
+                        TableCell.Alignment.RIGHT -> TextAlign.End
+                        else -> TextAlign.Start
+                    }
                     Text(
-                        text = buildInlineAnnotated(cell, onLinkClick),
-                        style = if (isHeader) {
-                            MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                        } else {
-                            MaterialTheme.typography.bodySmall
-                        },
-                        color = textColor,
+                        text = buildInlineAnnotated(cell, baseStyle, projectName, onLinkClick),
+                        style = baseStyle.copy(
+                            fontSize = (baseStyle.fontSize.value * 0.92f).sp,
+                            fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = align,
+                        ),
+                        color = if (isHeader) p.buttonsInk.fg else textColor,
                         modifier = Modifier
-                            .width(128.dp)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .widthIn(min = 84.dp, max = 260.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                     )
+                    if (cIdx < cells.lastIndex) {
+                        Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(p.border))
+                    }
                 }
             }
-            if (idx < rows.lastIndex) HorizontalDivider(color = extra.border.copy(alpha = 0.6f))
+            if (idx < rows.lastIndex) HorizontalDivider(color = p.border, thickness = 1.dp)
         }
     }
 }
@@ -373,13 +468,18 @@ private fun TableBlockView(table: TableBlock, textColor: Color, onLinkClick: (St
 @Composable
 private fun buildInlineAnnotated(
     parent: Node,
+    baseStyle: TextStyle,
+    projectName: String?,
     onLinkClick: (String, String) -> Unit,
 ): AnnotatedString {
-    val primary = MaterialTheme.colorScheme.primary
-    val codeBg = LocalUtaruColors.current.codeBackground
-    return remember(parent, primary, codeBg) {
+    val p = LocalUtaruColors.current
+    val linkColor = p.link
+    val codeBg = p.code
+    val codeFg = p.codeInk.fg
+    val fontFamily = LocalUtaruChatTypography.current.fontFamily
+    return remember(parent, linkColor, codeBg, codeFg, projectName) {
         buildAnnotatedString {
-            appendInlineChildren(parent, primary, codeBg, onLinkClick)
+            appendInlineChildren(parent, linkColor, codeBg, codeFg, fontFamily, baseStyle, projectName, onLinkClick)
         }
     }
 }
@@ -388,34 +488,39 @@ private fun AnnotatedString.Builder.appendInlineChildren(
     parent: Node,
     linkColor: Color,
     codeBg: Color,
+    codeFg: Color,
+    codeFont: androidx.compose.ui.text.font.FontFamily,
+    baseStyle: TextStyle,
+    projectName: String?,
     onLinkClick: (String, String) -> Unit,
 ) {
     var node = parent.firstChild
     while (node != null) {
         when (node) {
             is Text -> append(node.literal.orEmpty())
-            is SoftLineBreak -> append(" ")
+            is SoftLineBreak -> append("\n")
             is HardLineBreak -> append("\n")
             is Emphasis -> {
                 val start = length
-                appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+                appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
                 addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, length)
             }
             is StrongEmphasis -> {
                 val start = length
-                appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+                appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
                 addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
             }
             is Strikethrough -> {
                 val start = length
-                appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+                appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
                 addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, length)
             }
             is Code -> {
                 withStyle(
                     SpanStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
+                        fontFamily = codeFont,
+                        fontSize = baseStyle.fontSize,
+                        color = codeFg,
                         background = codeBg,
                     ),
                 ) {
@@ -423,14 +528,9 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                 }
             }
             is Link -> {
-                val dest = node.destination.orEmpty()
-                val label = collectPlainText(node).ifBlank { dest }
-                val allowed = dest.startsWith("/projects/") ||
-                    dest.startsWith("/uploads/") ||
-                    dest.startsWith("/shared/public/") ||
-                    dest.startsWith("https://") ||
-                    dest.startsWith("http://")
-                if (allowed) {
+                val resolved = resolveLinkDestination(node.destination.orEmpty(), projectName)
+                val label = collectPlainText(node).ifBlank { node.destination.orEmpty() }
+                if (resolved != null) {
                     pushLink(
                         LinkAnnotation.Clickable(
                             tag = "utaru-link",
@@ -438,16 +538,15 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                                 style = SpanStyle(
                                     color = linkColor,
                                     textDecoration = TextDecoration.Underline,
-                                    fontWeight = FontWeight.Medium,
                                 ),
                             ),
-                            linkInteractionListener = { onLinkClick(dest, label) },
+                            linkInteractionListener = { onLinkClick(resolved, label) },
                         ),
                     )
-                    appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+                    appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
                     pop()
                 } else {
-                    appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+                    appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
                 }
             }
             is Image -> {
@@ -456,9 +555,14 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                     append("[$alt]")
                 }
             }
-            is HtmlInline -> append(node.literal.orEmpty())
+            is HtmlInline -> {
+                val raw = node.literal.orEmpty()
+                if (raw.equals("<br>", true) || raw.equals("<br/>", true) || raw.equals("<br />", true)) {
+                    append("\n")
+                }
+            }
             is TaskListItemMarker -> Unit
-            else -> appendInlineChildren(node, linkColor, codeBg, onLinkClick)
+            else -> appendInlineChildren(node, linkColor, codeBg, codeFg, codeFont, baseStyle, projectName, onLinkClick)
         }
         node = node.next
     }
@@ -468,9 +572,11 @@ private fun collectPlainText(node: Node): String {
     val sb = StringBuilder()
     var c = node.firstChild
     while (c != null) {
-        if (c is Text) sb.append(c.literal.orEmpty())
-        else if (c is Code) sb.append(c.literal.orEmpty())
-        else sb.append(collectPlainText(c))
+        when (c) {
+            is Text -> sb.append(c.literal.orEmpty())
+            is Code -> sb.append(c.literal.orEmpty())
+            else -> sb.append(collectPlainText(c))
+        }
         c = c.next
     }
     return sb.toString()

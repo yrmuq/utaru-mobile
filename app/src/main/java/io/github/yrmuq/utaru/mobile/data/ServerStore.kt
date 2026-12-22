@@ -9,11 +9,12 @@ import java.util.UUID
 
 class ServerStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("utaru_store_v1", Context.MODE_PRIVATE)
+    private val lock = Any()
 
-    fun listServers(): List<ServerProfile> {
+    fun listServers(): List<ServerProfile> = synchronized(lock) {
         val raw = prefs.getString("servers", "[]") ?: "[]"
         val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
-        return List(arr.length()) { i ->
+        List(arr.length()) { i ->
             val o = arr.optJSONObject(i) ?: return@List null
             ServerProfile(
                 id = o.optString("id"),
@@ -28,22 +29,21 @@ class ServerStore(context: Context) {
         }.filterNotNull()
     }
 
-    fun activeServerId(): String? = prefs.getString("active_server", null)
+    fun activeServerId(): String? = synchronized(lock) { prefs.getString("active_server", null) }
 
-    fun activeServer(): ServerProfile? {
+    fun activeServer(): ServerProfile? = synchronized(lock) {
         val servers = listServers()
         val id = activeServerId()
-        return servers.firstOrNull { it.id == id } ?: servers.firstOrNull()
+        servers.firstOrNull { it.id == id } ?: servers.firstOrNull()
     }
 
-    fun setActiveServer(id: String?) {
+    fun setActiveServer(id: String?) = synchronized(lock) {
         prefs.edit { putString("active_server", id) }
     }
 
-    fun upsertServer(profile: ServerProfile) {
-        val next = listServers().filterNot { it.id == profile.id } + profile
+    private fun writeServersLocked(list: List<ServerProfile>, activeId: String? = activeServerId()) {
         val arr = JSONArray()
-        for (item in next) {
+        for (item in list) {
             arr.put(JSONObject().apply {
                 put("id", item.id)
                 put("label", item.label)
@@ -57,51 +57,51 @@ class ServerStore(context: Context) {
         }
         prefs.edit {
             putString("servers", arr.toString())
-            if (activeServerId() == null) putString("active_server", profile.id)
+            if (activeId != null) putString("active_server", activeId)
+            else remove("active_server")
         }
     }
 
-    fun removeServer(id: String) {
+    fun upsertServer(profile: ServerProfile) = synchronized(lock) {
+        val existing = listServers()
+        val idx = existing.indexOfFirst { it.id == profile.id }
+        val next = if (idx >= 0) {
+            existing.toMutableList().apply { set(idx, profile) }
+        } else {
+            existing + profile
+        }
+        writeServersLocked(next, activeServerId() ?: profile.id)
+    }
+
+    fun removeServer(id: String) = synchronized(lock) {
         val next = listServers().filterNot { it.id == id }
-        val arr = JSONArray()
-        for (item in next) {
-            arr.put(JSONObject().apply {
-                put("id", item.id)
-                put("label", item.label)
-                put("baseUrl", item.baseUrl)
-                put("username", item.username)
-                put("deviceId", item.deviceId)
-                put("deviceName", item.deviceName)
-                put("expiresAt", item.expiresAt)
-                put("lastCursor", item.lastCursor)
-            })
-        }
-        prefs.edit {
-            putString("servers", arr.toString())
-            remove("tok_$id")
-            if (activeServerId() == id) putString("active_server", next.firstOrNull()?.id)
-        }
+        val nextActive = if (activeServerId() == id) next.firstOrNull()?.id else activeServerId()
+        writeServersLocked(next, nextActive)
+        prefs.edit { remove("tok_$id") }
     }
 
     fun newServerId(): String = UUID.randomUUID().toString()
 
-    fun saveToken(serverId: String, token: String) {
+    fun saveToken(serverId: String, token: String) = synchronized(lock) {
         val encrypted = KeystoreCipher.encrypt(token)
         prefs.edit { putString("tok_$serverId", encrypted) }
     }
 
-    fun loadToken(serverId: String): String? {
+    fun loadToken(serverId: String): String? = synchronized(lock) {
         val encrypted = prefs.getString("tok_$serverId", null) ?: return null
-        return KeystoreCipher.decrypt(encrypted)
+        KeystoreCipher.decrypt(encrypted)
     }
 
-    fun clearToken(serverId: String) {
+    fun clearToken(serverId: String) = synchronized(lock) {
         prefs.edit { remove("tok_$serverId") }
     }
 
-    fun updateCursor(serverId: String, cursor: String) {
-        val current = listServers().firstOrNull { it.id == serverId } ?: return
-        upsertServer(current.copy(lastCursor = cursor))
+    fun updateCursor(serverId: String, cursor: String) = synchronized(lock) {
+        val existing = listServers()
+        val idx = existing.indexOfFirst { it.id == serverId }
+        if (idx < 0) return
+        val updated = existing.toMutableList().apply { set(idx, existing[idx].copy(lastCursor = cursor)) }
+        writeServersLocked(updated, activeServerId())
     }
 
     var language: String
@@ -109,12 +109,36 @@ class ServerStore(context: Context) {
         set(value) = prefs.edit { putString("language", value) }
 
     var theme: String
-        get() = prefs.getString("theme", "auto") ?: "auto"
+        get() = prefs.getString("theme", "dark") ?: "dark"
         set(value) = prefs.edit { putString("theme", value) }
 
+    var chatFont: String
+        get() = prefs.getString("chat_font", "JetBrains Mono") ?: "JetBrains Mono"
+        set(value) = prefs.edit { putString("chat_font", value) }
+
+    var chatFontSize: Int
+        get() = prefs.getInt("chat_font_size", 13).coerceIn(10, 26)
+        set(value) = prefs.edit { putInt("chat_font_size", value.coerceIn(10, 26)) }
+
     var chatDensity: String
-        get() = prefs.getString("density", "full") ?: "full"
+        get() = prefs.getString("density", "compact") ?: "compact"
         set(value) = prefs.edit { putString("density", value) }
+
+    var botLayout: String
+        get() = prefs.getString("bot_layout", "horizontal") ?: "horizontal"
+        set(value) = prefs.edit { putString("bot_layout", value) }
+
+    var subagentDays: Int
+        get() = prefs.getInt("subagent_days", 7)
+        set(value) = prefs.edit { putInt("subagent_days", value) }
+
+    var sidebarWidthDp: Int
+        get() = prefs.getInt("sidebar_width_dp", 300).coerceIn(220, 480)
+        set(value) = prefs.edit { putInt("sidebar_width_dp", value.coerceIn(220, 480)) }
+
+    var splitRatio: Float
+        get() = prefs.getFloat("split_ratio", 0.44f).coerceIn(0.28f, 0.70f)
+        set(value) = prefs.edit { putFloat("split_ratio", value.coerceIn(0.28f, 0.70f)) }
 
     var biometricLock: Boolean
         get() = prefs.getBoolean("biometric_lock", false)
@@ -127,4 +151,22 @@ class ServerStore(context: Context) {
     var bgNotifications: Boolean
         get() = prefs.getBoolean("bg_notifications", true)
         set(value) = prefs.edit { putBoolean("bg_notifications", value) }
+
+    var collapsedAccounts: Set<String>
+        get() = prefs.getStringSet("collapsed_accounts", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet("collapsed_accounts", value) }
+
+    var collapsedLists: Set<String>
+        get() = prefs.getStringSet("collapsed_lists", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet("collapsed_lists", value) }
+
+    var expandedProjects: Set<String>
+        get() = prefs.getStringSet("expanded_projects", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet("expanded_projects", value) }
+
+    var cachedAppearanceJson: String?
+        get() = prefs.getString("cached_appearance", null)
+        set(value) = prefs.edit {
+            if (value == null) remove("cached_appearance") else putString("cached_appearance", value)
+        }
 }

@@ -16,7 +16,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -28,17 +27,32 @@ data class ActiveChatScope(
     val projectName: String,
     val chatId: String?,
     val sessionId: String? = null,
+    val isDemo: Boolean = false,
+)
+
+data class SplitChatState(
+    val scope: ActiveChatScope? = null,
+    val messages: List<ChatMessage> = emptyList(),
+    val info: SessionItem? = null,
+    val settings: ChatSettings? = null,
+    val approvals: List<ApprovalItem> = emptyList(),
+    val steps: List<StepItem> = emptyList(),
+    val phase: ChatPhase? = null,
+    val connection: String = "idle",
 )
 
 data class AppUiState(
     val servers: List<ServerProfile> = emptyList(),
     val activeServer: ServerProfile? = null,
     val authenticated: Boolean = false,
+    val addingServer: Boolean = false,
     val unlocked: Boolean = true,
     val setupRequired: Boolean = false,
     val setupCodeRequired: Boolean = false,
     val serverInfo: ServerInfo? = null,
     val state: StateSnapshot = StateSnapshot(),
+    val appearance: AppearanceSnapshot = AppearanceSnapshot(),
+    val voiceConfig: VoiceConfig = VoiceConfig(),
     val usages: Map<String, UsageSnapshot> = emptyMap(),
     val activeChat: ActiveChatScope? = null,
     val chatMessages: List<ChatMessage> = emptyList(),
@@ -55,6 +69,7 @@ data class AppUiState(
     val chatElapsedMs: Long? = null,
     val chatTurnId: String? = null,
     val chatConnection: String = "idle",
+    val split: SplitChatState = SplitChatState(),
     val eventsConnected: Boolean = false,
     val offlineMode: Boolean = false,
     val busy: Boolean = false,
@@ -63,10 +78,15 @@ data class AppUiState(
     val sharedDraftText: String? = null,
     val sharedDraftFiles: List<AttachmentDraft> = emptyList(),
     val language: String = "auto",
-    val theme: String = "auto",
-    val density: String = "full",
+    val theme: String = "dark",
+    val chatFont: String = "JetBrains Mono",
+    val chatFontSize: Int = 13,
+    val density: String = "compact",
+    val botLayout: String = "horizontal",
+    val subagentDays: Int = 7,
     val biometricLock: Boolean = false,
     val showAllChats: Boolean = false,
+    val pendingOpenChatSignal: Int = 0,
 )
 
 class UtaruRepository(
@@ -83,9 +103,16 @@ class UtaruRepository(
             unlocked = !store.biometricLock,
             language = store.language,
             theme = store.theme,
+            chatFont = store.chatFont,
+            chatFontSize = store.chatFontSize,
             density = store.chatDensity,
+            botLayout = store.botLayout,
+            subagentDays = store.subagentDays,
             biometricLock = store.biometricLock,
             showAllChats = store.showAllChats,
+            appearance = store.cachedAppearanceJson?.let { raw ->
+                runCatching { JsonParsers.parseAppearance(JSONObject(raw), store.activeServer()?.baseUrl) }.getOrNull()
+            } ?: AppearanceSnapshot(),
         ),
     )
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
@@ -95,13 +122,28 @@ class UtaruRepository(
 
     private var eventsSocket: WebSocket? = null
     private var chatSocket: WebSocket? = null
+    private var splitSocket: WebSocket? = null
     private var eventsReconnectJob: Job? = null
     private var chatReconnectJob: Job? = null
+    private var splitReconnectJob: Job? = null
+    private var openChatJob: Job? = null
+    private var openSplitJob: Job? = null
+    private var demoTimerJob: Job? = null
     private val refreshingToken = AtomicBoolean(false)
-    private var pendingEvents = mutableListOf<String>()
+    private val eventsLock = Any()
+    private val messagesLock = Any()
+    private val splitMessagesLock = Any()
+    private val pendingEvents = mutableListOf<String>()
     private var bufferingEvents = false
     private var chatViewing = true
-    private var liveMessages = LinkedHashMap<String, ChatMessage>()
+    private val liveMessages = LinkedHashMap<String, ChatMessage>()
+    private val splitLiveMessages = LinkedHashMap<String, ChatMessage>()
+
+    companion object {
+        @Volatile
+        var appEventsActive: Boolean = false
+            internal set
+    }
 
     fun bootstrap() {
         val server = store.activeServer() ?: return
@@ -133,6 +175,14 @@ class UtaruRepository(
         _ui.update { it.copy(unlocked = unlocked) }
     }
 
+    fun enterAddServerMode() {
+        _ui.update { it.copy(addingServer = true, error = null) }
+    }
+
+    fun cancelAddServerMode() {
+        _ui.update { it.copy(addingServer = false, error = null) }
+    }
+
     fun clearMessages() {
         _ui.update { it.copy(error = null, notice = null) }
     }
@@ -159,14 +209,54 @@ class UtaruRepository(
         _ui.update { it.copy(language = pref) }
     }
 
-    fun updateTheme(pref: String) {
+    fun updateTheme(pref: String, syncServer: Boolean = true) {
         store.theme = pref
         _ui.update { it.copy(theme = pref) }
+        if (syncServer && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatTheme", pref)) }
+            }
+        }
     }
 
-    fun updateDensity(pref: String) {
+    fun updateChatFont(font: String) {
+        store.chatFont = font
+        _ui.update { it.copy(chatFont = font) }
+    }
+
+    fun updateChatFontSize(sizeSp: Int) {
+        store.chatFontSize = sizeSp
+        _ui.update { it.copy(chatFontSize = store.chatFontSize) }
+    }
+
+    fun updateDensity(pref: String, syncServer: Boolean = true) {
         store.chatDensity = pref
         _ui.update { it.copy(density = pref) }
+        if (syncServer && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatDensity", pref)) }
+            }
+        }
+    }
+
+    fun updateBotLayout(layout: String) {
+        store.botLayout = layout
+        _ui.update { it.copy(botLayout = layout) }
+        if (_ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("botLayout", layout)) }
+            }
+        }
+    }
+
+    fun updateSubagentDays(days: Int) {
+        store.subagentDays = days
+        _ui.update { it.copy(subagentDays = days) }
+        if (_ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("subagentDays", days)) }
+            }
+        }
     }
 
     fun updateBiometricLock(enabled: Boolean) {
@@ -183,6 +273,20 @@ class UtaruRepository(
                     api.post(base, "preferences", tok, JSONObject().put("showAllChats", enabled))
                 }
                 refreshState()
+            }
+        }
+    }
+
+    fun onAppResume() {
+        setChatViewing(true)
+        if (!_ui.value.authenticated) return
+        scope.launch {
+            if (!_ui.value.eventsConnected) connectEvents()
+            refreshState()
+            _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
+            val active = _ui.value.activeChat
+            if (active != null && !active.isDemo && active.sessionId != null) {
+                syncChat()
             }
         }
     }
@@ -248,6 +352,7 @@ class UtaruRepository(
                     servers = store.listServers(),
                     activeServer = profile,
                     authenticated = true,
+                    addingServer = false,
                     unlocked = true,
                     setupRequired = false,
                     busy = false,
@@ -277,23 +382,29 @@ class UtaruRepository(
         disconnectSockets()
         store.setActiveServer(serverId)
         val hasToken = !store.loadToken(serverId).isNullOrBlank()
-        liveMessages.clear()
+        synchronized(messagesLock) { liveMessages.clear() }
+        synchronized(splitMessagesLock) { splitLiveMessages.clear() }
         _ui.update {
             it.copy(
                 activeServer = target,
                 authenticated = hasToken,
+                addingServer = false,
                 state = StateSnapshot(),
                 usages = emptyMap(),
                 activeChat = null,
                 chatMessages = emptyList(),
                 chatInfo = null,
                 chatSettings = null,
+                split = SplitChatState(),
                 error = null,
             )
         }
         if (hasToken) {
             connectEvents()
-            scope.launch { refreshAll() }
+            scope.launch {
+                refreshAll()
+                NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository)
+            }
         }
     }
 
@@ -303,17 +414,20 @@ class UtaruRepository(
             db.clearServer(serverId)
             store.removeServer(serverId)
             val next = store.activeServer()
+            val nextAuthed = next != null && !store.loadToken(next.id).isNullOrBlank()
             _ui.update {
                 it.copy(
                     servers = store.listServers(),
                     activeServer = next,
-                    authenticated = next != null && !store.loadToken(next.id).isNullOrBlank(),
+                    authenticated = nextAuthed,
+                    addingServer = false,
                     state = StateSnapshot(),
                     activeChat = null,
                     chatMessages = emptyList(),
+                    split = SplitChatState(),
                 )
             }
-            if (next != null && _ui.value.authenticated) {
+            if (next != null && nextAuthed) {
                 connectEvents()
                 refreshAll()
             }
@@ -337,10 +451,12 @@ class UtaruRepository(
         store.clearToken(serverId)
         db.clearServer(serverId)
         store.updateCursor(serverId, "")
-        liveMessages.clear()
+        synchronized(messagesLock) { liveMessages.clear() }
+        synchronized(splitMessagesLock) { splitLiveMessages.clear() }
         _ui.update {
             it.copy(
                 authenticated = false,
+                addingServer = false,
                 servers = store.listServers(),
                 activeServer = store.activeServer(),
                 state = StateSnapshot(),
@@ -351,6 +467,7 @@ class UtaruRepository(
                 chatSettings = null,
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
+                split = SplitChatState(),
                 eventsConnected = false,
             )
         }
@@ -400,27 +517,62 @@ class UtaruRepository(
     }
 
     suspend fun refreshAll() = withContext(Dispatchers.IO) {
-        val server = _ui.value.activeServer ?: return@withContext
         val info = runAuthed { base, tok -> api.info(base, tok) }
         if (info != null) _ui.update { it.copy(serverInfo = info, offlineMode = false) }
         val snap = refreshState()
+        launch { refreshAppearance(refresh = false) }
+        launch { refreshVoiceConfig() }
         if (snap != null) {
             snap.profiles.forEach { profile ->
                 launch { refreshUsage(profile.id, force = false) }
             }
             runCatching { NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository) }
         }
-        // Automatically rotate token when fewer than 30 days remain.
         val exp = _ui.value.activeServer?.expiresAt ?: 0L
         if (exp > 0L && exp - System.currentTimeMillis() < 30L * 24 * 60 * 60 * 1000) {
             launch { rotateToken() }
         }
     }
 
+    suspend fun refreshAppearance(refresh: Boolean = false) = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl()
+        val raw = runAuthed { base, tok -> api.appearanceRaw(base, tok, refresh) } ?: return@withContext
+        store.cachedAppearanceJson = raw.toString()
+        val parsed = JsonParsers.parseAppearance(raw, baseUrl)
+        _ui.update { it.copy(appearance = parsed) }
+    }
+
+    suspend fun refreshVoiceConfig() = withContext(Dispatchers.IO) {
+        val cfg = runAuthed { base, tok -> api.voiceConfig(base, tok) } ?: return@withContext
+        _ui.update { it.copy(voiceConfig = cfg) }
+    }
+
     suspend fun refreshState(): StateSnapshot? = withContext(Dispatchers.IO) {
         val server = _ui.value.activeServer ?: return@withContext null
         val snap = runAuthed { base, tok -> api.state(base, tok) } ?: return@withContext null
-        _ui.update { it.copy(state = snap, offlineMode = false) }
+        val serverShowAll = snap.preferences["showAllChats"] as? Boolean
+        val serverDensity = (snap.preferences["chatDensity"] as? String)?.takeIf { it in setOf("full", "compact", "minimal") }
+        val serverTheme = (snap.preferences["chatTheme"] as? String)?.takeIf { it.isNotBlank() }
+        val serverBotLayout = (snap.preferences["botLayout"] as? String)?.takeIf { it in setOf("horizontal", "vertical") }
+        val serverSubDays = (snap.preferences["subagentDays"] as? Number)?.toInt()
+
+        if (serverShowAll != null) store.showAllChats = serverShowAll
+        if (serverDensity != null) store.chatDensity = serverDensity
+        if (serverTheme != null && serverTheme != "auto") store.theme = serverTheme
+        if (serverBotLayout != null) store.botLayout = serverBotLayout
+        if (serverSubDays != null) store.subagentDays = serverSubDays
+
+        _ui.update {
+            it.copy(
+                state = snap,
+                offlineMode = false,
+                showAllChats = serverShowAll ?: it.showAllChats,
+                density = serverDensity ?: it.density,
+                theme = serverTheme ?: it.theme,
+                botLayout = serverBotLayout ?: it.botLayout,
+                subagentDays = serverSubDays ?: it.subagentDays,
+            )
+        }
         db.dao().saveSnapshot(CachedSnapshotEntity(server.id, snap.raw.toString(), System.currentTimeMillis()))
         snap
     }
@@ -430,12 +582,13 @@ class UtaruRepository(
         _ui.update { it.copy(usages = it.usages + (profileId to u)) }
     }
 
-    fun openChat(profileId: String, projectName: String, chatId: String?) {
+    fun openChat(profileId: String, projectName: String, chatId: String?, fromNotification: Boolean = false) {
+        openChatJob?.cancel()
+        demoTimerJob?.cancel()
         chatReconnectJob?.cancel()
         chatSocket?.close(1000, "Switching chat")
         chatSocket = null
-        liveMessages.clear()
-        val scopeKey = "$profileId/$projectName/${chatId ?: "new"}"
+        synchronized(messagesLock) { liveMessages.clear() }
         _ui.update {
             it.copy(
                 activeChat = ActiveChatScope(profileId, projectName, chatId),
@@ -444,22 +597,33 @@ class UtaruRepository(
                 chatSettings = null,
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
+                chatQueuePaused = false,
+                chatScheduledPending = 0,
+                chatScheduledMissed = 0,
                 chatSteps = emptyList(),
                 chatAgents = emptyList(),
                 chatPhase = null,
                 chatElapsedMs = null,
+                chatTurnId = null,
                 chatConnection = "connecting",
+                pendingOpenChatSignal = if (fromNotification) it.pendingOpenChatSignal + 1 else it.pendingOpenChatSignal,
             )
         }
-        scope.launch {
+        openChatJob = scope.launch {
             val server = _ui.value.activeServer ?: return@launch
             if (chatId != null) {
                 val cached = db.dao().loadMessages(server.id, profileId, projectName, chatId)
                 if (cached.isNotEmpty()) {
                     val items = cached.map {
-                        ChatMessage(it.messageId, it.role, it.text, sentAt = it.sentAt, durationMs = it.durationMs)
+                        ChatMessage(
+                            id = it.messageId,
+                            role = it.role,
+                            text = it.text,
+                            sentAt = it.sentAt,
+                            durationMs = it.durationMs,
+                        )
                     }
-                    items.forEach { liveMessages[it.id] = it }
+                    synchronized(messagesLock) { items.forEach { liveMessages[it.id] = it } }
                     _ui.update { it.copy(chatMessages = items) }
                 }
             }
@@ -473,16 +637,135 @@ class UtaruRepository(
             connectChatSocket(session.id)
             refreshState()
         }
-        // Touch draft key lookup lazily from UI
-        @Suppress("UNUSED_VARIABLE")
-        val ignored = scopeKey
+    }
+
+    fun openSplitChat(profileId: String, projectName: String, chatId: String?) {
+        openSplitJob?.cancel()
+        splitReconnectJob?.cancel()
+        splitSocket?.close(1000, "Switch split")
+        splitSocket = null
+        synchronized(splitMessagesLock) { splitLiveMessages.clear() }
+        _ui.update {
+            it.copy(
+                split = SplitChatState(
+                    scope = ActiveChatScope(profileId, projectName, chatId),
+                    connection = "connecting",
+                ),
+            )
+        }
+        openSplitJob = scope.launch {
+            val session = runAuthed { base, tok -> api.startSession(base, tok, profileId, projectName, chatId) }
+                ?: run {
+                    _ui.update { it.copy(split = it.split.copy(connection = "offline")) }
+                    return@launch
+                }
+            val sScope = ActiveChatScope(profileId, projectName, session.chat ?: chatId, session.id)
+            _ui.update { it.copy(split = it.split.copy(scope = sScope, info = session)) }
+            connectSplitSocket(session.id)
+        }
+    }
+
+    fun closeSplitChat() {
+        openSplitJob?.cancel()
+        splitReconnectJob?.cancel()
+        splitSocket?.close(1000, "Close split")
+        splitSocket = null
+        synchronized(splitMessagesLock) { splitLiveMessages.clear() }
+        _ui.update { it.copy(split = SplitChatState()) }
+    }
+
+    fun promoteSplitChat() {
+        val sp = _ui.value.split.scope ?: return
+        closeSplitChat()
+        openChat(sp.profileId, sp.projectName, sp.chatId)
+    }
+
+    fun openThemeDemo() {
+        openChatJob?.cancel()
+        demoTimerJob?.cancel()
+        chatReconnectJob?.cancel()
+        chatSocket?.close(1000, "Demo")
+        chatSocket = null
+        val t = i18n
+        val started = System.currentTimeMillis() - 13 * 60_000L
+        fun txt(id: Int) = t(id).replace("\\n", "\n")
+        val demoItems = listOf(
+            ChatMessage(id = "demo-0", role = "user", text = txt(440), sentAt = started, files = listOf(ChatFileRef("notes.txt", "text"))),
+            ChatMessage(id = "demo-1", role = "agent", text = txt(441)),
+            ChatMessage(id = "demo-2", role = "thought", text = txt(442)),
+            ChatMessage(id = "demo-3", role = "tool", title = txt(463), text = txt(443), status = "failed"),
+            ChatMessage(id = "demo-4", role = "agent", text = txt(444)),
+            ChatMessage(id = "demo-5", role = "user", text = txt(445), sentAt = started + 120_000L),
+            ChatMessage(id = "demo-6", role = "agent", text = txt(449)),
+            ChatMessage(id = "demo-7", role = "tool", title = txt(464), text = txt(451), status = "completed"),
+            ChatMessage(id = "demo-8", role = "tool", title = txt(467), text = txt(468), status = "completed", warning = true),
+            ChatMessage(id = "demo-9", role = "plan", text = txt(462)),
+            ChatMessage(id = "demo-10", role = "native", title = "/status"),
+            ChatMessage(id = "demo-11", role = "error", text = txt(469)),
+            ChatMessage(id = "demo-12", role = "user", text = txt(458), sentAt = started + 420_000L),
+            ChatMessage(id = "demo-13", role = "agent", text = txt(461), final = true, durationMs = 91_000L),
+        )
+        val demoApprovals = listOf(
+            ApprovalItem(
+                id = "demo-approval",
+                title = t(570),
+                text = t(571),
+                options = listOf(
+                    ApprovalOption("allow", t(396), "allow_once"),
+                    ApprovalOption("always", t(397), "allow_always"),
+                    ApprovalOption("deny", t(398), "reject_once"),
+                ),
+            ),
+            ApprovalItem(
+                id = "demo-vault-approval",
+                tone = "vault",
+                title = "SSH · prod",
+                text = "uptime",
+                options = listOf(
+                    ApprovalOption("allow", t(396), "allow_once"),
+                    ApprovalOption("always", t(397), "allow_always"),
+                    ApprovalOption("deny", t(398), "reject_once"),
+                ),
+            ),
+        )
+        val demoSettings = ChatSettings(
+            provider = "antigravity",
+            modeCurrent = "auto-review",
+            modes = listOf("ask", "auto-review", "accept-edits", "plan", "never").map { SelectOption(it, it) },
+            modelCurrent = "demo",
+            models = listOf(SelectOption("demo", t(433))),
+            effortCurrent = "medium",
+            efforts = listOf("low", "medium", "high").map { SelectOption(it, it) },
+            commands = listOf("compact", "status"),
+            history = true,
+        )
+        synchronized(messagesLock) {
+            liveMessages.clear()
+            demoItems.forEach { liveMessages[it.id] = it }
+        }
+        _ui.update {
+            it.copy(
+                activeChat = ActiveChatScope("theme-demo", t(432), "theme-demo", "theme-demo", isDemo = true),
+                chatMessages = demoItems,
+                chatInfo = SessionItem("theme-demo", "theme-demo", t(432), "theme-demo", status = "idle"),
+                chatSettings = demoSettings,
+                chatApprovals = demoApprovals,
+                chatQueued = emptyList(),
+                chatSteps = emptyList(),
+                chatAgents = emptyList(),
+                chatPhase = null,
+                chatConnection = "open",
+            )
+        }
     }
 
     fun closeChat() {
+        openChatJob?.cancel()
+        demoTimerJob?.cancel()
         chatReconnectJob?.cancel()
         chatSocket?.close(1000, "Closed")
         chatSocket = null
-        liveMessages.clear()
+        synchronized(messagesLock) { liveMessages.clear() }
         _ui.update {
             it.copy(
                 activeChat = null,
@@ -523,23 +806,99 @@ class UtaruRepository(
     }
 
     suspend fun sendPrompt(text: String, files: List<AttachmentDraft>, skills: List<String>, queue: Boolean = false): Boolean {
-        val sessionId = _ui.value.activeChat?.sessionId ?: return false
+        val active = _ui.value.activeChat ?: return false
+        if (active.isDemo) {
+            val id = "demo-user-${System.currentTimeMillis()}"
+            val msg = ChatMessage(id = id, role = "user", text = text, sentAt = System.currentTimeMillis())
+            synchronized(messagesLock) { liveMessages[id] = msg }
+            _ui.update {
+                it.copy(
+                    chatMessages = synchronized(messagesLock) { liveMessages.values.toList() },
+                    chatInfo = it.chatInfo?.copy(status = "working"),
+                    chatPhase = ChatPhase(kind = "thinking"),
+                )
+            }
+            demoTimerJob?.cancel()
+            demoTimerJob = scope.launch {
+                delay(1200)
+                val reply = ChatMessage(id = "$id-r", role = "agent", text = i18n(434), final = true, durationMs = 1200L)
+                synchronized(messagesLock) { liveMessages[reply.id] = reply }
+                _ui.update {
+                    it.copy(
+                        chatMessages = synchronized(messagesLock) { liveMessages.values.toList() },
+                        chatInfo = it.chatInfo?.copy(status = "idle"),
+                        chatPhase = null,
+                    )
+                }
+            }
+            return true
+        }
+        val sessionId = active.sessionId ?: return false
         val ok = runAuthed { base, tok ->
             api.sendPrompt(base, tok, sessionId, text, files, skills, queue)
             true
         } ?: false
-        if (ok) _ui.value.activeChat?.let { saveDraft(it.profileId, it.projectName, it.chatId, "") }
+        if (ok) saveDraft(active.profileId, active.projectName, active.chatId, "")
         return ok
     }
 
+    suspend fun sendSplitPrompt(text: String): Boolean {
+        val sid = _ui.value.split.scope?.sessionId ?: return false
+        return runAuthed { base, tok ->
+            api.sendPrompt(base, tok, sid, text, emptyList(), emptyList(), false)
+            true
+        } ?: false
+    }
+
     suspend fun chatCommand(action: String, extra: JSONObject = JSONObject()): JSONObject? {
-        val sessionId = _ui.value.activeChat?.sessionId ?: return null
+        val active = _ui.value.activeChat ?: return null
+        if (active.isDemo) {
+            if (action == "answer") _ui.update { it.copy(chatApprovals = emptyList()) }
+            if (action == "cancel") {
+                demoTimerJob?.cancel()
+                _ui.update { it.copy(chatInfo = it.chatInfo?.copy(status = "idle"), chatPhase = null) }
+            }
+            if (action == "settings") {
+                val kind = extra.optString("kind")
+                val value = extra.optString("value")
+                _ui.update { st ->
+                    val cs = st.chatSettings ?: return@update st
+                    val next = when (kind) {
+                        "mode" -> cs.copy(modeCurrent = value)
+                        "effort" -> cs.copy(effortCurrent = value)
+                        "model" -> cs.copy(modelCurrent = value)
+                        else -> cs
+                    }
+                    st.copy(chatSettings = next)
+                }
+            }
+            return JSONObject().put("ok", true)
+        }
+        val sessionId = active.sessionId ?: return null
         val payload = JSONObject(extra.toString()).put("id", sessionId)
+        val res = runAuthed { base, tok -> api.chatAction(base, tok, action, payload) }
+        if ((action == "fork" || action == "edit") && res != null && res.optBoolean("forked")) {
+            val newChat = res.optString("chat").takeIf { it.isNotBlank() }
+            if (newChat != null) {
+                openChat(active.profileId, active.projectName, newChat)
+            }
+        }
+        return res
+    }
+
+    suspend fun splitChatCommand(action: String, extra: JSONObject = JSONObject()): JSONObject? {
+        val sid = _ui.value.split.scope?.sessionId ?: return null
+        val payload = JSONObject(extra.toString()).put("id", sid)
         return runAuthed { base, tok -> api.chatAction(base, tok, action, payload) }
     }
 
     suspend fun stopActiveSession() {
-        val sessionId = _ui.value.activeChat?.sessionId ?: return
+        val active = _ui.value.activeChat ?: return
+        if (active.isDemo) {
+            closeChat()
+            return
+        }
+        val sessionId = active.sessionId ?: return
         runAuthed { base, tok -> api.stopSession(base, tok, sessionId) }
         closeChat()
         refreshState()
@@ -568,13 +927,16 @@ class UtaruRepository(
         eventsSocket?.close(1000, "Reconnect")
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
-        bufferingEvents = true
-        pendingEvents.clear()
+        synchronized(eventsLock) {
+            bufferingEvents = true
+            pendingEvents.clear()
+        }
         eventsSocket = api.openEventsSocket(
             server.baseUrl,
             token,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    appEventsActive = true
                     _ui.update { it.copy(eventsConnected = true, offlineMode = false) }
                 }
 
@@ -583,6 +945,7 @@ class UtaruRepository(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
                     if (code == 4001) {
                         scope.launch { wipeServerCredentials(server.id) }
@@ -592,6 +955,7 @@ class UtaruRepository(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
                     if (response?.code == 401) {
                         scope.launch { wipeServerCredentials(server.id) }
@@ -610,20 +974,28 @@ class UtaruRepository(
                 val cursor = o.optString("cursor")
                 val saved = _ui.value.activeServer?.lastCursor.orEmpty()
                 scope.launch {
+                    var ok = true
                     if (saved.isNotEmpty()) {
                         val delta = runAuthed { base, tok -> api.changes(base, tok, saved) }
-                        if (delta == null || delta.reset || delta.domains.isNotEmpty()) {
-                            refreshState()
-                            if (delta?.domains?.contains("usage") == true) {
-                                _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, false) } }
+                        if (delta == null) {
+                            ok = false
+                        } else if (delta.reset) {
+                            // Server restarted: reload everything and re-open active session cleanly
+                            ok = refreshState() != null
+                            _ui.value.activeChat?.takeIf { !it.isDemo }?.let { ac ->
+                                openChat(ac.profileId, ac.projectName, ac.chatId)
                             }
+                        } else if (delta.domains.isNotEmpty()) {
+                            applyDomainChanges(delta.domains)
                         }
                     } else {
-                        refreshState()
+                        ok = refreshState() != null
                     }
-                    store.updateCursor(serverId, cursor)
-                    _ui.update { it.copy(activeServer = store.activeServer()) }
-                    val replay = synchronized(pendingEvents) {
+                    if (ok && cursor.isNotEmpty()) {
+                        store.updateCursor(serverId, cursor)
+                        _ui.update { it.copy(activeServer = store.activeServer()) }
+                    }
+                    val replay = synchronized(eventsLock) {
                         bufferingEvents = false
                         pendingEvents.toList().also { pendingEvents.clear() }
                     }
@@ -633,9 +1005,13 @@ class UtaruRepository(
             "changed" -> {
                 val domains = o.optJSONArray("domains")?.let { arr -> List(arr.length()) { arr.optString(it) } }.orEmpty()
                 val cursor = o.optString("cursor")
-                if (bufferingEvents) {
-                    synchronized(pendingEvents) { pendingEvents.addAll(domains) }
-                } else {
+                val buffered = synchronized(eventsLock) {
+                    if (bufferingEvents) {
+                        pendingEvents.addAll(domains)
+                        true
+                    } else false
+                }
+                if (!buffered) {
                     scope.launch {
                         applyDomainChanges(domains)
                         if (cursor.isNotEmpty()) {
@@ -664,11 +1040,21 @@ class UtaruRepository(
 
     private suspend fun applyDomainChanges(domains: List<String>) {
         val set = domains.toSet()
-        if (set.any { it in setOf("state", "projects", "project-lists", "profiles", "chats", "bots", "preferences", "security", "policy", "auth") }) {
+        val stateDomains = setOf(
+            "state", "projects", "project-lists", "profiles", "chats", "bots",
+            "preferences", "security", "policy", "auth", "cli", "recovery", "sessions", "schedule",
+        )
+        if (set.any { it in stateDomains }) {
             refreshState()
         }
         if ("usage" in set) {
             _ui.value.state.profiles.forEach { refreshUsage(it.id, false) }
+        }
+        if ("appearance" in set) {
+            refreshAppearance(refresh = false)
+        }
+        if ("voice" in set) {
+            refreshVoiceConfig()
         }
     }
 
@@ -700,7 +1086,8 @@ class UtaruRepository(
                     when (o.optString("type")) {
                         "web-chat" -> applyChatPacket(JsonParsers.parseChatPacket(o))
                         "web-chat-closed" -> {
-                            _ui.update { it.copy(chatConnection = "closed") }
+                            val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                            _ui.update { it.copy(chatConnection = "closed", error = err ?: it.error) }
                             scope.launch { refreshState() }
                         }
                     }
@@ -725,35 +1112,80 @@ class UtaruRepository(
         )
     }
 
+    private fun connectSplitSocket(sessionId: String) {
+        splitReconnectJob?.cancel()
+        splitSocket?.close(1000, "Reconnect split")
+        val server = _ui.value.activeServer ?: return
+        val token = store.loadToken(server.id) ?: return
+        splitSocket = api.openChatSocket(
+            server.baseUrl,
+            token,
+            sessionId,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    _ui.update { it.copy(split = it.split.copy(connection = "open")) }
+                    webSocket.send(JSONObject().put("viewing", true).toString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    when (o.optString("type")) {
+                        "web-chat" -> applySplitPacket(JsonParsers.parseChatPacket(o))
+                        "web-chat-closed" -> _ui.update { it.copy(split = it.split.copy(connection = "closed")) }
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (_ui.value.split.scope?.sessionId == sessionId) {
+                        _ui.update { it.copy(split = it.split.copy(connection = "reconnecting")) }
+                        splitReconnectJob = scope.launch {
+                            delay(3_000)
+                            if (_ui.value.split.scope?.sessionId == sessionId) connectSplitSocket(sessionId)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     private fun applyChatPacket(packet: ChatPacket) {
-        if (packet.full) {
-            liveMessages.clear()
-            packet.items.forEach { liveMessages[it.id] = it }
-        } else {
-            packet.items.forEach { liveMessages[it.id] = it }
+        val list = synchronized(messagesLock) {
+            if (packet.full) liveMessages.clear()
+            packet.items.forEach { item ->
+                val prev = liveMessages[item.id]
+                liveMessages[item.id] = if (prev != null && !packet.full) {
+                    item.copy(
+                        sentAt = item.sentAt ?: prev.sentAt,
+                        durationMs = item.durationMs ?: prev.durationMs,
+                        turnId = item.turnId ?: prev.turnId,
+                        files = if (item.files.isNotEmpty()) item.files else prev.files,
+                        skills = if (item.skills.isNotEmpty()) item.skills else prev.skills,
+                    )
+                } else item
+            }
+            liveMessages.values.toList()
         }
-        val list = liveMessages.values.toList()
         _ui.update { state ->
             state.copy(
                 chatMessages = list,
                 chatInfo = packet.info ?: state.chatInfo,
                 chatSettings = packet.settings ?: state.chatSettings,
-                chatApprovals = if (packet.full || packet.approvals.isNotEmpty() || packet.info != null) packet.approvals else state.chatApprovals,
-                chatQueued = if (packet.full || packet.queued.isNotEmpty() || packet.info != null) packet.queued else state.chatQueued,
-                chatQueuePaused = packet.queuePaused,
-                chatScheduledPending = packet.scheduledPending,
-                chatScheduledMissed = packet.scheduledMissed,
-                chatSteps = if (packet.full || packet.steps.isNotEmpty() || packet.info != null) packet.steps else state.chatSteps,
-                chatAgents = if (packet.full || packet.agents.isNotEmpty() || packet.info != null) packet.agents else state.chatAgents,
-                chatPhase = packet.phase,
-                chatElapsedMs = packet.taskElapsedMs ?: state.chatElapsedMs,
-                chatTurnId = packet.turnId ?: state.chatTurnId,
+                chatApprovals = if (packet.full || packet.hasApprovals) packet.approvals else state.chatApprovals,
+                chatQueued = if (packet.full || packet.hasQueued) packet.queued else state.chatQueued,
+                chatQueuePaused = if (packet.full || packet.hasQueuePaused) packet.queuePaused else state.chatQueuePaused,
+                chatScheduledPending = if (packet.full || packet.hasScheduled) packet.scheduledPending else state.chatScheduledPending,
+                chatScheduledMissed = if (packet.full || packet.hasScheduled) packet.scheduledMissed else state.chatScheduledMissed,
+                chatSteps = if (packet.full || packet.hasSteps) packet.steps else state.chatSteps,
+                chatAgents = if (packet.full || packet.hasAgents) packet.agents else state.chatAgents,
+                chatPhase = if (packet.full || packet.hasPhase) packet.phase else state.chatPhase,
+                chatElapsedMs = if (packet.full || packet.hasTaskElapsedMs) packet.taskElapsedMs else state.chatElapsedMs,
+                chatTurnId = if (packet.full || packet.hasTurnId) packet.turnId else state.chatTurnId,
             )
         }
         val server = _ui.value.activeServer
         val active = _ui.value.activeChat
         val chatId = packet.info?.chat ?: active?.chatId
-        if (server != null && active != null && chatId != null && packet.info?.connecting != true && list.isNotEmpty()) {
+        if (server != null && active != null && !active.isDemo && chatId != null && packet.info?.connecting != true && list.isNotEmpty()) {
             scope.launch {
                 val entities = list.mapIndexed { idx, m ->
                     CachedMessageEntity(server.id, active.profileId, active.projectName, chatId, m.id, idx, m.role, m.text, m.sentAt, m.durationMs)
@@ -761,6 +1193,27 @@ class UtaruRepository(
                 db.dao().clearChatMessages(server.id, active.profileId, active.projectName, chatId)
                 db.dao().saveMessages(entities)
             }
+        }
+    }
+
+    private fun applySplitPacket(packet: ChatPacket) {
+        val list = synchronized(splitMessagesLock) {
+            if (packet.full) splitLiveMessages.clear()
+            packet.items.forEach { splitLiveMessages[it.id] = it }
+            splitLiveMessages.values.toList()
+        }
+        _ui.update { st ->
+            val sp = st.split
+            st.copy(
+                split = sp.copy(
+                    messages = list,
+                    info = packet.info ?: sp.info,
+                    settings = packet.settings ?: sp.settings,
+                    approvals = if (packet.full || packet.hasApprovals) packet.approvals else sp.approvals,
+                    steps = if (packet.full || packet.hasSteps) packet.steps else sp.steps,
+                    phase = if (packet.full || packet.hasPhase) packet.phase else sp.phase,
+                ),
+            )
         }
     }
 
@@ -775,12 +1228,19 @@ class UtaruRepository(
     }
 
     private fun disconnectSockets() {
+        appEventsActive = false
         eventsReconnectJob?.cancel()
         chatReconnectJob?.cancel()
+        splitReconnectJob?.cancel()
+        openChatJob?.cancel()
+        openSplitJob?.cancel()
+        demoTimerJob?.cancel()
         eventsSocket?.close(1000, "Disconnect")
         chatSocket?.close(1000, "Disconnect")
+        splitSocket?.close(1000, "Disconnect")
         eventsSocket = null
         chatSocket = null
+        splitSocket = null
     }
 
     private fun formatError(e: Exception): String = when (e) {

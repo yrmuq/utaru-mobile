@@ -1,5 +1,7 @@
 package io.github.yrmuq.utaru.mobile.data
 
+import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
+import io.github.yrmuq.utaru.mobile.ui.UtaruThemeSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -107,13 +109,16 @@ data class SessionItem(
 
 data class BotSummary(
     val id: String,
-    val name: String,
+    val title: String,
     val alias: String = "",
     val avatar: Int = 0,
     val paused: Boolean = false,
     val approval: Boolean = false,
     val unread: Int = 0,
-)
+    val activity: String = "idle",
+) {
+    val name: String get() = title
+}
 
 data class UsageWindow(
     val label: String,
@@ -124,10 +129,14 @@ data class UsageWindow(
 data class UsageSnapshot(
     val windows: List<UsageWindow> = emptyList(),
     val unavailable: Boolean = false,
+    val stale: Boolean = false,
     val issue: String? = null,
     val detail: String? = null,
     val signedIn: Boolean? = null,
     val availableResets: Int? = null,
+    val retryAt: Long? = null,
+    val manualOnly: Boolean = false,
+    val spend: JSONObject? = null,
 )
 
 data class ReleaseItem(
@@ -138,6 +147,21 @@ data class ReleaseItem(
     val busy: Boolean = false,
     val updating: Boolean = false,
     val updatePercent: Int? = null,
+    val error: String? = null,
+)
+
+data class AppReleaseInfo(
+    val current: String = "",
+    val latest: String = "",
+    val available: Boolean = false,
+    val url: String = "",
+)
+
+data class RemoteStatusItem(
+    val project: String,
+    val status: String, // enabled, starting, stopping, failed, disabled
+    val url: String = "",
+    val error: String = "",
 )
 
 data class StateSnapshot(
@@ -147,9 +171,30 @@ data class StateSnapshot(
     val sessions: List<SessionItem> = emptyList(),
     val bots: List<BotSummary> = emptyList(),
     val releases: List<ReleaseItem> = emptyList(),
+    val appRelease: AppReleaseInfo? = null,
+    val remotes: Map<String, RemoteStatusItem> = emptyMap(),
+    val avatars: List<String> = emptyList(),
     val preferences: Map<String, Any?> = emptyMap(),
     val securityUnread: Int = 0,
+    val recoveryCount: Int = 0,
     val raw: JSONObject = JSONObject(),
+)
+
+data class AppearanceSnapshot(
+    val fonts: List<String> = emptyList(),
+    val builtInThemes: List<UtaruThemeSpec> = emptyList(),
+    val themes: List<UtaruThemeSpec> = emptyList(),
+    val soundsDone: List<String> = emptyList(),
+    val soundsAttention: List<String> = emptyList(),
+    val soundsError: List<String> = emptyList(),
+)
+
+data class VoiceConfig(
+    val engine: String = "browser",
+    val url: String = "",
+    val model: String = "",
+    val language: String = "",
+    val hasApiKey: Boolean = false,
 )
 
 data class ChatFileRef(
@@ -158,6 +203,7 @@ data class ChatFileRef(
     val mime: String = "",
     val url: String = "",
     val range: String = "",
+    val size: Long? = null,
 )
 
 data class ChatMessage(
@@ -197,10 +243,17 @@ data class ApprovalOption(
     val kind: String = "",
 )
 
+data class ApprovalQuestionOption(
+    val label: String,
+    val description: String = "",
+)
+
 data class ApprovalQuestion(
     val id: String,
-    val prompt: String,
-    val options: List<String> = emptyList(),
+    val title: String = "",
+    val text: String = "",
+    val secret: Boolean = false,
+    val options: List<ApprovalQuestionOption> = emptyList(),
 )
 
 data class ApprovalItem(
@@ -222,14 +275,22 @@ data class AgentItem(
     val title: String,
     val role: String = "",
     val status: String = "idle",
+    val chatId: String? = null,
+    val profile: String? = null,
+    val project: String? = null,
+    val task: String = "",
+    val result: String = "",
+    val startedAt: Long? = null,
 )
 
 data class SelectOption(
     val id: String,
     val label: String,
+    val efforts: List<String> = emptyList(),
 )
 
 data class ChatSettings(
+    val provider: String = "",
     val modeCurrent: String = "",
     val modes: List<SelectOption> = emptyList(),
     val modelCurrent: String = "",
@@ -241,6 +302,7 @@ data class ChatSettings(
     val commands: List<String> = emptyList(),
     val history: Boolean = false,
     val canFork: Boolean = false,
+    val thinking: Boolean? = null,
     val attachmentsImage: Boolean = true,
     val attachmentsText: Boolean = true,
     val attachmentsPdf: Boolean = true,
@@ -250,6 +312,7 @@ data class ChatSettings(
 
 data class ChatPhase(
     val kind: String = "",
+    val title: String = "",
     val label: String = "",
     val startedAt: Long? = null,
 )
@@ -259,15 +322,24 @@ data class ChatPacket(
     val items: List<ChatMessage>,
     val info: SessionItem? = null,
     val settings: ChatSettings? = null,
+    val hasApprovals: Boolean = false,
     val approvals: List<ApprovalItem> = emptyList(),
+    val hasQueued: Boolean = false,
     val queued: List<QueueItem> = emptyList(),
+    val hasQueuePaused: Boolean = false,
     val queuePaused: Boolean = false,
+    val hasScheduled: Boolean = false,
     val scheduledPending: Int = 0,
     val scheduledMissed: Int = 0,
+    val hasSteps: Boolean = false,
     val steps: List<StepItem> = emptyList(),
+    val hasAgents: Boolean = false,
     val agents: List<AgentItem> = emptyList(),
+    val hasPhase: Boolean = false,
     val phase: ChatPhase? = null,
+    val hasTaskElapsedMs: Boolean = false,
     val taskElapsedMs: Long? = null,
+    val hasTurnId: Boolean = false,
     val turnId: String? = null,
 )
 
@@ -278,6 +350,7 @@ data class AttachmentDraft(
     val text: String? = null,
     val dataBase64: String? = null,
     val range: String? = null,
+    val sizeBytes: Long? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -299,20 +372,19 @@ data class ScheduleItem(
     val text: String,
     val runAt: Long,
     val status: String,
+    val kind: String = "time",
     val mode: String? = null,
     val model: String? = null,
     val effort: String? = null,
     val labels: List<String> = emptyList(),
 )
 
-data class NotificationEvent(
-    val event: String,
-    val title: String,
-    val body: String,
-    val timestamp: Long,
-    val profile: String = "",
-    val project: String = "",
-    val chat: String = "",
+data class ScheduleResponse(
+    val timezone: String = "UTC",
+    val serverNow: Long = 0L,
+    val serverWallHour: Int? = null,
+    val serverWallMinute: Int? = null,
+    val items: List<ScheduleItem> = emptyList(),
 )
 
 data class AppNotificationSettings(
@@ -324,7 +396,10 @@ data class AppNotificationSettings(
     val weeklyReset: Boolean = false,
     val fiveHourReset: Boolean = false,
     val weeklyMinimum: Int = 0,
+    val proxy: Map<String, Boolean> = emptyMap(),
     val firebaseConfigured: Boolean = false,
+    val firebaseHasServiceAccount: Boolean = false,
+    val firebaseServiceAccountEmail: String = "",
     val firebaseProjectId: String = "",
     val firebaseAppId: String = "",
     val firebaseApiKey: String = "",
@@ -333,9 +408,9 @@ data class AppNotificationSettings(
     val ntfyUrl: String = "",
     val ntfyTopic: String = "",
     val ntfyAuthKind: String = "none",
-    val ntfyToken: String = "",
+    val ntfyHasToken: Boolean = false,
     val ntfyUsername: String = "",
-    val ntfyPassword: String = "",
+    val ntfyHasPassword: Boolean = false,
 )
 
 object JsonParsers {
@@ -427,12 +502,13 @@ object JsonParsers {
         val bots = o.optJSONArray("bots").toObjectList().map {
             BotSummary(
                 id = it.optString("id"),
-                name = it.optString("name"),
+                title = it.optString("title").ifBlank { it.optString("name") },
                 alias = it.optString("alias"),
                 avatar = it.optInt("avatar"),
                 paused = it.optBoolean("paused") || it.optInt("paused") != 0,
                 approval = it.optBoolean("approval"),
                 unread = it.optInt("unread"),
+                activity = it.optString("activity", "idle"),
             )
         }
         val releases = o.optJSONArray("releases").toObjectList().map {
@@ -443,14 +519,39 @@ object JsonParsers {
                 available = it.optBoolean("available"),
                 busy = it.optBoolean("busy"),
                 updating = it.optBoolean("updating"),
-                updatePercent = if (it.isNull("updatePercent")) null else it.optInt("updatePercent"),
+                updatePercent = if (it.isNull("updatePercent") || !it.has("updatePercent")) null else it.optInt("updatePercent"),
+                error = it.optStringOrNull("error"),
             )
+        }
+        val appRel = o.optJSONObject("appRelease")?.let {
+            AppReleaseInfo(
+                current = it.optString("current"),
+                latest = it.optString("latest"),
+                available = it.optBoolean("available") || it.optBoolean("update"),
+                url = it.optString("url"),
+            )
+        }
+        val remotesMap = LinkedHashMap<String, RemoteStatusItem>()
+        val remObj = o.optJSONObject("remotes")
+        if (remObj != null) {
+            for (proj in remObj.keys()) {
+                val r = remObj.optJSONObject(proj) ?: continue
+                remotesMap[proj] = RemoteStatusItem(
+                    project = proj,
+                    status = r.optString("status", if (r.optBoolean("enabled")) "enabled" else "disabled"),
+                    url = r.optString("url"),
+                    error = r.optString("error"),
+                )
+            }
         }
         val prefsObj = o.optJSONObject("preferences")
         val prefs = LinkedHashMap<String, Any?>()
         if (prefsObj != null) {
             for (key in prefsObj.keys()) prefs[key] = prefsObj.opt(key)
         }
+        val secObj = o.optJSONObject("security")
+        val securityUnread = secObj?.optInt("unread", o.optInt("securityUnread")) ?: o.optInt("securityUnread")
+        val recoveryCount = o.optJSONObject("recovery")?.optInt("count", 0) ?: 0
         return StateSnapshot(
             profiles = profiles,
             projects = projects,
@@ -458,8 +559,12 @@ object JsonParsers {
             sessions = sessions,
             bots = bots,
             releases = releases,
+            appRelease = appRel,
+            remotes = remotesMap,
+            avatars = o.optJSONArray("avatars").toStringList(),
             preferences = prefs,
-            securityUnread = o.optInt("securityUnread"),
+            securityUnread = securityUnread,
+            recoveryCount = recoveryCount,
             raw = o,
         )
     }
@@ -473,14 +578,57 @@ object JsonParsers {
             )
         },
         unavailable = o.optBoolean("unavailable"),
+        stale = o.optBoolean("stale"),
         issue = o.optStringOrNull("issue"),
         detail = o.optStringOrNull("detail"),
         signedIn = if (o.has("signedIn") && !o.isNull("signedIn")) o.optBoolean("signedIn") else null,
         availableResets = if (o.has("availableResets") && !o.isNull("availableResets")) o.optInt("availableResets") else null,
+        retryAt = if (o.has("retryAt") && !o.isNull("retryAt")) o.optLong("retryAt") else null,
+        manualOnly = o.optBoolean("manualOnly"),
+        spend = o.optJSONObject("spend"),
+    )
+
+    fun parseAppearance(o: JSONObject, baseUrl: String? = null): AppearanceSnapshot {
+        val soundsObj = o.optJSONObject("sounds")
+        return AppearanceSnapshot(
+            fonts = o.optJSONArray("fonts").toStringList(),
+            builtInThemes = o.optJSONArray("builtInThemes").toObjectList().map { IniThemeEngine.parseThemeJson(it, baseUrl) },
+            themes = o.optJSONArray("themes").toObjectList().map { IniThemeEngine.parseThemeJson(it, baseUrl) },
+            soundsDone = soundsObj?.optJSONArray("done").toStringList(),
+            soundsAttention = soundsObj?.optJSONArray("attention").toStringList(),
+            soundsError = soundsObj?.optJSONArray("error").toStringList(),
+        )
+    }
+
+    fun parseVoiceConfig(o: JSONObject) = VoiceConfig(
+        engine = o.optString("engine", "browser"),
+        url = o.optString("url"),
+        model = o.optString("model"),
+        language = o.optString("language"),
+        hasApiKey = o.optBoolean("hasApiKey"),
     )
 
     fun parseChatMessage(o: JSONObject): ChatMessage {
         val review = o.optJSONObject("autoReview")
+        val filesArr = o.optJSONArray("files")
+        val parsedFiles = if (filesArr != null) {
+            List(filesArr.length()) { idx ->
+                val rawEl = filesArr.opt(idx)
+                when (rawEl) {
+                    is JSONObject -> ChatFileRef(
+                        name = rawEl.optString("name"),
+                        kind = rawEl.optString("kind", rawEl.optString("type")),
+                        mime = rawEl.optString("mime"),
+                        url = rawEl.optString("url"),
+                        range = rawEl.optString("range"),
+                        size = if (rawEl.has("size") && !rawEl.isNull("size")) rawEl.optLong("size") else null,
+                    )
+                    is String -> ChatFileRef(name = rawEl)
+                    else -> null
+                }
+            }.filterNotNull()
+        } else emptyList()
+
         return ChatMessage(
             id = o.optString("id"),
             role = o.optString("role"),
@@ -499,15 +647,7 @@ object JsonParsers {
             autoReviewDecision = review?.optStringOrNull("decision"),
             autoReviewReason = review?.optStringOrNull("reason"),
             skills = o.optJSONArray("skills").toStringList(),
-            files = o.optJSONArray("files").toObjectList().map {
-                ChatFileRef(
-                    name = it.optString("name"),
-                    kind = it.optString("kind"),
-                    mime = it.optString("mime"),
-                    url = it.optString("url"),
-                    range = it.optString("range"),
-                )
-            },
+            files = parsedFiles,
             raw = o,
         )
     }
@@ -520,7 +660,11 @@ object JsonParsers {
                 val field = s.optJSONObject(key) ?: return "" to emptyList()
                 val cur = field.optString("current")
                 val vals = field.optJSONArray("values").toObjectList().map {
-                    SelectOption(it.optString("id", it.optString("value")), it.optString("label", it.optString("name", it.optString("id"))))
+                    SelectOption(
+                        id = it.optString("id", it.optString("value")),
+                        label = it.optString("label", it.optString("name", it.optString("id"))),
+                        efforts = it.optJSONArray("efforts").toStringList(),
+                    )
                 }
                 return cur to vals
             }
@@ -529,6 +673,7 @@ object JsonParsers {
             val (effortCur, effortVals) = parseOptions("effort")
             val (summaryCur, summaryVals) = parseOptions("summary")
             ChatSettings(
+                provider = s.optString("provider"),
                 modeCurrent = modeCur,
                 modes = modeVals,
                 modelCurrent = modelCur,
@@ -540,6 +685,7 @@ object JsonParsers {
                 commands = s.optJSONArray("commands").toStringList(),
                 history = s.optBoolean("history"),
                 canFork = s.optBoolean("canFork"),
+                thinking = if (s.has("thinking") && !s.isNull("thinking")) s.optBoolean("thinking") else null,
                 attachmentsImage = att?.optBoolean("image", true) ?: true,
                 attachmentsText = att?.optBoolean("text", true) ?: true,
                 attachmentsPdf = att?.optBoolean("pdf", true) ?: true,
@@ -547,31 +693,54 @@ object JsonParsers {
                 attachmentsVideo = att?.optBoolean("video", true) ?: true,
             )
         }
-        val scheduled = o.optJSONObject("scheduled")
-        val phaseObj = o.optJSONObject("phase")
+        val hasScheduled = o.has("scheduled") && !o.isNull("scheduled")
+        val scheduled = if (hasScheduled) o.optJSONObject("scheduled") else null
+        val hasPhase = o.has("phase")
+        val phaseObj = if (hasPhase && !o.isNull("phase")) o.optJSONObject("phase") else null
+
+        val approvals = o.optJSONArray("approvals").toObjectList().map { a ->
+            ApprovalItem(
+                id = a.optString("id"),
+                title = a.optString("title"),
+                text = a.optString("text"),
+                tone = a.optString("tone"),
+                options = a.optJSONArray("options").toObjectList().map {
+                    ApprovalOption(it.optString("id"), it.optString("label", it.optString("name")), it.optString("kind"))
+                },
+                questions = a.optJSONArray("questions").toObjectList().map { q ->
+                    val optsArr = q.optJSONArray("options")
+                    val parsedOpts = if (optsArr != null) {
+                        List(optsArr.length()) { idx ->
+                            val rawEl = optsArr.opt(idx)
+                            when (rawEl) {
+                                is JSONObject -> ApprovalQuestionOption(
+                                    label = rawEl.optString("label", rawEl.optString("value")),
+                                    description = rawEl.optString("description"),
+                                )
+                                is String -> ApprovalQuestionOption(label = rawEl)
+                                else -> null
+                            }
+                        }.filterNotNull()
+                    } else emptyList()
+                    ApprovalQuestion(
+                        id = q.optString("id"),
+                        title = q.optString("title", q.optString("header")),
+                        text = q.optString("text", q.optString("question", q.optString("prompt"))),
+                        secret = q.optBoolean("secret"),
+                        options = parsedOpts,
+                    )
+                },
+            )
+        }
+
         return ChatPacket(
             full = o.optBoolean("full"),
             items = o.optJSONArray("items").toObjectList().map(::parseChatMessage),
             info = o.optJSONObject("info")?.let(::parseSession),
             settings = settings,
-            approvals = o.optJSONArray("approvals").toObjectList().map { a ->
-                ApprovalItem(
-                    id = a.optString("id"),
-                    title = a.optString("title"),
-                    text = a.optString("text"),
-                    tone = a.optString("tone"),
-                    options = a.optJSONArray("options").toObjectList().map {
-                        ApprovalOption(it.optString("id"), it.optString("label", it.optString("name")), it.optString("kind"))
-                    },
-                    questions = a.optJSONArray("questions").toObjectList().map { q ->
-                        ApprovalQuestion(
-                            id = q.optString("id"),
-                            prompt = q.optString("question", q.optString("prompt")),
-                            options = q.optJSONArray("options").toStringList(),
-                        )
-                    },
-                )
-            },
+            hasApprovals = o.has("approvals"),
+            approvals = approvals,
+            hasQueued = o.has("queued"),
             queued = o.optJSONArray("queued").toObjectList().map { q ->
                 QueueItem(
                     id = q.optString("id"),
@@ -582,45 +751,80 @@ object JsonParsers {
                     files = q.optJSONArray("files").toStringList(),
                 )
             },
+            hasQueuePaused = o.has("queuePaused"),
             queuePaused = o.optBoolean("queuePaused"),
+            hasScheduled = hasScheduled,
             scheduledPending = scheduled?.optInt("pending") ?: 0,
             scheduledMissed = scheduled?.optInt("missed") ?: 0,
+            hasSteps = o.has("steps"),
             steps = o.optJSONArray("steps").toObjectList().map {
                 StepItem(it.optString("title"), it.optString("status"))
             },
+            hasAgents = o.has("agents"),
             agents = o.optJSONArray("agents").toObjectList().map {
-                AgentItem(it.optString("id"), it.optString("title"), it.optString("role"), it.optString("status", "idle"))
+                AgentItem(
+                    id = it.optString("id"),
+                    title = it.optString("title", it.optString("name")),
+                    role = it.optString("role"),
+                    status = it.optString("status", "idle"),
+                    chatId = it.optStringOrNull("chat"),
+                    profile = it.optStringOrNull("profile"),
+                    project = it.optStringOrNull("project"),
+                    task = it.optString("task"),
+                    result = it.optString("result"),
+                    startedAt = if (it.has("startedAt") && !it.isNull("startedAt")) it.optLong("startedAt") else null,
+                )
             },
+            hasPhase = hasPhase,
             phase = phaseObj?.let {
                 ChatPhase(
                     kind = it.optString("kind"),
+                    title = it.optString("title"),
                     label = it.optString("label"),
                     startedAt = if (it.has("startedAt") && !it.isNull("startedAt")) it.optLong("startedAt") else null,
                 )
             },
+            hasTaskElapsedMs = o.has("taskElapsedMs"),
             taskElapsedMs = if (o.has("taskElapsedMs") && !o.isNull("taskElapsedMs")) o.optLong("taskElapsedMs") else null,
+            hasTurnId = o.has("turnId"),
             turnId = o.optStringOrNull("turnId"),
         )
     }
 
-    fun parseScheduleItems(o: JSONObject): List<ScheduleItem> =
-        o.optJSONArray("items").toObjectList().map {
-            ScheduleItem(
-                id = it.optString("id"),
-                text = it.optString("text"),
-                runAt = it.optLong("runAt"),
-                status = it.optString("status"),
-                mode = it.optStringOrNull("mode"),
-                model = it.optStringOrNull("model"),
-                effort = it.optStringOrNull("effort"),
-                labels = it.optJSONArray("labels").toStringList(),
-            )
-        }
+    fun parseScheduleResponse(o: JSONObject): ScheduleResponse {
+        val wall = o.optJSONObject("serverWall")
+        return ScheduleResponse(
+            timezone = o.optString("timezone", "UTC"),
+            serverNow = o.optLong("serverNow"),
+            serverWallHour = if (wall != null && wall.has("hour")) wall.optInt("hour") else null,
+            serverWallMinute = if (wall != null && wall.has("minute")) wall.optInt("minute") else null,
+            items = o.optJSONArray("items").toObjectList().map {
+                ScheduleItem(
+                    id = it.optString("id"),
+                    text = it.optString("text"),
+                    runAt = it.optLong("runAt"),
+                    status = it.optString("status"),
+                    kind = it.optString("kind", "time"),
+                    mode = it.optStringOrNull("mode"),
+                    model = it.optStringOrNull("model"),
+                    effort = it.optStringOrNull("effort"),
+                    labels = it.optJSONArray("labels").toStringList(),
+                )
+            },
+        )
+    }
+
+    fun parseScheduleItems(o: JSONObject): List<ScheduleItem> = parseScheduleResponse(o).items
 
     fun parseNotifications(o: JSONObject): AppNotificationSettings {
         val fb = o.optJSONObject("firebase")
         val fbc = fb?.optJSONObject("client")
         val ntfy = o.optJSONObject("ntfy")
+        val proxyObj = o.optJSONObject("proxy")
+        val proxyMap = LinkedHashMap<String, Boolean>()
+        if (proxyObj != null) {
+            for (k in proxyObj.keys()) proxyMap[k] = proxyObj.optBoolean(k)
+        }
         return AppNotificationSettings(
             enabled = o.optBoolean("enabled"),
             channel = o.optString("channel", "direct"),
@@ -630,7 +834,10 @@ object JsonParsers {
             weeklyReset = o.optBoolean("weeklyReset"),
             fiveHourReset = o.optBoolean("fiveHourReset"),
             weeklyMinimum = o.optInt("weeklyMinimum"),
+            proxy = proxyMap,
             firebaseConfigured = fb?.optBoolean("configured") ?: false,
+            firebaseHasServiceAccount = fb?.optBoolean("hasServiceAccount") ?: false,
+            firebaseServiceAccountEmail = fb?.optString("serviceAccountEmail").orEmpty(),
             firebaseProjectId = fbc?.optString("projectId").orEmpty(),
             firebaseAppId = fbc?.optString("appId").orEmpty(),
             firebaseApiKey = fbc?.optString("apiKey").orEmpty(),
@@ -639,9 +846,9 @@ object JsonParsers {
             ntfyUrl = ntfy?.optString("url").orEmpty(),
             ntfyTopic = ntfy?.optString("topic").orEmpty(),
             ntfyAuthKind = ntfy?.optString("authKind", "none").orEmpty(),
-            ntfyToken = ntfy?.optString("token").orEmpty(),
+            ntfyHasToken = ntfy?.optBoolean("hasToken") ?: false,
             ntfyUsername = ntfy?.optString("username").orEmpty(),
-            ntfyPassword = ntfy?.optString("password").orEmpty(),
+            ntfyHasPassword = ntfy?.optBoolean("hasPassword") ?: false,
         )
     }
 

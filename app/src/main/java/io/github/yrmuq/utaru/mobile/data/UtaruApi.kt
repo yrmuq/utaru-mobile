@@ -14,6 +14,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 object UtaruUrls {
     fun normalizeHttpsOrigin(raw: String): String {
@@ -36,7 +37,7 @@ object UtaruUrls {
         URLEncoder.encode(segment, Charsets.UTF_8.name()).replace("+", "%20")
 
     fun fileUrl(httpsOrigin: String, localPath: String): String? {
-        val clean = localPath.trim()
+        val clean = localPath.trim().removePrefix("sandbox:").removePrefix("file://")
         val allowed = clean.startsWith("/projects/") || clean.startsWith("/uploads/") || clean.startsWith("/shared/public/")
         if (!allowed) return null
         val encoded = clean.trimStart('/').split('/').filter { it.isNotEmpty() }.joinToString("/") { encodeSegment(it) }
@@ -77,41 +78,48 @@ class UtaruApi(
         return builder.build()
     }
 
-    private fun executeJson(request: Request): JSONObject {
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            throw UtaruException("UTM-004", e.message ?: "Network request failed.", cause = e)
-        }
-        response.use { res ->
-            val raw = res.body.string()
-            val reqId = res.header("X-Request-Id")
-            if (!res.isSuccessful) {
-                throw parseError(res, raw, reqId)
+    private fun executeRaw(request: Request, retryOn429: Boolean): Pair<String, String?> {
+        var attempt = 0
+        while (true) {
+            val response = try {
+                client.newCall(request).execute()
+            } catch (e: IOException) {
+                throw UtaruException("UTM-004", e.message ?: "Network request failed.", cause = e)
             }
-            return try {
-                if (raw.isBlank()) JSONObject() else JSONObject(raw)
-            } catch (e: Exception) {
-                throw UtaruException("UTM-003", "Invalid JSON response from server.", res.code, requestId = reqId, cause = e)
+            response.use { res ->
+                val raw = res.body.string()
+                val reqId = res.header("X-Request-Id")
+                if (res.code == 429 && retryOn429 && attempt < 2) {
+                    val retrySec = res.header("Retry-After")?.toIntOrNull()?.coerceIn(1, 10) ?: (attempt + 1)
+                    attempt++
+                    val jitter = Random.nextLong(100L, 450L)
+                    runCatching { Thread.sleep(retrySec * 1000L + jitter) }
+                    return@use
+                }
+                if (!res.isSuccessful) {
+                    throw parseError(res, raw, reqId)
+                }
+                return raw to reqId
             }
         }
     }
 
-    private fun executeJsonArray(request: Request): JSONArray {
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            throw UtaruException("UTM-004", e.message ?: "Network request failed.", cause = e)
+    private fun executeJson(request: Request, retryOn429: Boolean = false): JSONObject {
+        val (raw, reqId) = executeRaw(request, retryOn429)
+        return try {
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        } catch (e: Exception) {
+            throw UtaruException("UTM-003", "Invalid JSON response from server.", requestId = reqId, cause = e)
         }
-        response.use { res ->
-            val raw = res.body.string()
-            val reqId = res.header("X-Request-Id")
-            if (!res.isSuccessful) throw parseError(res, raw, reqId)
-            return try {
-                JSONArray(raw)
-            } catch (e: Exception) {
-                throw UtaruException("UTM-003", "Invalid JSON array from server.", res.code, requestId = reqId, cause = e)
-            }
+    }
+
+    private fun executeJsonArray(request: Request, retryOn429: Boolean = false): JSONArray {
+        val (raw, reqId) = executeRaw(request, retryOn429)
+        return try {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) JSONArray() else JSONArray(trimmed)
+        } catch (e: Exception) {
+            throw UtaruException("UTM-003", "Invalid JSON array from server.", requestId = reqId, cause = e)
         }
     }
 
@@ -126,17 +134,20 @@ class UtaruApi(
     }
 
     fun get(baseUrl: String, path: String, token: String?): JSONObject =
-        executeJson(buildRequest(baseUrl, path, token))
+        executeJson(buildRequest(baseUrl, path, token), retryOn429 = true)
 
     fun getArray(baseUrl: String, path: String, token: String?): JSONArray =
-        executeJsonArray(buildRequest(baseUrl, path, token))
+        executeJsonArray(buildRequest(baseUrl, path, token), retryOn429 = true)
 
     fun post(baseUrl: String, path: String, token: String?, body: JSONObject = JSONObject(), idempotent: Boolean = false): JSONObject =
         executeJson(buildRequest(baseUrl, path, token, body, if (idempotent) UUID.randomUUID().toString() else null))
 
+    fun postArray(baseUrl: String, path: String, token: String?, body: JSONObject = JSONObject()): JSONArray =
+        executeJsonArray(buildRequest(baseUrl, path, token, body))
+
     fun downloadBytes(url: String, token: String?, baseUrl: String): Pair<ByteArray, String> {
         val origin = UtaruUrls.normalizeHttpsOrigin(baseUrl)
-        val isOwnOrigin = url.startsWith("$origin/")
+        val isOwnOrigin = url == origin || url.startsWith("$origin/")
         val builder = Request.Builder().url(url).get()
         if (isOwnOrigin && !token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
         val response = try {
@@ -150,6 +161,12 @@ class UtaruApi(
             val contentType = res.header("Content-Type") ?: "application/octet-stream"
             return bytes to contentType
         }
+    }
+
+    fun exportPackageZip(baseUrl: String, token: String, kind: String, id: String): ByteArray {
+        val origin = UtaruUrls.normalizeHttpsOrigin(baseUrl)
+        val url = "$origin/api/v1/packages/export?kind=${UtaruUrls.encodeSegment(kind)}&id=${UtaruUrls.encodeSegment(id)}"
+        return downloadBytes(url, token, baseUrl).first
     }
 
     // Auth & device endpoints
@@ -202,6 +219,12 @@ class UtaruApi(
     fun state(baseUrl: String, token: String): StateSnapshot =
         JsonParsers.parseState(get(baseUrl, "state", token))
 
+    fun appearanceRaw(baseUrl: String, token: String, refresh: Boolean = false): JSONObject =
+        get(baseUrl, "appearance${if (refresh) "?refresh=1" else ""}", token)
+
+    fun voiceConfig(baseUrl: String, token: String): VoiceConfig =
+        JsonParsers.parseVoiceConfig(get(baseUrl, "voice/config", token))
+
     fun usage(baseUrl: String, token: String, profileId: String, refresh: Boolean = false): UsageSnapshot =
         JsonParsers.parseUsage(get(baseUrl, "usage/$profileId${if (refresh) "?refresh=1" else ""}", token))
 
@@ -229,6 +252,9 @@ class UtaruApi(
     fun chatSnapshot(baseUrl: String, token: String, sessionId: String): ChatPacket =
         JsonParsers.parseChatPacket(get(baseUrl, "chat/snapshot?id=${UtaruUrls.encodeSegment(sessionId)}", token))
 
+    fun chatAgents(baseUrl: String, token: String, profile: String, project: String, chat: String): JSONObject =
+        get(baseUrl, "chat/agents?profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(chat)}", token)
+
     fun sendPrompt(baseUrl: String, token: String, sessionId: String, text: String, files: List<AttachmentDraft>, skills: List<String>, queue: Boolean = false) {
         val body = JSONObject().apply {
             put("id", sessionId)
@@ -252,16 +278,24 @@ class UtaruApi(
         }.filterNotNull()
     }
 
-    fun getSchedule(baseUrl: String, token: String, profile: String, project: String, chat: String): List<ScheduleItem> {
+    fun getSchedule(baseUrl: String, token: String, profile: String, project: String, chat: String): ScheduleResponse {
         val q = "profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(chat)}"
-        return JsonParsers.parseScheduleItems(get(baseUrl, "schedule?$q", token))
+        return JsonParsers.parseScheduleResponse(get(baseUrl, "schedule?$q", token))
     }
 
-    fun createSchedule(baseUrl: String, token: String, payload: JSONObject): List<ScheduleItem> =
-        JsonParsers.parseScheduleItems(post(baseUrl, "schedule", token, payload, idempotent = true))
+    fun getScheduleItem(baseUrl: String, token: String, profile: String, project: String, chat: String, itemId: String): JSONObject {
+        val q = "profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(chat)}&id=${UtaruUrls.encodeSegment(itemId)}"
+        return get(baseUrl, "schedule?$q", token)
+    }
 
-    fun deleteSchedule(baseUrl: String, token: String, id: String): List<ScheduleItem> =
-        JsonParsers.parseScheduleItems(post(baseUrl, "schedule/delete", token, JSONObject().put("id", id)))
+    fun createSchedule(baseUrl: String, token: String, payload: JSONObject): ScheduleResponse =
+        JsonParsers.parseScheduleResponse(post(baseUrl, "schedule", token, payload, idempotent = true))
+
+    fun updateSchedule(baseUrl: String, token: String, payload: JSONObject): ScheduleResponse =
+        JsonParsers.parseScheduleResponse(post(baseUrl, "schedule/update", token, payload, idempotent = true))
+
+    fun deleteSchedule(baseUrl: String, token: String, id: String): ScheduleResponse =
+        JsonParsers.parseScheduleResponse(post(baseUrl, "schedule/delete", token, JSONObject().put("id", id)))
 
     fun notifications(baseUrl: String, token: String): AppNotificationSettings =
         JsonParsers.parseNotifications(get(baseUrl, "notifications", token))

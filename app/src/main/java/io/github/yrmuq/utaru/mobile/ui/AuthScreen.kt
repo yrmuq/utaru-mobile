@@ -8,13 +8,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -27,15 +31,11 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,41 +63,37 @@ fun BiometricLockScreen(
     onUnlockRequest: () -> Unit,
 ) {
     val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
+            .background(p.background)
+            .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 2.dp,
-            color = MaterialTheme.colorScheme.surface,
+        UtaruPanelCard(
+            modifier = Modifier.widthIn(max = 360.dp),
+            cornerRadius = 12.dp,
+            contentPadding = PaddingValues(20.dp),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(t(2007), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    t(2008),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LocalUtaruColors.current.subtleText,
-                )
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = onUnlockRequest, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(t(2009))
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = p.link, modifier = Modifier.size(36.dp))
+                Text(t(2007), style = MaterialTheme.typography.titleMedium, color = winInk.fg)
+                Text(t(2008), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                Spacer(Modifier.height(4.dp))
+                UtaruActionButton(
+                    onClick = onUnlockRequest,
+                    accent = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = PaddingValues(vertical = 10.dp),
+                ) {
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(t(2009), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -110,191 +106,172 @@ fun AuthScreen(
     repo: UtaruRepository,
 ) {
     val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
     val scope = rememberCoroutineScope()
-    val extra = LocalUtaruColors.current
 
-    var serverUrl by remember { mutableStateOf(state.activeServer?.baseUrl.orEmpty()) }
+    var serverUrl by remember(state.addingServer, state.activeServer?.id) {
+        mutableStateOf(if (state.addingServer) "" else state.activeServer?.baseUrl.orEmpty())
+    }
     var deviceName by remember { mutableStateOf(Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android") }
-    var username by remember { mutableStateOf(state.activeServer?.username.orEmpty()) }
+    var username by remember(state.addingServer, state.activeServer?.id) {
+        mutableStateOf(if (state.addingServer) "" else state.activeServer?.username.orEmpty())
+    }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var setupCode by remember { mutableStateOf("") }
     var totpCode by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showTotp by remember { mutableStateOf(false) }
+    var showLangMenu by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(p.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_utaru_logo),
-                    contentDescription = "Utaru",
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
-                )
-                Column {
-                    Text(t(620), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                    Text(
-                        "HTTPS / WSS · API v1",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extra.subtleText,
-                    )
-                }
-            }
-
-            if (state.servers.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth().border(1.dp, extra.border, RoundedCornerShape(16.dp)),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(t(2014), style = MaterialTheme.typography.labelLarge, color = extra.subtleText)
-                        state.servers.forEach { srv ->
-                            val active = srv.id == state.activeServer?.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else extra.surfaceRaised)
-                                    .clickable {
-                                        repo.selectServer(srv.id)
-                                        serverUrl = srv.baseUrl
-                                        username = srv.username
-                                        hint = null
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(srv.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
-                                    Text(srv.baseUrl, style = MaterialTheme.typography.bodySmall, color = extra.subtleText)
+            if (state.servers.isNotEmpty() && !state.addingServer) {
+                UtaruPanelCard(cornerRadius = 10.dp, contentPadding = PaddingValues(12.dp)) {
+                    Text(t(2014), style = MaterialTheme.typography.labelMedium, color = winInk.muted)
+                    state.servers.forEach { srv ->
+                        val active = srv.id == state.activeServer?.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) p.selected else p.buttons)
+                                .border(1.dp, p.border, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    repo.selectServer(srv.id)
+                                    serverUrl = srv.baseUrl
+                                    username = srv.username
+                                    hint = null
                                 }
-                                IconButton(onClick = { repo.removeServer(srv.id) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = t(29), tint = extra.danger, modifier = Modifier.size(18.dp))
-                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(srv.label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = if (active) p.selectedInk.fg else p.buttonsInk.fg)
+                                Text(srv.baseUrl, style = MaterialTheme.typography.labelSmall, color = if (active) p.selectedInk.muted else p.buttonsInk.muted)
+                            }
+                            UtaruIconBtn(onClick = { repo.removeServer(srv.id) }, size = 26.dp) {
+                                Icon(Icons.Rounded.Delete, contentDescription = t(29), tint = p.error, modifier = Modifier.size(15.dp))
                             }
                         }
                     }
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth().border(1.dp, extra.border, RoundedCornerShape(18.dp)),
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
+            // Main .web-auth-card
+            UtaruPanelCard(cornerRadius = 12.dp, contentPadding = PaddingValues(20.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_utaru_logo),
+                        contentDescription = "Utaru",
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                    )
+                    Text(
+                        text = if (state.setupRequired) t(619) else t(620),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+                }
+
+                LabeledAuthField(t(2001)) {
+                    UtaruInputField(
                         value = serverUrl,
-                        onValueChange = {
-                            serverUrl = it
-                            hint = null
-                        },
-                        label = { Text(t(2001)) },
-                        placeholder = { Text("https://utaru.example.com") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = { serverUrl = it; hint = null },
+                        placeholder = "https://utaru.example.com",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
+                }
 
-                    HorizontalDivider(color = extra.border.copy(alpha = 0.7f))
-
-                    OutlinedTextField(
+                LabeledAuthField(t(2002)) {
+                    UtaruInputField(
                         value = deviceName,
                         onValueChange = { deviceName = it },
-                        label = { Text(t(2002)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                }
+
+                LabeledAuthField(t(581)) {
+                    UtaruInputField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text(t(581)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                }
+
+                LabeledAuthField(t(583)) {
+                    UtaruInputField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text(t(583)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
+                        trailing = {
+                            UtaruIconBtn(onClick = { showPassword = !showPassword }, size = 24.dp) {
                                 Icon(
                                     if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null,
+                                    contentDescription = if (showPassword) t(738) else t(737),
+                                    tint = p.inputInk.muted,
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         },
                     )
-                    if (state.setupRequired) {
-                        OutlinedTextField(
+                }
+
+                if (state.setupRequired) {
+                    LabeledAuthField(t(621)) {
+                        UtaruInputField(
                             value = confirmPassword,
                             onValueChange = { confirmPassword = it },
-                            label = { Text(t(621)) },
-                            singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
                         )
-                        if (state.setupCodeRequired) {
-                            OutlinedTextField(
+                    }
+                    if (state.setupCodeRequired) {
+                        LabeledAuthField(t(700)) {
+                            UtaruInputField(
                                 value = setupCode,
                                 onValueChange = { setupCode = it },
-                                label = { Text(t(700)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
-                    if (!state.setupRequired && (showTotp || state.error?.contains("UTR-552") == true)) {
-                        OutlinedTextField(
+                }
+
+                if (!state.setupRequired && (showTotp || state.error?.contains("UTR-552") == true)) {
+                    LabeledAuthField(t(623)) {
+                        UtaruInputField(
                             value = totpCode,
                             onValueChange = { totpCode = it },
-                            label = { Text(t(623)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
                     }
+                }
 
-                    if (!state.error.isNullOrBlank()) {
-                        Text(
-                            text = state.error,
-                            color = extra.danger,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(extra.danger.copy(alpha = 0.12f))
-                                .padding(10.dp),
-                        )
-                    }
+                if (!state.error.isNullOrBlank()) {
+                    Text(state.error, style = MaterialTheme.typography.bodySmall, color = p.error)
+                }
+                if (!hint.isNullOrBlank()) {
+                    Text(hint.orEmpty(), style = MaterialTheme.typography.bodySmall, color = p.link)
+                }
 
-                    if (!hint.isNullOrBlank()) {
-                        Text(
-                            text = hint.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    Button(
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UtaruActionButton(
                         onClick = {
                             hint = null
                             scope.launch {
@@ -305,7 +282,7 @@ fun AuthScreen(
                                         return@launch
                                     }
                                     if (password != confirmPassword) {
-                                        repo.setError(t(621))
+                                        repo.setError(t(622))
                                         return@launch
                                     }
                                     if (status.setupCodeRequired && setupCode.isBlank()) {
@@ -333,31 +310,73 @@ fun AuthScreen(
                             }
                         },
                         enabled = !state.busy && serverUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        accent = true,
+                        modifier = Modifier.weight(1f),
+                        padding = PaddingValues(vertical = 8.dp, horizontal = 12.dp),
                     ) {
                         if (state.busy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = p.accentInk.fg)
                         } else {
-                            Text(if (state.setupRequired) t(2004) else t(37))
+                            Text(if (state.setupRequired) t(299) else t(37), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                    }
+
+                    if (!state.setupRequired && !showTotp) {
+                        UtaruActionButton(
+                            onClick = { showTotp = true },
+                            padding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
+                        ) {
+                            Text(t(624), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                // Footer row: optional Back (when adding a second server) + language selector
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.addingServer) {
+                        UtaruActionButton(onClick = { repo.cancelAddServerMode() }) {
+                            Text(t(12), style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    Box {
+                        val langLabel = when (state.language) {
+                            "en" -> t(392)
+                            "ru" -> t(393)
+                            else -> t(4)
+                        }
+                        UtaruActionButton(onClick = { showLangMenu = true }) {
+                            Text("$langLabel ▾", style = MaterialTheme.typography.bodySmall)
+                        }
+                        DropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                            modifier = Modifier.background(p.submenu),
+                        ) {
+                            listOf("auto" to t(4), "en" to t(392), "ru" to t(393)).forEach { (code, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                    onClick = { showLangMenu = false; repo.updateLanguage(code) },
+                                )
+                            }
                         }
                     }
                 }
             }
-
-            // Language selector on sign-in screen (matches web auth gate footer)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("auto" to t(4), "en" to t(392), "ru" to t(393)).forEach { (code, label) ->
-                    FilterChip(
-                        selected = state.language == code,
-                        onClick = { repo.updateLanguage(code) },
-                        label = { Text(label) },
-                    )
-                }
-            }
         }
+    }
+}
+
+@Composable
+private fun LabeledAuthField(label: String, content: @Composable () -> Unit) {
+    val winInk = LocalUtaruColors.current.windowInk
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+        content()
     }
 }

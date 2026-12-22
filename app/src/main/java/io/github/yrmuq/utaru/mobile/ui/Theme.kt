@@ -1,6 +1,12 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.app.Activity
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,190 +15,613 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import coil3.compose.AsyncImage
+import io.github.yrmuq.utaru.mobile.R
+import org.json.JSONObject
+import kotlin.math.pow
 
 @Immutable
-data class UtaruExtraColors(
-    val sidebar: Color,
-    val surfaceRaised: Color,
-    val userBubble: Color,
-    val assistantBubble: Color,
-    val codeBackground: Color,
-    val border: Color,
-    val subtleText: Color,
-    val vaultBg: Color,
-    val vaultBorder: Color,
-    val vaultAccent: Color,
-    val warnBg: Color,
-    val warnBorder: Color,
-    val warnAccent: Color,
-    val ok: Color,
-    val danger: Color,
+data class SurfaceInk(
+    val fg: Color,
+    val muted: Color,
+    val outline: Color,
+)
+
+@Immutable
+data class UtaruThemeSpec(
+    val id: String,
+    val name: String,
+    val mode: String, // "dark" or "light"
+    val legacy: Boolean = false,
+    val colors: Map<String, String> = emptyMap(),
+    val backgroundImageUrl: String? = null,
+    val backgroundMode: String = "stretch", // "stretch" or "tile"
+)
+
+@Immutable
+data class UtaruPalette(
+    val id: String,
     val isDark: Boolean,
-)
+    val background: Color,
+    val header: Color,
+    val sidebar: Color,
+    val windows: Color,
+    val status: Color,
+    val menu: Color,
+    val submenu: Color,
+    val buttons: Color,
+    val selected: Color,
+    val lightText: Color,
+    val darkText: Color,
+    val lightMuted: Color,
+    val darkMuted: Color,
+    val accent: Color,
+    val link: Color,
+    val border: Color,
+    val lightBorder: Color,
+    val darkBorder: Color,
+    val success: Color,
+    val warning: Color,
+    val error: Color,
+    val agentMessage: Color,
+    val approval: Color,
+    val vaultApproval: Color,
+    val code: Color,
+    val input: Color,
+    val agentBordered: Boolean,
+    val backgroundImageUrl: String? = null,
+    val backgroundMode: String = "stretch",
+    val isSilverBuiltIn: Boolean = false,
+) {
+    fun inkFor(surface: Color): SurfaceInk {
+        val dark = IniThemeEngine.isDarkColor(surface)
+        return SurfaceInk(
+            fg = if (dark) lightText else darkText,
+            muted = if (dark) lightMuted else darkMuted,
+            outline = if (dark) lightBorder else darkBorder,
+        )
+    }
 
-private val DarkPalette = darkColorScheme(
-    primary = Color(0xFF8AB4FF),
-    onPrimary = Color(0xFF0B162C),
-    primaryContainer = Color(0xFF303E69),
-    onPrimaryContainer = Color(0xFFDCE7FF),
-    secondary = Color(0xFF9FB2D9),
-    onSecondary = Color(0xFF10192A),
-    secondaryContainer = Color(0xFF232836),
-    onSecondaryContainer = Color(0xFFE0E6F2),
-    background = Color(0xFF111319),
-    onBackground = Color(0xFFE8ECF4),
-    surface = Color(0xFF17191F),
-    onSurface = Color(0xFFE8ECF4),
-    surfaceVariant = Color(0xFF1F232C),
-    onSurfaceVariant = Color(0xFF9AA3B5),
-    outline = Color(0xFF2E3442),
-    outlineVariant = Color(0xFF242936),
-    error = Color(0xFFFF7A7A),
-    onError = Color(0xFF2C0909),
-)
+    val bgInk: SurfaceInk get() = inkFor(background)
+    val headerInk: SurfaceInk get() = inkFor(header)
+    val sidebarInk: SurfaceInk get() = inkFor(sidebar)
+    val windowInk: SurfaceInk get() = inkFor(windows)
+    val statusInk: SurfaceInk get() = inkFor(status)
+    val menuInk: SurfaceInk get() = inkFor(menu)
+    val submenuInk: SurfaceInk get() = inkFor(submenu)
+    val buttonsInk: SurfaceInk get() = inkFor(buttons)
+    val selectedInk: SurfaceInk get() = inkFor(selected)
+    val agentInk: SurfaceInk get() = inkFor(agentMessage)
+    val approvalInk: SurfaceInk get() = inkFor(approval)
+    val vaultApprovalInk: SurfaceInk get() = inkFor(vaultApproval)
+    val codeInk: SurfaceInk get() = inkFor(code)
+    val inputInk: SurfaceInk get() = inkFor(input)
+    val accentInk: SurfaceInk get() = inkFor(accent)
+    val successInk: SurfaceInk get() = inkFor(success)
+    val warningInk: SurfaceInk get() = inkFor(warning)
+    val errorInk: SurfaceInk get() = inkFor(error)
 
-private val DarkExtra = UtaruExtraColors(
-    sidebar = Color(0xFF13151B),
-    surfaceRaised = Color(0xFF1D2028),
-    userBubble = Color(0xFF303E69),
-    assistantBubble = Color(0xFF111319),
-    codeBackground = Color(0xFF141D2A),
-    border = Color(0xFF2B3140),
-    subtleText = Color(0xFF8F99AD),
-    vaultBg = Color(0xFF13283D),
-    vaultBorder = Color(0xFF38BDF8),
-    vaultAccent = Color(0xFF38BDF8),
-    warnBg = Color(0xFF2D2312),
-    warnBorder = Color(0xFF8A621C),
-    warnAccent = Color(0xFFF6C25A),
-    ok = Color(0xFF53C98C),
-    danger = Color(0xFFFF7A7A),
-    isDark = true,
-)
+    val vaultBorder: Color get() = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
 
-private val LightPalette = lightColorScheme(
-    primary = Color(0xFF2F5AC7),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCFE0FC),
-    onPrimaryContainer = Color(0xFF0E2356),
-    secondary = Color(0xFF4F5E7B),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE6ECF7),
-    onSecondaryContainer = Color(0xFF1C2740),
-    background = Color(0xFFFAFBFF),
-    onBackground = Color(0xFF141824),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF141824),
-    surfaceVariant = Color(0xFFEDF1F9),
-    onSurfaceVariant = Color(0xFF535E73),
-    outline = Color(0xFFCDD5E5),
-    outlineVariant = Color(0xFFE1E6F0),
-    error = Color(0xFFC93737),
-    onError = Color(0xFFFFFFFF),
-)
+    // Backwards-friendly aliases for cleaner call sites
+    val surfaceRaised: Color get() = buttons
+    val userBubble: Color get() = accent
+    val assistantBubble: Color get() = agentMessage
+    val codeBackground: Color get() = code
+    val subtleText: Color get() = bgInk.muted
+    val vaultBg: Color get() = vaultApproval
+    val vaultAccent: Color get() = vaultBorder
+    val warnBg: Color get() = approval
+    val warnBorder: Color get() = warning
+    val warnAccent: Color get() = warning
+    val ok: Color get() = success
+    val danger: Color get() = error
+}
 
-private val LightExtra = UtaruExtraColors(
-    sidebar = Color(0xFFF2F5FB),
-    surfaceRaised = Color(0xFFFFFFFF),
-    userBubble = Color(0xFFCFE0FC),
-    assistantBubble = Color(0xFFFAFBFF),
-    codeBackground = Color(0xFFEDF2FB),
-    border = Color(0xFFD5DCEA),
-    subtleText = Color(0xFF5B667D),
-    vaultBg = Color(0xFFE8F4FF),
-    vaultBorder = Color(0xFF0284C7),
-    vaultAccent = Color(0xFF0284C7),
-    warnBg = Color(0xFFFFF6E3),
-    warnBorder = Color(0xFFE0B152),
-    warnAccent = Color(0xFF9A6600),
-    ok = Color(0xFF1B8A55),
-    danger = Color(0xFFC93737),
-    isDark = false,
-)
+object IniThemeEngine {
+    val hexRegex = Regex("^#[0-9a-fA-F]{6}$")
 
-private val SilverPalette = lightColorScheme(
-    primary = Color(0xFF2E54A3),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCCDAF1),
-    onPrimaryContainer = Color(0xFF132445),
-    secondary = Color(0xFF4C576B),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFD8DEE8),
-    onSecondaryContainer = Color(0xFF1A2230),
-    background = Color(0xFFE1E4E9),
-    onBackground = Color(0xFF171B24),
-    surface = Color(0xFFECEFF3),
-    onSurface = Color(0xFF171B24),
-    surfaceVariant = Color(0xFFD8DCE3),
-    onSurfaceVariant = Color(0xFF495264),
-    outline = Color(0xFFB5BCC9),
-    outlineVariant = Color(0xFFCBD1DC),
-    error = Color(0xFFB83232),
-    onError = Color(0xFFFFFFFF),
-)
+    val allColorKeys = listOf(
+        "background", "header", "sidebar", "windows", "status",
+        "menu", "submenu", "buttons", "selected",
+        "light_text", "dark_text", "light_muted", "dark_muted",
+        "accent", "link", "border", "light_border", "dark_border",
+        "success", "warning", "error",
+        "agent_message", "approval", "vault_approval", "code", "input",
+    )
 
-private val SilverExtra = UtaruExtraColors(
-    sidebar = Color(0xFFE1E4E9),
-    surfaceRaised = Color(0xFFFAFBFD),
-    userBubble = Color(0xFFCCDAF1),
-    assistantBubble = Color(0xFFFBFCFE),
-    codeBackground = Color(0xFFE5E9F0),
-    border = Color(0xFFA7AFBA),
-    subtleText = Color(0xFF455160),
-    vaultBg = Color(0xFFE6F1FC),
-    vaultBorder = Color(0xFF0284C7),
-    vaultAccent = Color(0xFF0284C7),
-    warnBg = Color(0xFFF3E9D3),
-    warnBorder = Color(0xFFC99D44),
-    warnAccent = Color(0xFF8A5C00),
-    ok = Color(0xFF1E7E4D),
-    danger = Color(0xFFB83232),
-    isDark = false,
-)
+    val darkDefaults = linkedMapOf(
+        "background" to "#111319",
+        "header" to "#17191f",
+        "sidebar" to "#17191f",
+        "windows" to "#17191f",
+        "status" to "#17191f",
+        "menu" to "#1e2129",
+        "submenu" to "#17191f",
+        "buttons" to "#1e2129",
+        "selected" to "#29303c",
+        "light_text" to "#e4e6ed",
+        "dark_text" to "#20283a",
+        "light_muted" to "#a2aab9",
+        "dark_muted" to "#545d70",
+        "accent" to "#303e69",
+        "link" to "#a4baff",
+        "border" to "#343844",
+        "light_border" to "#d6dce8",
+        "dark_border" to "#283042",
+        "success" to "#22c55e",
+        "warning" to "#f59e0b",
+        "error" to "#f38ba8",
+        "agent_message" to "#1b242c",
+        "approval" to "#1b242c",
+        "vault_approval" to "#13283d",
+        "code" to "#141d2a",
+        "input" to "#17191f",
+    )
 
-val LocalUtaruColors = staticCompositionLocalOf { DarkExtra }
+    val lightDefaults = linkedMapOf(
+        "background" to "#fafbff",
+        "header" to "#f1f3f8",
+        "sidebar" to "#f1f3f8",
+        "windows" to "#f1f3f8",
+        "status" to "#f1f3f8",
+        "menu" to "#e7eaf3",
+        "submenu" to "#f1f3f8",
+        "buttons" to "#e7eaf3",
+        "selected" to "#dce5fc",
+        "light_text" to "#e4e6ed",
+        "dark_text" to "#20283a",
+        "light_muted" to "#a2aab9",
+        "dark_muted" to "#545d70",
+        "accent" to "#cfe0fc",
+        "link" to "#2e509c",
+        "border" to "#c9d0df",
+        "light_border" to "#d6dce8",
+        "dark_border" to "#283042",
+        "success" to "#22c55e",
+        "warning" to "#87540d",
+        "error" to "#a81e40",
+        "agent_message" to "#ffffff",
+        "approval" to "#ffffff",
+        "vault_approval" to "#e8f4ff",
+        "code" to "#edf2fb",
+        "input" to "#ffffff",
+    )
 
-private val UtaruTypography = Typography(
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp),
-    titleSmall = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 19.sp),
-    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
-    labelLarge = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp),
-    labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
-    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp),
+    val silverDefaults = linkedMapOf(
+        "background" to "#f0f1f4",
+        "header" to "#e1e4e9",
+        "sidebar" to "#e1e4e9",
+        "windows" to "#e1e4e9",
+        "status" to "#e1e4e9",
+        "menu" to "#eff0f3",
+        "submenu" to "#e1e4e9",
+        "buttons" to "#eff0f3",
+        "selected" to "#d6deed",
+        "light_text" to "#e4e6ed",
+        "dark_text" to "#20232a",
+        "light_muted" to "#a2aab9",
+        "dark_muted" to "#455160",
+        "accent" to "#ccdaf1",
+        "link" to "#305891",
+        "border" to "#a7afba",
+        "light_border" to "#d6dce8",
+        "dark_border" to "#252b36",
+        "success" to "#22c55e",
+        "warning" to "#87540d",
+        "error" to "#a81e40",
+        "agent_message" to "#fbfcfe",
+        "approval" to "#fbfcfe",
+        "vault_approval" to "#e6f1fc",
+        "code" to "#e5e9f0",
+        "input" to "#fafbfd",
+    )
+
+    fun parseHex(hex: String?, fallback: Color = Color(0xFF111319)): Color {
+        if (hex == null || !hexRegex.matches(hex.trim())) return fallback
+        val v = hex.trim().substring(1).toLongOrNull(16) ?: return fallback
+        return Color(0xFF000000L or v)
+    }
+
+    fun toHex(color: Color): String {
+        val r = (color.red * 255f).toInt().coerceIn(0, 255)
+        val g = (color.green * 255f).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+        return "#%02x%02x%02x".format(r, g, b)
+    }
+
+    fun relativeLuminance(color: Color): Double {
+        fun lin(c: Float): Double {
+            val d = c.toDouble()
+            return if (d <= 0.04045) d / 12.92 else ((d + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * lin(color.red) + 0.7152 * lin(color.green) + 0.0722 * lin(color.blue)
+    }
+
+    fun isDarkColor(color: Color): Boolean = relativeLuminance(color) < 0.179
+
+    fun isDarkHex(hex: String): Boolean? {
+        if (!hexRegex.matches(hex.trim())) return null
+        return isDarkColor(parseHex(hex))
+    }
+
+    fun parseIni(raw: String, id: String, name: String): UtaruThemeSpec {
+        val colors = LinkedHashMap<String, String>()
+        var mode = "dark"
+        var bgImage: String? = null
+        var bgMode = "stretch"
+        var hasThemeLine = false
+        var hasLegacyKey = false
+        val legacyKeys = setOf("panel", "user_message", "text", "muted", "controls", "accent_old")
+
+        for (line in raw.removePrefix("\uFEFF").lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#")) continue
+            val eq = trimmed.indexOf('=')
+            if (eq <= 0) continue
+            val k = trimmed.substring(0, eq).trim().lowercase()
+            val v = trimmed.substring(eq + 1).trim()
+            when (k) {
+                "theme" -> {
+                    hasThemeLine = true
+                    mode = if (v.equals("White", ignoreCase = true) || v.equals("light", ignoreCase = true)) "light" else "dark"
+                }
+                "background_image" -> if (v.isNotBlank()) bgImage = v
+                "background_mode" -> if (v.equals("tile", ignoreCase = true)) bgMode = "tile" else bgMode = "stretch"
+                else -> {
+                    if (k in legacyKeys) hasLegacyKey = true
+                    if (hexRegex.matches(v)) colors[k] = v.lowercase()
+                }
+            }
+        }
+        val legacy = !hasThemeLine || !colors.containsKey("link") || hasLegacyKey
+        return UtaruThemeSpec(
+            id = id,
+            name = name,
+            mode = mode,
+            legacy = legacy,
+            colors = colors,
+            backgroundImageUrl = bgImage,
+            backgroundMode = bgMode,
+        )
+    }
+
+    fun parseThemeJson(o: JSONObject, baseUrl: String? = null): UtaruThemeSpec {
+        val id = o.optString("id")
+        val name = o.optString("name", id)
+        val toneRaw = o.optString("mode", o.optString("tone", "dark"))
+        val mode = if (toneRaw.equals("light", true) || toneRaw.equals("white", true)) "light" else "dark"
+        val legacy = o.optBoolean("legacy", false)
+        val colors = LinkedHashMap<String, String>()
+        val cObj = o.optJSONObject("colors")
+        if (cObj != null) {
+            for (k in cObj.keys()) {
+                val v = cObj.optString(k)
+                if (hexRegex.matches(v)) colors[k] = v.lowercase()
+            }
+        }
+        val bgObj = o.optJSONObject("backgroundImage")
+        val rawUrl = bgObj?.optString("url").orEmpty().takeIf { it.isNotBlank() }
+        val resolvedBgUrl = when {
+            rawUrl == null -> null
+            rawUrl.startsWith("https://") || rawUrl.startsWith("data:") -> rawUrl
+            rawUrl.startsWith("/theme-images/") && !baseUrl.isNullOrBlank() ->
+                "${baseUrl.trimEnd('/')}/api/v1/assets/${rawUrl.trimStart('/')}"
+            else -> null
+        }
+        val bgMode = bgObj?.optString("mode", "stretch")?.takeIf { it == "tile" } ?: "stretch"
+        return UtaruThemeSpec(
+            id = id,
+            name = name,
+            mode = mode,
+            legacy = legacy,
+            colors = colors,
+            backgroundImageUrl = resolvedBgUrl,
+            backgroundMode = bgMode,
+        )
+    }
+
+    fun resolvePalette(
+        themePreference: String,
+        systemDark: Boolean,
+        customThemes: List<UtaruThemeSpec> = emptyList(),
+        builtInOverrides: List<UtaruThemeSpec> = emptyList(),
+    ): UtaruPalette {
+        val selected = when {
+            themePreference == "auto" || themePreference.isBlank() -> if (systemDark) "dark" else "light"
+            else -> themePreference
+        }
+
+        val spec = customThemes.firstOrNull { it.id == selected && !it.legacy }
+            ?: builtInOverrides.firstOrNull { it.id.equals(selected, ignoreCase = true) }
+
+        val isSilver = selected.equals("silver", ignoreCase = true)
+        val isDark = when {
+            selected.equals("dark", ignoreCase = true) -> true
+            selected.equals("light", ignoreCase = true) || isSilver -> false
+            spec != null -> spec.mode != "light"
+            else -> systemDark
+        }
+
+        val base = when {
+            isSilver -> silverDefaults
+            isDark -> darkDefaults
+            else -> lightDefaults
+        }
+        val custom = spec?.colors.orEmpty()
+
+        fun hex(key: String, fallbackKey: String? = null): String {
+            custom[key]?.takeIf { hexRegex.matches(it) }?.let { return it }
+            if (fallbackKey != null) {
+                custom[fallbackKey]?.takeIf { hexRegex.matches(it) }?.let { return it }
+            }
+            return base[key] ?: darkDefaults[key] ?: "#111319"
+        }
+
+        // Exact fallback rules from theme specification
+        val backgroundHex = hex("background")
+        val inputHex = hex("input")
+        val buttonsHex = hex("buttons")
+        val menuHex = hex("menu", "buttons")
+        val submenuHex = hex("submenu", "input")
+        val agentHex = hex("agent_message", "background")
+
+        return UtaruPalette(
+            id = selected,
+            isDark = isDark,
+            background = parseHex(backgroundHex),
+            header = parseHex(hex("header")),
+            sidebar = parseHex(hex("sidebar")),
+            windows = parseHex(hex("windows")),
+            status = parseHex(hex("status")),
+            menu = parseHex(menuHex),
+            submenu = parseHex(submenuHex),
+            buttons = parseHex(buttonsHex),
+            selected = parseHex(hex("selected")),
+            lightText = parseHex(hex("light_text")),
+            darkText = parseHex(hex("dark_text")),
+            lightMuted = parseHex(hex("light_muted")),
+            darkMuted = parseHex(hex("dark_muted")),
+            accent = parseHex(hex("accent")),
+            link = parseHex(hex("link")),
+            border = parseHex(hex("border")),
+            lightBorder = parseHex(hex("light_border")),
+            darkBorder = parseHex(hex("dark_border")),
+            success = parseHex(hex("success")),
+            warning = parseHex(hex("warning")),
+            error = parseHex(hex("error")),
+            agentMessage = parseHex(agentHex),
+            approval = parseHex(hex("approval")),
+            vaultApproval = parseHex(hex("vault_approval")),
+            code = parseHex(hex("code")),
+            input = parseHex(inputHex),
+            agentBordered = !backgroundHex.equals(agentHex, ignoreCase = true),
+            backgroundImageUrl = spec?.backgroundImageUrl,
+            backgroundMode = spec?.backgroundMode ?: "stretch",
+            isSilverBuiltIn = isSilver && spec?.backgroundImageUrl == null,
+        )
+    }
+
+    fun toColorScheme(p: UtaruPalette): ColorScheme = if (p.isDark) {
+        darkColorScheme(
+            primary = p.link,
+            onPrimary = p.inkFor(p.link).fg,
+            primaryContainer = p.accent,
+            onPrimaryContainer = p.accentInk.fg,
+            secondary = p.buttons,
+            onSecondary = p.buttonsInk.fg,
+            secondaryContainer = p.selected,
+            onSecondaryContainer = p.selectedInk.fg,
+            background = p.background,
+            onBackground = p.bgInk.fg,
+            surface = p.windows,
+            onSurface = p.windowInk.fg,
+            surfaceVariant = p.buttons,
+            onSurfaceVariant = p.windowInk.muted,
+            outline = p.border,
+            outlineVariant = p.border.copy(alpha = 0.6f),
+            error = p.error,
+            onError = p.errorInk.fg,
+        )
+    } else {
+        lightColorScheme(
+            primary = p.link,
+            onPrimary = p.inkFor(p.link).fg,
+            primaryContainer = p.accent,
+            onPrimaryContainer = p.accentInk.fg,
+            secondary = p.buttons,
+            onSecondary = p.buttonsInk.fg,
+            secondaryContainer = p.selected,
+            onSecondaryContainer = p.selectedInk.fg,
+            background = p.background,
+            onBackground = p.bgInk.fg,
+            surface = p.windows,
+            onSurface = p.windowInk.fg,
+            surfaceVariant = p.buttons,
+            onSurfaceVariant = p.windowInk.muted,
+            outline = p.border,
+            outlineVariant = p.border.copy(alpha = 0.6f),
+            error = p.error,
+            onError = p.errorInk.fg,
+        )
+    }
+}
+
+object UtaruFonts {
+    val JetBrainsMono = FontFamily(
+        Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+        Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+        Font(R.font.jetbrains_mono_semibold, FontWeight.Bold),
+    )
+
+    val FiraCode = FontFamily(
+        Font(R.font.fira_code_regular, FontWeight.Normal),
+        Font(R.font.fira_code_regular, FontWeight.SemiBold),
+        Font(R.font.fira_code_regular, FontWeight.Bold),
+    )
+
+    fun resolveChatFont(fontName: String): FontFamily = when {
+        fontName.equals("Fira Code", ignoreCase = true) -> FiraCode
+        fontName.equals("System", ignoreCase = true) -> FontFamily.Default
+        fontName.equals("Monospace", ignoreCase = true) -> FontFamily.Monospace
+        else -> JetBrainsMono
+    }
+}
+
+@Immutable
+data class UtaruChatTypography(
+    val fontFamily: FontFamily = UtaruFonts.JetBrainsMono,
+    val fontSizeSp: Int = 13,
+) {
+    val body: TextStyle
+        get() = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.55f).sp,
+        )
+
+    val workTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = (fontSizeSp - 1).coerceAtLeast(10).sp,
+            lineHeight = ((fontSizeSp - 1).coerceAtLeast(10) * 1.4f).sp,
+        )
+
+    val workCode: TextStyle
+        get() = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = (fontSizeSp - 2).coerceAtLeast(9).sp,
+            lineHeight = ((fontSizeSp - 2).coerceAtLeast(9) * 1.45f).sp,
+        )
+
+    val meta: TextStyle
+        get() = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = (fontSizeSp * 0.85f).coerceAtLeast(10f).sp,
+            lineHeight = (fontSizeSp * 1.2f).coerceAtLeast(13f).sp,
+        )
+}
+
+val LocalUtaruColors = staticCompositionLocalOf {
+    IniThemeEngine.resolvePalette("dark", systemDark = true)
+}
+
+val LocalUtaruChatTypography = staticCompositionLocalOf {
+    UtaruChatTypography()
+}
+
+private val UtaruUiTypography = Typography(
+    titleLarge = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp),
+    titleMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp),
+    titleSmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
+    bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 16.sp),
+    labelMedium = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 15.sp),
+    labelSmall = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 13.sp),
 )
 
 val UtaruMonoStyle = TextStyle(
-    fontFamily = FontFamily.Monospace,
-    fontSize = 12.5.sp,
-    lineHeight = 18.sp,
+    fontFamily = UtaruFonts.JetBrainsMono,
+    fontSize = 12.sp,
+    lineHeight = 17.sp,
 )
 
 @Composable
 fun UtaruTheme(
     themePreference: String,
+    customThemes: List<UtaruThemeSpec> = emptyList(),
+    builtInThemes: List<UtaruThemeSpec> = emptyList(),
+    chatFont: String = "JetBrains Mono",
+    chatFontSizeSp: Int = 13,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val pair: Pair<ColorScheme, UtaruExtraColors> = when (themePreference) {
-        "dark" -> DarkPalette to DarkExtra
-        "light" -> LightPalette to LightExtra
-        "silver" -> SilverPalette to SilverExtra
-        else -> if (systemDark) DarkPalette to DarkExtra else LightPalette to LightExtra
+    val palette = IniThemeEngine.resolvePalette(themePreference, systemDark, customThemes, builtInThemes)
+    val scheme = IniThemeEngine.toColorScheme(palette)
+    val chatTypo = UtaruChatTypography(
+        fontFamily = UtaruFonts.resolveChatFont(chatFont),
+        fontSizeSp = chatFontSizeSp.coerceIn(10, 26),
+    )
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !IniThemeEngine.isDarkColor(palette.header)
+                controller.isAppearanceLightNavigationBars = !IniThemeEngine.isDarkColor(palette.background)
+            }
+        }
     }
-    CompositionLocalProvider(LocalUtaruColors provides pair.second) {
+
+    CompositionLocalProvider(
+        LocalUtaruColors provides palette,
+        LocalUtaruChatTypography provides chatTypo,
+    ) {
         MaterialTheme(
-            colorScheme = pair.first,
-            typography = UtaruTypography,
+            colorScheme = scheme,
+            typography = UtaruUiTypography,
             content = content,
         )
+    }
+}
+
+/**
+ * Paints the workspace/chat backdrop with the active theme's background color and optional
+ * background image (built-in Silver gradient or server custom theme image in stretch/tile mode).
+ */
+@Composable
+fun UtaruBackgroundBox(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    Box(modifier = modifier.background(p.background)) {
+        when {
+            p.isSilverBuiltIn -> {
+                if (p.backgroundMode == "tile") {
+                    val bitmap = ImageBitmap.imageResource(R.drawable.bg_silver)
+                    val brush = ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
+                    Box(modifier = Modifier.fillMaxSize().background(brush))
+                } else {
+                    Image(
+                        painter = painterResource(R.drawable.bg_silver),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            !p.backgroundImageUrl.isNullOrBlank() -> {
+                AsyncImage(
+                    model = p.backgroundImageUrl,
+                    contentDescription = null,
+                    contentScale = if (p.backgroundMode == "tile") ContentScale.Crop else ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        content()
     }
 }

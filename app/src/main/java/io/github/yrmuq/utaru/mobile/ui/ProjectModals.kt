@@ -1,0 +1,813 @@
+package io.github.yrmuq.utaru.mobile.ui
+
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
+import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
+import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
+import io.github.yrmuq.utaru.mobile.data.ProfileItem
+import io.github.yrmuq.utaru.mobile.data.ProjectItem
+import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val accountColorPresets = listOf(
+    "#3b82f6", "#10a37f", "#8b5cf6", "#f59e0b", "#ef4444", "#ec4899", "#06b6d4", "#84cc16",
+)
+
+@Composable
+fun AccountEditorDialog(
+    repo: UtaruRepository,
+    editing: ProfileItem?,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+    val baseUrl = repo.currentBaseUrl()
+
+    var provider by remember { mutableStateOf(editing?.provider ?: "antigravity") }
+    var label by remember { mutableStateOf(editing?.label.orEmpty()) }
+    var avatar by remember { mutableStateOf(editing?.avatar) }
+    var useDefaultColor by remember { mutableStateOf(editing?.accent.isNullOrBlank()) }
+    var accent by remember { mutableStateOf(editing?.accent ?: if (provider == "codex") "#10a37f" else "#3b82f6") }
+    var saving by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(if (editing == null) t(10) else t(275), style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (editing == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("antigravity" to "Antigravity", "codex" to "Codex").forEach { (id, name) ->
+                            UtaruActionButton(
+                                onClick = {
+                                    provider = id
+                                    if (useDefaultColor) accent = if (id == "codex") "#10a37f" else "#3b82f6"
+                                },
+                                selected = provider == id,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                UtaruProviderBadge(id, size = 16.dp)
+                                Text(name, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(t(16), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    UtaruInputField(value = label, onValueChange = { label = it }, placeholder = "Work")
+                }
+
+                // 10-avatar grid + none
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(t(276), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    val allChoices: List<String?> = listOf(null) + BuiltInAccountAvatars
+                    allChoices.chunked(5).forEach { row ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { choice ->
+                                val picked = avatar == choice
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (picked) p.selected else p.buttons)
+                                        .border(1.dp, if (picked) p.link else p.border, RoundedCornerShape(6.dp))
+                                        .clickable { avatar = choice },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    UtaruAccountAvatar(choice, provider, baseUrl, size = 26.dp)
+                                }
+                            }
+                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+
+                // Accent color swatches + default checkbox
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Checkbox(checked = useDefaultColor, onCheckedChange = { useDefaultColor = it })
+                        Text(t(278), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                    }
+                    if (!useDefaultColor) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            accountColorPresets.forEach { hex ->
+                                val col = IniThemeEngine.parseHex(hex)
+                                val picked = accent.equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(col)
+                                        .border(if (picked) 2.dp else 1.dp, if (picked) winInk.fg else p.border, CircleShape)
+                                        .clickable { accent = hex },
+                                )
+                            }
+                        }
+                        UtaruInputField(value = accent, onValueChange = { accent = it }, placeholder = "#3b82f6", monospace = true)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            UtaruActionButton(
+                enabled = !saving && label.isNotBlank() && (useDefaultColor || IniThemeEngine.hexRegex.matches(accent.trim())),
+                accent = true,
+                onClick = {
+                    saving = true
+                    scope.launch {
+                        val body = JSONObject()
+                            .put("label", label.trim())
+                            .put("avatar", avatar ?: JSONObject.NULL)
+                            .put("accent", if (useDefaultColor) JSONObject.NULL else accent.trim().lowercase())
+                        val res = if (editing == null) {
+                            body.put("provider", provider)
+                            repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
+                        } else {
+                            body.put("profile", editing.id)
+                            repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
+                        }
+                        saving = false
+                        if (res != null) {
+                            repo.refreshState()
+                            onSaved()
+                        }
+                    }
+                },
+            ) { Text(if (editing == null) t(299) else t(14), style = MaterialTheme.typography.bodySmall) }
+        },
+        dismissButton = {
+            UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+        },
+    )
+}
+
+@Composable
+fun ExactNameDeleteDialog(
+    title: String,
+    warning: String,
+    expectedName: String,
+    t: io.github.yrmuq.utaru.mobile.data.I18n,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    var typed by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(title, style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(warning, style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                Text(t(28, "name" to expectedName), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                UtaruInputField(value = typed, onValueChange = { typed = it }, placeholder = expectedName)
+            }
+        },
+        confirmButton = {
+            UtaruActionButton(
+                enabled = typed.trim() == expectedName,
+                danger = true,
+                onClick = { onConfirm(typed.trim()) },
+            ) { Text(t(29), style = MaterialTheme.typography.bodySmall) }
+        },
+        dismissButton = {
+            UtaruActionButton(onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+        },
+    )
+}
+
+/**
+ * Unified 4-tab Project Settings dialog matching web: General | Tools | Skills | Plugins.
+ */
+@Composable
+fun ProjectSettingsDialog(
+    project: ProjectItem,
+    state: AppUiState,
+    repo: UtaruRepository,
+    onOpenDiff: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var tab by remember { mutableStateOf("general") }
+    var renameText by remember { mutableStateOf(project.name) }
+    var noteText by remember { mutableStateOf(project.note) }
+    var bindProfile by remember { mutableStateOf(project.profile) }
+    var bindList by remember { mutableStateOf(project.list) }
+
+    var catalog by remember { mutableStateOf<JSONObject?>(null) }
+    val selectedTools = remember { mutableStateListOf<String>() }
+    val selectedSkills = remember { mutableStateListOf<String>() }
+    val selectedPlugins = remember { mutableStateListOf<String>() }
+    var policyLoaded by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    val remote = state.state.remotes[project.name]
+
+    LaunchedEffect(project.name) {
+        val res = repo.runAuthed { b, tok -> repo.api.get(b, "policy?project=${UtaruUrls.encodeSegment(project.name)}", tok) }
+        if (res != null) {
+            catalog = res.optJSONObject("catalog")
+            val pol = res.optJSONObject("policy")
+            selectedTools.clear(); selectedTools.addAll(pol?.optJSONArray("tools").toStringList())
+            selectedSkills.clear(); selectedSkills.addAll(pol?.optJSONArray("skills").toStringList())
+            selectedPlugins.clear(); selectedPlugins.addAll(pol?.optJSONArray("plugins").toStringList())
+            policyLoaded = true
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = p.windows,
+            border = androidx.compose.foundation.BorderStroke(1.dp, p.border),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header + tabs
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        t(20, "name" to project.name),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = winInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    UtaruIconBtn(onClick = onDismiss, size = 26.dp) {
+                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "general" to t(1167),
+                        "tools" to t(574),
+                        "skills" to t(744),
+                        "plugins" to t(960),
+                    ).forEach { (id, label) ->
+                        UtaruActionButton(onClick = { tab = id }, selected = tab == id) {
+                            Text(label, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                UtaruDivider()
+
+                // Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when (tab) {
+                        "general" -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(t(1168), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                                UtaruInputField(value = renameText, onValueChange = { renameText = it })
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(t(1210), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                                UtaruInputField(value = noteText, onValueChange = { noteText = it }, placeholder = t(1210))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(t(19), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    UtaruActionButton(onClick = { bindProfile = null }, selected = bindProfile == null) {
+                                        Text(t(17), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    state.state.profiles.forEach { prof ->
+                                        UtaruActionButton(onClick = { bindProfile = prof.id }, selected = bindProfile == prof.id) {
+                                            Text(prof.label, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                            if (state.state.projectLists.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(t(1211), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        UtaruActionButton(onClick = { bindList = null }, selected = bindList == null) {
+                                            Text("—", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        state.state.projectLists.forEach { pl ->
+                                            UtaruActionButton(onClick = { bindList = pl.id }, selected = bindList == pl.id) {
+                                                Text(pl.name, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            UtaruDivider()
+
+                            // Diff & Remote Control actions
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                UtaruActionButton(onClick = { onDismiss(); onOpenDiff(project.name) }) {
+                                    Text(t(1227), style = MaterialTheme.typography.bodySmall)
+                                }
+                                val remStatus = remote?.status ?: "disabled"
+                                val remEnabled = remStatus == "enabled" || remStatus == "starting"
+                                val remLabel = when (remStatus) {
+                                    "enabled" -> t(62)
+                                    "starting" -> t(63)
+                                    "stopping" -> t(76)
+                                    else -> t(61)
+                                }
+                                UtaruActionButton(
+                                    onClick = {
+                                        scope.launch {
+                                            repo.runAuthed { b, tok ->
+                                                repo.api.post(b, "projects/remote", tok, JSONObject().put("project", project.name).put("enabled", !remEnabled))
+                                            }
+                                            repo.refreshState()
+                                        }
+                                    },
+                                ) { Text(remLabel, style = MaterialTheme.typography.bodySmall) }
+
+                                if (remStatus == "enabled" && !remote?.url.isNullOrBlank()) {
+                                    UtaruActionButton(onClick = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, remote!!.url.toUri())) }
+                                    }) {
+                                        Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(14.dp))
+                                        Text(t(75), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+
+                                UtaruActionButton(danger = true, onClick = { showDeleteConfirm = true }) {
+                                    Text(t(294), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+
+                        "tools" -> {
+                            Text(t(1112), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                            val toolsArr = catalog?.optJSONArray("tools").toObjectList()
+                            val allKeys = toolsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                UtaruActionButton(onClick = { selectedTools.clear(); selectedTools.addAll(allKeys) }) {
+                                    Text(t(1110), style = MaterialTheme.typography.labelMedium)
+                                }
+                                UtaruActionButton(onClick = { selectedTools.clear() }) {
+                                    Text(t(1111), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            val grouped = toolsArr.groupBy { it.optString("group", it.optString("key").substringBefore(':')) }
+                            grouped.forEach { (grp, entries) ->
+                                Text(grp.uppercase(), style = MaterialTheme.typography.labelMedium, color = p.link)
+                                entries.forEach { item ->
+                                    val key = item.optString("key")
+                                    val label = item.optString("name", key)
+                                    if (key.isNotBlank()) {
+                                        PolicyToggleRow(label = label, subtitle = key, checked = key in selectedTools) { checked ->
+                                            if (checked) { if (key !in selectedTools) selectedTools.add(key) }
+                                            else selectedTools.remove(key)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "skills" -> {
+                            Text(t(1151), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                            val skillsArr = catalog?.optJSONArray("skills").toObjectList()
+                            val allKeys = skillsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                UtaruActionButton(onClick = { selectedSkills.clear(); selectedSkills.addAll(allKeys) }) {
+                                    Text(t(1110), style = MaterialTheme.typography.labelMedium)
+                                }
+                                UtaruActionButton(onClick = { selectedSkills.clear() }) {
+                                    Text(t(1111), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            skillsArr.forEach { item ->
+                                val key = item.optString("key")
+                                val label = item.optString("name", key)
+                                if (key.isNotBlank()) {
+                                    PolicyToggleRow(label = label, subtitle = item.optString("description"), checked = key in selectedSkills) { checked ->
+                                        if (checked) { if (key !in selectedSkills) selectedSkills.add(key) }
+                                        else selectedSkills.remove(key)
+                                    }
+                                }
+                            }
+                        }
+
+                        "plugins" -> {
+                            Text(t(1152), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                            val pluginsArr = catalog?.optJSONArray("plugins").toObjectList()
+                            val allKeys = pluginsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                UtaruActionButton(onClick = { selectedPlugins.clear(); selectedPlugins.addAll(allKeys) }) {
+                                    Text(t(1110), style = MaterialTheme.typography.labelMedium)
+                                }
+                                UtaruActionButton(onClick = { selectedPlugins.clear() }) {
+                                    Text(t(1111), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            pluginsArr.forEach { item ->
+                                val key = item.optString("key")
+                                val label = item.optString("name", key)
+                                val hasHooks = item.optBoolean("hasHooks")
+                                val hasMcp = item.optBoolean("hasMcp")
+                                val warnBadge = listOfNotNull(
+                                    if (hasHooks) t(1290) else null,
+                                    if (hasMcp) t(1291) else null,
+                                ).joinToString(" · ")
+                                if (key.isNotBlank()) {
+                                    PolicyToggleRow(
+                                        label = label,
+                                        subtitle = warnBadge.ifBlank { item.optString("description") },
+                                        subtitleWarn = warnBadge.isNotBlank(),
+                                        checked = key in selectedPlugins,
+                                    ) { checked ->
+                                        if (checked) { if (key !in selectedPlugins) selectedPlugins.add(key) }
+                                        else selectedPlugins.remove(key)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                UtaruDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                    UtaruActionButton(
+                        enabled = !saving && renameText.isNotBlank(),
+                        accent = true,
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                var targetName = project.name
+                                val trimmedRename = renameText.trim()
+                                if (trimmedRename != project.name) {
+                                    val renamed = repo.runAuthed { b, tok ->
+                                        repo.api.post(b, "projects/rename", tok, JSONObject().put("name", project.name).put("newName", trimmedRename))
+                                    }
+                                    if (renamed != null) targetName = trimmedRename
+                                }
+                                if (noteText.trim() != project.note) {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(b, "projects/note", tok, JSONObject().put("name", targetName).put("note", noteText.trim()))
+                                    }
+                                }
+                                if (bindProfile != project.profile || bindList != project.list) {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "projects/bind",
+                                            tok,
+                                            JSONObject()
+                                                .put("name", targetName)
+                                                .put("profile", bindProfile ?: JSONObject.NULL)
+                                                .put("list", bindList ?: JSONObject.NULL),
+                                        )
+                                    }
+                                }
+                                if (policyLoaded) {
+                                    val polBody = JSONObject()
+                                        .put("tools", JSONArray(selectedTools))
+                                        .put("skills", JSONArray(selectedSkills))
+                                        .put("plugins", JSONArray(selectedPlugins))
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(b, "policy", tok, JSONObject().put("project", targetName).put("policy", polBody))
+                                    }
+                                }
+                                repo.refreshState()
+                                saving = false
+                                onDismiss()
+                            }
+                        },
+                    ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        ExactNameDeleteDialog(
+            title = t(21, "name" to project.name),
+            warning = t(22, "count" to project.chats.size),
+            expectedName = project.name,
+            t = t,
+            onConfirm = { exact ->
+                showDeleteConfirm = false
+                scope.launch {
+                    val res = repo.runAuthed { b, tok ->
+                        repo.api.post(b, "projects/delete", tok, JSONObject().put("name", project.name).put("confirm", exact))
+                    }
+                    if (res != null) {
+                        repo.refreshState()
+                        onDismiss()
+                    }
+                }
+            },
+            onDismiss = { showDeleteConfirm = false },
+        )
+    }
+}
+
+@Composable
+private fun PolicyToggleRow(
+    label: String,
+    subtitle: String = "",
+    subtitleWarn: Boolean = false,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = winInk.fg)
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (subtitleWarn) p.warning else winInk.muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Full Project Diff viewer matching web #project-diff-dialog:
+ * branch badge, file filter (substring, f:path, -f:path), file list with A/M/D + stats,
+ * and syntax-highlighted unified diff hunks.
+ */
+@Composable
+fun ProjectDiffDialog(
+    projectName: String,
+    repo: UtaruRepository,
+    onDismiss: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    var loading by remember { mutableStateOf(true) }
+    var diffData by remember { mutableStateOf<JSONObject?>(null) }
+    var filterText by remember { mutableStateOf("") }
+    var selectedPath by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(projectName) {
+        loading = true
+        diffData = repo.runAuthed { b, tok ->
+            repo.api.post(b, "projects/diff", tok, JSONObject().put("project", projectName))
+        }
+        loading = false
+    }
+
+    val files = remember(diffData) { diffData?.optJSONArray("files").toObjectList() }
+    val filteredFiles = remember(files, filterText) {
+        val q = filterText.trim()
+        if (q.isEmpty()) files
+        else {
+            val tokens = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            files.filter { f ->
+                val path = f.optString("path").lowercase()
+                val diff = f.optString("diff").lowercase()
+                tokens.all { tok ->
+                    when {
+                        tok.startsWith("-f:", true) -> !path.contains(tok.substring(3).lowercase())
+                        tok.startsWith("f:", true) -> path.contains(tok.substring(2).lowercase())
+                        else -> path.contains(tok.lowercase()) || diff.contains(tok.lowercase())
+                    }
+                }
+            }
+        }
+    }
+    val currentFile = filteredFiles.firstOrNull { it.optString("path") == selectedPath } ?: filteredFiles.firstOrNull()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(0.95f),
+            shape = RoundedCornerShape(10.dp),
+            color = p.windows,
+            border = androidx.compose.foundation.BorderStroke(1.dp, p.border),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(t(1228), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                    val branch = diffData?.optString("branch").orEmpty()
+                    if (branch.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(p.selected)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(branch, style = MaterialTheme.typography.labelSmall, color = p.selectedInk.fg)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    UtaruIconBtn(onClick = onDismiss, size = 26.dp) {
+                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    UtaruInputField(value = filterText, onValueChange = { filterText = it }, placeholder = t(1229))
+                }
+                UtaruDivider()
+
+                when {
+                    loading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        }
+                    }
+                    diffData?.optBoolean("isGit", true) == false -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(t(1230), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        }
+                    }
+                    filteredFiles.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(t(1231), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        }
+                    }
+                    else -> {
+                        // Top file strip (max 34% height) + bottom diff view
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 190.dp).padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            items(filteredFiles, key = { it.optString("path") }) { f ->
+                                val path = f.optString("path")
+                                val status = f.optString("status", "M")
+                                val added = f.optInt("added", f.optInt("additions", 0))
+                                val deleted = f.optInt("deleted", f.optInt("deletions", 0))
+                                val isSelected = path == currentFile?.optString("path")
+                                val stColor = when (status) {
+                                    "A", "?" -> p.success
+                                    "D" -> p.error
+                                    else -> p.warning
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSelected) p.selected else Color.Transparent)
+                                        .clickable { selectedPath = path }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(status, style = UtaruMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold), color = stColor)
+                                    Text(
+                                        path,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSelected) p.selectedInk.fg else winInk.fg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (added > 0) Text("+$added", style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.success)
+                                    if (deleted > 0) Text("-$deleted", style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.error)
+                                }
+                            }
+                        }
+                        UtaruDivider()
+                        val rawDiff = currentFile?.optString("diff").orEmpty()
+                        val lines = remember(rawDiff) { rawDiff.lines() }
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .background(p.code)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(8.dp),
+                        ) {
+                            items(lines) { line ->
+                                val (bg, fg) = when {
+                                    line.startsWith("+++") || line.startsWith("---") -> Color.Transparent to p.codeInk.muted
+                                    line.startsWith("+") -> p.success.copy(alpha = 0.16f) to p.codeInk.fg
+                                    line.startsWith("-") -> p.error.copy(alpha = 0.16f) to p.codeInk.fg
+                                    line.startsWith("@@") -> p.accent.copy(alpha = 0.25f) to p.link
+                                    else -> Color.Transparent to p.codeInk.fg
+                                }
+                                Text(
+                                    text = line.ifEmpty { " " },
+                                    style = UtaruMonoStyle.copy(fontSize = 11.5.sp),
+                                    color = fg,
+                                    modifier = Modifier.background(bg).padding(horizontal = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
