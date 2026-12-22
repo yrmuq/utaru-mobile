@@ -10,23 +10,29 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -67,7 +73,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Unified 7-tab Settings modal matching web #settings-dialog:
+ * Unified 7-tab Settings modal aligned with web #settings-dialog:
  * Main | Proxy | Skills | Plugins | Vault | Security | Notifications.
  */
 @Composable
@@ -91,13 +97,13 @@ fun SettingsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.96f).heightIn(max = 680.dp),
+            modifier = Modifier.fillMaxWidth(0.96f).heightIn(max = 720.dp),
             shape = RoundedCornerShape(10.dp),
             color = p.windows,
             border = BorderStroke(1.dp, p.border),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header
+                // Header (#settings-dialog-handle)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -105,16 +111,16 @@ fun SettingsDialog(
                 ) {
                     Text(t(295), style = MaterialTheme.typography.titleMedium, color = winInk.fg)
                     UtaruIconBtn(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Close, t(27), tint = winInk.fg, modifier = Modifier.size(17.dp))
                     }
                 }
-                // 7 tabs bar
+                // 7 tabs bar (.settings-tabs)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(
                         "main" to t(573),
@@ -125,23 +131,31 @@ fun SettingsDialog(
                         "security" to t(615),
                         "notifications" to t(616),
                     ).forEach { (id, label) ->
+                        val active = tab == id
                         UtaruActionButton(
                             onClick = { tab = id },
-                            selected = tab == id,
-                            padding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
-                        ) { Text(label, style = MaterialTheme.typography.bodySmall) }
+                            selected = active,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
                     }
                 }
                 UtaruDivider()
 
-                // Tab body
+                // Tab body (#settings-dialog-body)
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (tab) {
                         "main" -> SettingsMainTab(
@@ -170,6 +184,151 @@ fun SettingsDialog(
     }
 }
 
+// ==================== SHARED WEB-MATCHED SETTINGS LAYOUT PRIMITIVES ====================
+
+@Composable
+internal fun SettingsRow(
+    label: String,
+    modifier: Modifier = Modifier,
+    control: @Composable () -> Unit,
+) {
+    val winInk = LocalUtaruColors.current.windowInk
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = winInk.fg,
+            modifier = Modifier.weight(1f),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            control()
+        }
+    }
+}
+
+@Composable
+internal fun SettingsCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = winInk.fg,
+            modifier = Modifier.weight(1f),
+        )
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = p.accent,
+                checkmarkColor = p.accentInk.fg,
+                uncheckedColor = p.border,
+            ),
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@Composable
+internal fun SettingsDropdown(
+    selectedLabel: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(5.dp))
+                .background(p.menu)
+                .border(1.dp, p.border, RoundedCornerShape(5.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = p.menuInk.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text("▾", fontSize = 11.sp, color = p.menuInk.muted, modifier = Modifier.padding(start = 6.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(p.submenu).widthIn(min = 170.dp),
+        ) {
+            options.forEach { (id, label) ->
+                val active = id == selectedId
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (active) p.selectedInk.fg else p.submenuInk.fg,
+                        )
+                    },
+                    modifier = if (active) Modifier.background(p.selected) else Modifier,
+                    onClick = {
+                        expanded = false
+                        onSelect(id)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsFieldset(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(7.dp))
+            .border(1.dp, p.border, RoundedCornerShape(7.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = winInk.fg,
+        )
+        content()
+    }
+}
+
 // ==================== MAIN TAB ====================
 
 @Composable
@@ -189,197 +348,406 @@ private fun SettingsMainTab(
 
     var voiceEngine by remember(state.voiceConfig) { mutableStateOf(state.voiceConfig.engine) }
     var voiceUrl by remember(state.voiceConfig) { mutableStateOf(state.voiceConfig.url) }
-    var voiceModel by remember(state.voiceConfig) { mutableStateOf(state.voiceConfig.model) }
+    var voiceModel by remember(state.voiceConfig) { mutableStateOf(state.voiceConfig.model.ifBlank { "whisper-1" }) }
     var voiceLang by remember(state.voiceConfig) { mutableStateOf(state.voiceConfig.language) }
     var voiceKey by remember { mutableStateOf("") }
     var bgNotif by remember { mutableStateOf(repo.store.bgNotifications) }
-    var permProjects by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var showPermissionsDialog by remember { mutableStateOf(false) }
+    var themeMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         repo.refreshAppearance(refresh = false)
         repo.refreshVoiceConfig()
-        permProjects = repo.runAuthed { b, tok -> repo.api.get(b, "projects/permissions", tok) }?.optJSONArray("projects").toObjectList()
     }
 
-    // Language
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(7), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("auto" to t(4), "en" to t(392), "ru" to t(393)).forEach { (code, label) ->
-                UtaruActionButton(onClick = { repo.updateLanguage(code) }, selected = state.language == code) {
-                    Text(label, style = MaterialTheme.typography.bodySmall)
-                }
+    // 1. Keep subagent chats for (t(1091))
+    val subagentOptions = listOf(
+        "1" to t(1092),
+        "2" to t(1093),
+        "3" to t(1094),
+        "7" to t(1095),
+        "14" to t(1096),
+        "30" to t(1097),
+        "0" to t(1098),
+    )
+    val subagentCur = state.subagentDays.toString()
+    SettingsRow(t(1091)) {
+        SettingsDropdown(
+            selectedLabel = subagentOptions.firstOrNull { it.first == subagentCur }?.second ?: t(1093),
+            options = subagentOptions,
+            selectedId = subagentCur,
+            onSelect = { it.toIntOrNull()?.let { days -> repo.updateSubagentDays(days) } },
+        )
+    }
+
+    // 2. Bot layout (t(1104): Horizontal t(1105) / Vertical t(1106))
+    val botLayoutOptions = listOf("horizontal" to t(1105), "vertical" to t(1106))
+    SettingsRow(t(1104)) {
+        SettingsDropdown(
+            selectedLabel = botLayoutOptions.firstOrNull { it.first == state.botLayout }?.second ?: t(1105),
+            options = botLayoutOptions,
+            selectedId = state.botLayout,
+            onSelect = { repo.updateBotLayout(it) },
+        )
+    }
+
+    // 3. Chat detail (t(369): Full / Compact / Minimal)
+    val densityOptions = listOf("full" to t(370), "compact" to t(371), "minimal" to t(372))
+    SettingsRow(t(369)) {
+        SettingsDropdown(
+            selectedLabel = densityOptions.firstOrNull { it.first == state.density }?.second ?: t(371),
+            options = densityOptions,
+            selectedId = state.density,
+            onSelect = { repo.updateDensity(it) },
+        )
+    }
+
+    // 4. Font (t(55))
+    val fonts = (listOf("JetBrains Mono", "Fira Code", "System") + state.appearance.fonts).distinct()
+    SettingsRow(t(55)) {
+        SettingsDropdown(
+            selectedLabel = state.chatFont.ifBlank { "JetBrains Mono" },
+            options = fonts.map { it to it },
+            selectedId = fonts.firstOrNull { it.equals(state.chatFont, ignoreCase = true) } ?: state.chatFont,
+            onSelect = { repo.updateChatFont(it) },
+        )
+    }
+
+    // 5. Font size (t(56))
+    SettingsRow(t(56)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            UtaruActionButton(
+                onClick = { repo.updateChatFontSize(state.chatFontSize - 1) },
+                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) { Text("−", style = MaterialTheme.typography.bodySmall) }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(p.input)
+                    .border(1.dp, p.border, RoundedCornerShape(5.dp))
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${state.chatFontSize}", style = MaterialTheme.typography.bodySmall, color = p.inputInk.fg)
             }
+            UtaruActionButton(
+                onClick = { repo.updateChatFontSize(state.chatFontSize + 1) },
+                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) { Text("+", style = MaterialTheme.typography.bodySmall) }
         }
     }
 
-    // Utaru Chat Theme (Built-in + Clickable Custom Server INI Themes + Editor + Demo!)
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(304), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                UtaruActionButton(onClick = onOpenDemo, padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)) { Text(t(432), style = MaterialTheme.typography.labelSmall) }
-                UtaruActionButton(onClick = onOpenThemeEditor, padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)) { Text(t(435), style = MaterialTheme.typography.labelSmall) }
+    // 6. Theme (t(3)): built-in + custom server INI themes in appearance menu
+    val builtInThemes = listOf("auto" to t(4), "dark" to t(5), "light" to t(6), "silver" to t(305))
+    val customThemes = state.appearance.themes
+    val currentThemeLabel = builtInThemes.firstOrNull { it.first == state.theme }?.second
+        ?: customThemes.firstOrNull { it.id == state.theme }?.name
+        ?: state.theme
+    SettingsRow(t(3)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(p.menu)
+                    .border(1.dp, p.border, RoundedCornerShape(5.dp))
+                    .clickable { themeMenuOpen = true }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = currentThemeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.menuInk.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("▾", fontSize = 11.sp, color = p.menuInk.muted, modifier = Modifier.padding(start = 6.dp))
             }
-        }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("dark" to t(5), "light" to t(6), "silver" to t(305), "auto" to t(4)).forEach { (id, label) ->
-                UtaruActionButton(onClick = { repo.updateTheme(id) }, selected = state.theme == id) {
-                    Text(label, style = MaterialTheme.typography.bodySmall)
+            DropdownMenu(
+                expanded = themeMenuOpen,
+                onDismissRequest = { themeMenuOpen = false },
+                modifier = Modifier.background(p.submenu).widthIn(min = 190.dp),
+            ) {
+                builtInThemes.forEach { (id, label) ->
+                    val active = state.theme == id
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (active) p.selectedInk.fg else p.submenuInk.fg,
+                            )
+                        },
+                        modifier = if (active) Modifier.background(p.selected) else Modifier,
+                        onClick = { themeMenuOpen = false; repo.updateTheme(id) },
+                    )
                 }
-            }
-        }
-        val customThemes = state.appearance.themes
-        if (customThemes.isNotEmpty()) {
-            val valid = customThemes.filter { !it.legacy }
-            val legacy = customThemes.filter { it.legacy }
-            if (valid.isNotEmpty()) {
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    valid.forEach { th ->
-                        UtaruActionButton(onClick = { repo.updateTheme(th.id) }, selected = state.theme == th.id) {
-                            Text(th.name, style = MaterialTheme.typography.bodySmall)
-                        }
+                if (customThemes.isNotEmpty()) {
+                    UtaruDivider()
+                    customThemes.forEach { th ->
+                        val active = state.theme == th.id
+                        DropdownMenuItem(
+                            enabled = !th.legacy,
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        th.name,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = if (th.legacy) p.submenuInk.muted else if (active) p.selectedInk.fg else p.submenuInk.fg,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (th.legacy) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .border(1.dp, p.error, CircleShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("!", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.error)
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = if (active) Modifier.background(p.selected) else Modifier,
+                            onClick = { themeMenuOpen = false; repo.updateTheme(th.id) },
+                        )
                     }
                 }
             }
-            if (legacy.isNotEmpty()) {
-                Text(t(567), style = MaterialTheme.typography.labelSmall, color = p.error)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    legacy.forEach { th ->
-                        UtaruActionButton(enabled = false, onClick = {}) {
-                            Text("! ${th.name}", style = MaterialTheme.typography.labelSmall, color = p.error)
+        }
+    }
+
+    // 7. Language (t(7))
+    val langOptions = listOf("auto" to t(4), "en" to t(392), "ru" to t(393))
+    SettingsRow(t(7)) {
+        SettingsDropdown(
+            selectedLabel = langOptions.firstOrNull { it.first == state.language }?.second ?: t(4),
+            options = langOptions,
+            selectedId = state.language,
+            onSelect = { repo.updateLanguage(it) },
+        )
+    }
+
+    // 8. Voice engine section (.settings-section)
+    UtaruDivider()
+    val voiceOptions = listOf("browser" to t(1259), "custom" to t(1260))
+    SettingsRow(t(1258)) {
+        SettingsDropdown(
+            selectedLabel = voiceOptions.firstOrNull { it.first == voiceEngine }?.second ?: t(1259),
+            options = voiceOptions,
+            selectedId = voiceEngine,
+            onSelect = { next ->
+                voiceEngine = next
+                if (next == "browser") {
+                    scope.launch {
+                        val saved = repo.runAuthed { b, tok ->
+                            repo.api.post(b, "voice/config", tok, JSONObject().put("engine", "browser"))
+                        }
+                        if (saved != null) {
+                            repo.refreshVoiceConfig()
+                            repo.setNotice(t(1371))
                         }
                     }
                 }
-            }
-        }
+            },
+        )
     }
-
-    // Chat Font & Size & Density & Bot Layout
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(55), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val fonts = (listOf("JetBrains Mono", "Fira Code", "System") + state.appearance.fonts).distinct()
-            fonts.forEach { f ->
-                UtaruActionButton(onClick = { repo.updateChatFont(f) }, selected = state.chatFont.equals(f, ignoreCase = true)) {
-                    Text(f, style = MaterialTheme.typography.labelSmall)
-                }
-            }
+    if (voiceEngine == "custom") {
+        SettingsRow(t(1261)) {
+            UtaruInputField(value = voiceUrl, onValueChange = { voiceUrl = it }, placeholder = "https://…/v1/audio/transcriptions")
         }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${t(56)}: ${state.chatFontSize}px", style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                UtaruActionButton(onClick = { repo.updateChatFontSize(state.chatFontSize - 1) }) { Text("−", style = MaterialTheme.typography.bodySmall) }
-                UtaruActionButton(onClick = { repo.updateChatFontSize(state.chatFontSize + 1) }) { Text("+", style = MaterialTheme.typography.bodySmall) }
-            }
+        SettingsRow(t(1262)) {
+            UtaruInputField(value = voiceModel, onValueChange = { voiceModel = it }, placeholder = "whisper-1")
         }
-
-        UtaruDivider()
-        Text(t(369), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("compact" to t(371), "full" to t(370), "minimal" to t(372)).forEach { (id, label) ->
-                UtaruActionButton(onClick = { repo.updateDensity(id) }, selected = state.density == id) {
-                    Text(label, style = MaterialTheme.typography.bodySmall)
-                }
-            }
+        SettingsRow(t(1263)) {
+            UtaruInputField(value = voiceLang, onValueChange = { voiceLang = it }, placeholder = "ru / en")
         }
-
-        Text(t(800), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("horizontal" to t(803), "vertical" to t(802)).forEach { (id, label) ->
-                UtaruActionButton(onClick = { repo.updateBotLayout(id) }, selected = state.botLayout == id) {
-                    Text(label, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-
-    // Voice engine config
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(1258), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            UtaruActionButton(onClick = { voiceEngine = "browser" }, selected = voiceEngine == "browser") { Text(t(1259), style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { voiceEngine = "custom" }, selected = voiceEngine == "custom") { Text(t(1260), style = MaterialTheme.typography.labelSmall) }
-        }
-        if (voiceEngine == "custom") {
-            UtaruInputField(value = voiceUrl, onValueChange = { voiceUrl = it }, placeholder = t(1261))
-            UtaruInputField(value = voiceModel, onValueChange = { voiceModel = it }, placeholder = t(1262))
-            UtaruInputField(value = voiceLang, onValueChange = { voiceLang = it }, placeholder = t(1263))
+        SettingsRow(t(1264)) {
             UtaruInputField(
                 value = voiceKey,
                 onValueChange = { voiceKey = it },
-                placeholder = if (state.voiceConfig.hasApiKey) t(1281) else t(1264),
+                placeholder = if (state.voiceConfig.hasApiKey) t(601) else "",
                 visualTransformation = PasswordVisualTransformation(),
             )
         }
-        UtaruActionButton(accent = true, onClick = {
-            val body = JSONObject().put("engine", voiceEngine)
-            if (voiceEngine == "custom") {
-                body.put("url", voiceUrl.trim()).put("model", voiceModel.trim()).put("language", voiceLang.trim())
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            UtaruActionButton(accent = true, onClick = {
+                val body = JSONObject()
+                    .put("engine", "custom")
+                    .put("url", voiceUrl.trim())
+                    .put("model", voiceModel.trim())
+                    .put("language", voiceLang.trim())
                 if (voiceKey.isNotBlank()) body.put("apiKey", voiceKey.trim())
-            }
-            scope.launch {
-                val saved = repo.runAuthed { b, tok -> repo.api.post(b, "voice/config", tok, body) }
-                if (saved != null) {
-                    voiceKey = ""
-                    repo.refreshVoiceConfig()
-                    repo.setNotice(t(1371))
+                scope.launch {
+                    val saved = repo.runAuthed { b, tok -> repo.api.post(b, "voice/config", tok, body) }
+                    if (saved != null) {
+                        voiceKey = ""
+                        repo.refreshVoiceConfig()
+                        repo.setNotice(t(1371))
+                    }
                 }
-            }
-        }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+            }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+        }
     }
 
-    // Mobile device & Multi-Server settings
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(2012), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        state.servers.forEach { srv ->
-            val cur = srv.id == state.activeServer?.id
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (cur) p.selected else p.buttons).clickable { repo.selectServer(srv.id) }.padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(srv.label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = if (cur) p.selectedInk.fg else p.buttonsInk.fg)
-                    Text(srv.baseUrl, style = MaterialTheme.typography.labelSmall, color = if (cur) p.selectedInk.muted else p.buttonsInk.muted)
+    // 9. Footer actions grid (.settings-footer-actions)
+    UtaruDivider()
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtaruActionButton(onClick = onOpenThemeEditor, modifier = Modifier.weight(1f)) {
+            Text(t(435), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        UtaruActionButton(onClick = onOpenDemo, modifier = Modifier.weight(1f)) {
+            Text(t(432), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtaruActionButton(onClick = { showPermissionsDialog = true }, modifier = Modifier.weight(1f)) {
+            Text(t(694), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        UtaruActionButton(onClick = onOpenRecovery, modifier = Modifier.weight(1f)) {
+            Text(t(701), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    // 10. Mobile & Servers section (#android-settings-actions)
+    UtaruDivider()
+    SettingsCheckboxRow(t(2005), state.biometricLock) { repo.updateBiometricLock(it) }
+    SettingsCheckboxRow(t(2022), bgNotif) {
+        bgNotif = it
+        repo.store.bgNotifications = it
+        onSyncBgService()
+    }
+    Text(t(2012), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
+    state.servers.forEach { srv ->
+        val cur = srv.id == state.activeServer?.id
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (cur) p.selected else p.buttons)
+                .border(1.dp, p.border, RoundedCornerShape(6.dp))
+                .clickable { repo.selectServer(srv.id) }
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    srv.label,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (cur) p.selectedInk.fg else p.buttonsInk.fg,
+                )
+                Text(
+                    srv.baseUrl,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (cur) p.selectedInk.muted else p.buttonsInk.muted,
+                )
+            }
+            if (state.servers.size > 1) {
+                UtaruIconBtn(onClick = { repo.removeServer(srv.id) }, size = 24.dp) {
+                    Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp))
                 }
-                if (state.servers.size > 1) {
-                    UtaruIconBtn(onClick = { repo.removeServer(srv.id) }, size = 24.dp) {
-                        Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtaruActionButton(onClick = onAddServer, modifier = Modifier.weight(1f)) {
+            Text(t(2013), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        UtaruActionButton(onClick = { scope.launch { repo.rotateToken() } }, modifier = Modifier.weight(1f)) {
+            Text(t(2015), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    // Separate #permissions-dialog modal (just like web!)
+    if (showPermissionsDialog) {
+        PermissionsResetDialog(repo = repo, onDismiss = { showPermissionsDialog = false })
+    }
+}
+
+@Composable
+private fun PermissionsResetDialog(repo: UtaruRepository, onDismiss: () -> Unit) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+    var permProjects by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        permProjects = repo.runAuthed { b, tok -> repo.api.get(b, "projects/permissions", tok) }?.optJSONArray("projects").toObjectList()
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(t(695), style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (loading) {
+                    Text(t(1007), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                } else if (permProjects.isEmpty()) {
+                    Text(t(696), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                } else {
+                    permProjects.forEach { pp ->
+                        val proj = pp.optString("project")
+                        val cnt = pp.optInt("count", 0)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, p.border, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                if (cnt > 0) "$proj ($cnt)" else proj,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = winInk.fg,
+                                modifier = Modifier.weight(1f),
+                            )
+                            UtaruIconBtn(
+                                onClick = {
+                                    scope.launch {
+                                        val r = repo.runAuthed { b, tok ->
+                                            repo.api.post(b, "projects/permissions/reset", tok, JSONObject().put("project", proj))
+                                        }
+                                        permProjects = r?.optJSONArray("projects").toObjectList()
+                                    }
+                                },
+                                size = 28.dp,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, t(410), tint = winInk.fg, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }
-        }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            UtaruActionButton(accent = true, onClick = onAddServer) { Text(t(2013), style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { scope.launch { repo.rotateToken() } }) { Text(t(2015), style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = onOpenRecovery) { Text(t(701), style = MaterialTheme.typography.labelSmall) }
-        }
-        SwitchLine(t(2005), state.biometricLock) { repo.updateBiometricLock(it) }
-        SwitchLine(t(2022), bgNotif) {
-            bgNotif = it
-            repo.store.bgNotifications = it
-            onSyncBgService()
-        }
-    }
-
-    if (permProjects.isNotEmpty()) {
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            Text(t(1266), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            permProjects.forEach { pp ->
-                val proj = pp.optString("project")
-                val cnt = pp.optInt("count")
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("$proj ($cnt)", style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    UtaruActionButton(danger = true, onClick = {
-                        scope.launch {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "projects/permissions/reset", tok, JSONObject().put("project", proj)) }
-                            permProjects = r?.optJSONArray("projects").toObjectList()
-                        }
-                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)) { Text(t(1268), style = MaterialTheme.typography.labelSmall) }
-                }
-            }
-        }
-    }
+        },
+        confirmButton = { UtaruActionButton(onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+    )
 }
 
 // ==================== SECURITY TAB ====================
@@ -399,30 +767,20 @@ private fun SettingsSecurityTab(
     var sessions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var devices by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
 
-    var curPass by remember { mutableStateOf("") }
-    var newUser by remember { mutableStateOf("") }
-    var newPass by remember { mutableStateOf("") }
-    var showPass by remember { mutableStateOf(false) }
-
-    var totpQrSvg by remember { mutableStateOf<String?>(null) }
-    var totpSecret by remember { mutableStateOf<String?>(null) }
-    var totpCode by remember { mutableStateOf("") }
-    var recoveryCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Credential edit modal (#security-edit: null | "login" | "password")
+    var credEditMode by remember { mutableStateOf<String?>(null) }
+    var showTotpDialog by remember { mutableStateOf(false) }
 
     // Project protection policy (security/settings)
     var retention by remember { mutableStateOf("30") }
     var autoStop by remember { mutableStateOf(false) }
     var attempts by remember { mutableStateOf("5") }
     var minutes by remember { mutableStateOf("10") }
-    var secNotify by remember { mutableStateOf(true) }
 
     fun reload() {
         scope.launch {
             val st = repo.runAuthed { b, tok -> JsonParsers.parseAuthStatus(repo.api.get(b, "auth/status", tok)) }
-            if (st != null) {
-                authStatus = st
-                if (newUser.isEmpty()) newUser = st.username
-            }
+            if (st != null) authStatus = st
             val sd = repo.runAuthed { b, tok -> repo.api.get(b, "auth/sessions", tok) }
             sessions = sd?.optJSONArray("sessions").toObjectList()
             devices = sd?.optJSONArray("devices").toObjectList()
@@ -433,175 +791,339 @@ private fun SettingsSecurityTab(
                 autoStop = pol.optBoolean("stop")
                 attempts = pol.optInt("attempts", 5).toString()
                 minutes = pol.optInt("minutes", 10).toString()
-                secNotify = pol.optBoolean("notify", true)
             }
         }
     }
     LaunchedEffect(Unit) { reload() }
 
-    // Credentials
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(627), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        UtaruInputField(value = newUser, onValueChange = { newUser = it }, placeholder = t(581))
-        UtaruInputField(
-            value = curPass,
-            onValueChange = { curPass = it },
-            placeholder = t(625),
-            visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
-            trailing = {
-                UtaruIconBtn(onClick = { showPass = !showPass }, size = 22.dp) {
-                    Icon(if (showPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, tint = p.inputInk.muted, modifier = Modifier.size(14.dp))
+    // 1. Account header + Sign out + Change login / Change password buttons (like web)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = authStatus?.username?.ifBlank { "—" } ?: "—",
+            style = MaterialTheme.typography.titleSmall,
+            color = winInk.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        UtaruActionButton(onClick = { repo.logout(remoteRevoke = true) }) {
+            Text(t(617), style = MaterialTheme.typography.bodySmall)
+        }
+        UtaruActionButton(
+            danger = true,
+            onClick = {
+                scope.launch {
+                    repo.runAuthed { b, tok -> repo.api.logoutAll(b, tok) }
+                    repo.logout(remoteRevoke = false)
                 }
             },
-        )
-        UtaruInputField(value = newPass, onValueChange = { newPass = it }, placeholder = t(626), visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation())
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            UtaruActionButton(enabled = curPass.isNotBlank(), accent = true, onClick = {
-                val body = JSONObject().put("currentPassword", curPass)
-                if (newUser.isNotBlank()) body.put("username", newUser.trim())
-                if (newPass.isNotBlank()) body.put("newPassword", newPass)
-                scope.launch {
-                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/password", tok, body) }
-                    if (r != null) { curPass = ""; newPass = ""; repo.setNotice(t(1371)); reload() }
-                }
-            }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
-            UtaruActionButton(danger = true, onClick = { repo.logout(remoteRevoke = true) }) { Text(t(617), style = MaterialTheme.typography.bodySmall) }
-            UtaruActionButton(danger = true, onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.logoutAll(b, tok) }; repo.logout(remoteRevoke = false) } }) {
-                Text(t(618), style = MaterialTheme.typography.bodySmall)
-            }
+        ) { Text(t(618), style = MaterialTheme.typography.bodySmall) }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtaruActionButton(onClick = { credEditMode = "login" }, modifier = Modifier.weight(1f)) {
+            Text(t(730), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        UtaruActionButton(onClick = { credEditMode = "password" }, modifier = Modifier.weight(1f)) {
+            Text(t(731), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
-    // 2FA TOTP
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        val enabled = authStatus?.totpEnabled == true
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(628), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            Text(if (enabled) t(629) else t(630), style = MaterialTheme.typography.labelSmall, color = if (enabled) p.success else winInk.muted)
-        }
-        if (enabled) {
-            Text(t(638, "count" to (authStatus?.recoveryRemaining ?: 0)), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-            UtaruInputField(value = totpCode, onValueChange = { totpCode = it }, placeholder = t(634))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                UtaruActionButton(enabled = curPass.isNotBlank() && totpCode.isNotBlank(), danger = true, onClick = {
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/disable", tok, JSONObject().put("currentPassword", curPass).put("code", totpCode.trim())) }
-                        if (r != null) { totpCode = ""; reload() }
-                    }
-                }) { Text(t(632), style = MaterialTheme.typography.labelSmall) }
-                UtaruActionButton(enabled = curPass.isNotBlank(), onClick = {
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/recovery", tok, JSONObject().put("currentPassword", curPass)) }
-                        recoveryCodes = r?.optJSONArray("recoveryCodes").toStringList()
-                        reload()
-                    }
-                }) { Text(t(637), style = MaterialTheme.typography.labelSmall) }
-            }
-        } else {
-            if (totpQrSvg == null) {
-                UtaruActionButton(enabled = curPass.isNotBlank(), accent = true, onClick = {
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/begin", tok, JSONObject().put("currentPassword", curPass)) }
-                        if (r != null) { totpQrSvg = r.optString("qrSvg"); totpSecret = r.optString("secret") }
-                    }
-                }) { Text(t(631), style = MaterialTheme.typography.labelSmall) }
-            } else {
-                Text(t(633), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    QrCodeView(qrSvg = totpQrSvg.orEmpty(), size = 170.dp)
-                }
-                if (!totpSecret.isNullOrBlank()) {
-                    Text(totpSecret.orEmpty(), style = UtaruMonoStyle, color = winInk.fg)
-                }
-                UtaruInputField(value = totpCode, onValueChange = { totpCode = it }, placeholder = t(634))
-                UtaruActionButton(enabled = totpCode.isNotBlank(), accent = true, onClick = {
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/enable", tok, JSONObject().put("code", totpCode.trim())) }
-                        if (r != null) {
-                            recoveryCodes = r.optJSONArray("recoveryCodes").toStringList()
-                            totpQrSvg = null; totpSecret = null; totpCode = ""
-                            reload()
-                        }
-                    }
-                }) { Text(t(635), style = MaterialTheme.typography.labelSmall) }
-            }
-        }
-        if (recoveryCodes.isNotEmpty()) {
-            Text(t(636), style = MaterialTheme.typography.labelSmall, color = p.warning)
-            Text(recoveryCodes.joinToString("\n"), style = UtaruMonoStyle, color = winInk.fg, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(p.code).padding(8.dp))
+    // 2. Project Protection (.policy-settings — matches web exactly; `notify` is in Notifications tab!)
+    UtaruDivider()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(t(1123), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+        UtaruActionButton(onClick = onOpenSecurityJournal, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(t(1113), style = MaterialTheme.typography.labelSmall)
         }
     }
-
-    // Project Protection Policy + Security Journal shortcut
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(1123), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            UtaruActionButton(onClick = onOpenSecurityJournal, padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)) { Text(t(1113), style = MaterialTheme.typography.labelSmall) }
-        }
-        Text(t(1124), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+    SettingsRow(t(1124)) {
         UtaruInputField(value = retention, onValueChange = { retention = it.filter(Char::isDigit) })
-        SwitchLine(t(1125), autoStop) { autoStop = it }
-        if (autoStop) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(t(1126), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = attempts, onValueChange = { attempts = it.filter(Char::isDigit) })
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(t(1127), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = minutes, onValueChange = { minutes = it.filter(Char::isDigit) })
-                }
-            }
-        }
-        SwitchLine(t(1128), secNotify) { secNotify = it }
+    }
+    SettingsCheckboxRow(t(1125), autoStop) { autoStop = it }
+    SettingsRow(t(1126)) {
+        UtaruInputField(value = attempts, onValueChange = { attempts = it.filter(Char::isDigit) })
+    }
+    SettingsRow(t(1127)) {
+        UtaruInputField(value = minutes, onValueChange = { minutes = it.filter(Char::isDigit) })
+    }
+    Text(t(1153), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         UtaruActionButton(accent = true, onClick = {
             val body = JSONObject()
-                .put("retention", retention.toIntOrNull() ?: 30)
+                .put("retention", (retention.toIntOrNull() ?: 30).coerceIn(1, 3650))
                 .put("stop", autoStop)
-                .put("attempts", attempts.toIntOrNull() ?: 5)
-                .put("minutes", minutes.toIntOrNull() ?: 10)
-                .put("notify", secNotify)
-            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, body) }; repo.setNotice(t(1371)) }
-        }) { Text(t(14), style = MaterialTheme.typography.labelSmall) }
+                .put("attempts", (attempts.toIntOrNull() ?: 5).coerceIn(1, 100))
+                .put("minutes", (minutes.toIntOrNull() ?: 10).coerceIn(1, 1440))
+            scope.launch {
+                val res = repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, body) }
+                if (res != null) repo.setNotice(t(1371))
+            }
+        }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
     }
 
-    // Sessions & Devices
-    UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-        Text(t(639), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        sessions.forEach { s ->
-            val sid = s.optString("id")
-            val isCur = s.optBoolean("current")
-            val seen = s.optLong("lastSeenAt").takeIf { it > 0L }?.let { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(it)) }.orEmpty()
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(s.optString("ip", sid), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    Text(listOfNotNull(if (isCur) t(641) else null, seen.takeIf { it.isNotBlank() }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                }
-                if (!isCur) {
-                    UtaruActionButton(danger = true, onClick = {
-                        scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "auth/sessions/revoke", tok, JSONObject().put("id", sid)) }; reload() }
-                    }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
-                }
+    // 3. 2FA one-time codes (compact summary + modal button like web #security-totp-dialog)
+    UtaruDivider()
+    val totpEnabled = authStatus?.totpEnabled == true
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(t(628), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+        Text(
+            text = if (totpEnabled) t(629) else t(630),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (totpEnabled) p.success else winInk.muted,
+        )
+    }
+    if (totpEnabled) {
+        Text(t(638, "count" to (authStatus?.recoveryRemaining ?: 0)), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+    }
+    UtaruActionButton(onClick = { showTotpDialog = true }) {
+        Text(if (totpEnabled) t(628) else t(631), style = MaterialTheme.typography.bodySmall)
+    }
+
+    // 4. Active browser sessions
+    UtaruDivider()
+    Text(t(639), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+    sessions.forEach { s ->
+        val sid = s.optString("id")
+        val isCur = s.optBoolean("current")
+        val seen = s.optLong("lastSeenAt").takeIf { it > 0L }?.let { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(it)) }.orEmpty()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(s.optString("ip", sid), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                Text(listOfNotNull(if (isCur) t(641) else null, seen.takeIf { it.isNotBlank() }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
             }
-        }
-        UtaruDivider()
-        Text(t(640), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-        if (devices.isEmpty()) Text(t(643), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        devices.forEach { d ->
-            val did = d.optString("id")
-            val isCur = did == state.activeServer?.deviceId
-            val hasFcm = d.optBoolean("hasFcm") || !d.optString("fcmToken").isNullOrBlank()
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(d.optString("name", did), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    Text(listOfNotNull(d.optString("platform"), if (isCur) t(641) else null, if (hasFcm) "FCM" else null).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                }
+            if (!isCur) {
                 UtaruActionButton(danger = true, onClick = {
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "auth/devices/revoke", tok, JSONObject().put("id", did)) }; reload() }
-                }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
+                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "auth/sessions/revoke", tok, JSONObject().put("id", sid)) }; reload() }
+                }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
             }
         }
     }
+
+    // 5. Connected mobile devices
+    UtaruDivider()
+    Text(t(640), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+    if (devices.isEmpty()) Text(t(643), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+    devices.forEach { d ->
+        val did = d.optString("id")
+        val isCur = did == state.activeServer?.deviceId
+        val hasFcm = d.optBoolean("hasFcm") || !d.optString("fcmToken").isNullOrBlank()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(d.optString("name", did), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                Text(listOfNotNull(d.optString("platform"), if (isCur) t(641) else null, if (hasFcm) "FCM" else null).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+            }
+            UtaruActionButton(danger = true, onClick = {
+                scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "auth/devices/revoke", tok, JSONObject().put("id", did)) }; reload() }
+            }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+
+    // #security-edit modal (Change login / Change password)
+    credEditMode?.let { mode ->
+        SecurityCredentialsDialog(
+            isPassword = mode == "password",
+            repo = repo,
+            onDismiss = { credEditMode = null },
+            onSaved = { credEditMode = null; reload() },
+        )
+    }
+
+    // #security-totp-dialog modal
+    if (showTotpDialog) {
+        SecurityTotpDialog(
+            totpEnabled = totpEnabled,
+            repo = repo,
+            onDismiss = { showTotpDialog = false },
+            onChanged = { reload() },
+        )
+    }
+}
+
+@Composable
+private fun SecurityCredentialsDialog(
+    isPassword: Boolean,
+    repo: UtaruRepository,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+
+    var curPass by remember { mutableStateOf("") }
+    var first by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var showPass by remember { mutableStateOf(false) }
+
+    val mismatch = first.isNotEmpty() && repeat.isNotEmpty() && first != repeat
+    val valid = curPass.isNotBlank() && first.isNotBlank() && first == repeat && (!isPassword || first.length >= 8)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(if (isPassword) t(731) else t(730), style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t(625), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(
+                    value = curPass,
+                    onValueChange = { curPass = it },
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailing = {
+                        UtaruIconBtn(onClick = { showPass = !showPass }, size = 22.dp) {
+                            Icon(if (showPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPass) t(738) else t(737), tint = p.inputInk.muted, modifier = Modifier.size(14.dp))
+                        }
+                    },
+                )
+                Text(if (isPassword) t(735) else t(732), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(
+                    value = first,
+                    onValueChange = { first = it },
+                    visualTransformation = if (isPassword && !showPass) PasswordVisualTransformation() else VisualTransformation.None,
+                )
+                Text(if (isPassword) t(736) else t(733), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(
+                    value = repeat,
+                    onValueChange = { repeat = it },
+                    visualTransformation = if (isPassword && !showPass) PasswordVisualTransformation() else VisualTransformation.None,
+                )
+                if (mismatch) {
+                    Text(if (isPassword) t(622) else t(734), style = MaterialTheme.typography.labelSmall, color = p.error)
+                }
+            }
+        },
+        confirmButton = {
+            UtaruActionButton(enabled = valid, accent = true, onClick = {
+                val body = JSONObject().put("currentPassword", curPass)
+                if (isPassword) body.put("newPassword", first) else body.put("username", first.trim())
+                scope.launch {
+                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/password", tok, body) }
+                    if (r != null) {
+                        repo.setNotice(t(1371))
+                        onSaved()
+                    }
+                }
+            }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+        },
+        dismissButton = { UtaruActionButton(onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+    )
+}
+
+@Composable
+private fun SecurityTotpDialog(
+    totpEnabled: Boolean,
+    repo: UtaruRepository,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+
+    var curPass by remember { mutableStateOf("") }
+    var totpQrSvg by remember { mutableStateOf<String?>(null) }
+    var totpSecret by remember { mutableStateOf<String?>(null) }
+    var totpCode by remember { mutableStateOf("") }
+    var recoveryCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(t(628), style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(t(625), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(value = curPass, onValueChange = { curPass = it }, visualTransformation = PasswordVisualTransformation())
+
+                if (totpEnabled) {
+                    UtaruInputField(value = totpCode, onValueChange = { totpCode = it }, placeholder = t(623))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        UtaruActionButton(enabled = curPass.isNotBlank(), onClick = {
+                            scope.launch {
+                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/recovery", tok, JSONObject().put("currentPassword", curPass)) }
+                                recoveryCodes = r?.optJSONArray("recoveryCodes").toStringList()
+                                onChanged()
+                            }
+                        }) { Text(t(637), style = MaterialTheme.typography.labelSmall) }
+                        UtaruActionButton(enabled = curPass.isNotBlank() && totpCode.isNotBlank(), danger = true, onClick = {
+                            scope.launch {
+                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/disable", tok, JSONObject().put("currentPassword", curPass).put("code", totpCode.trim())) }
+                                if (r != null) { totpCode = ""; onChanged(); onDismiss() }
+                            }
+                        }) { Text(t(632), style = MaterialTheme.typography.labelSmall) }
+                    }
+                } else {
+                    if (totpQrSvg == null) {
+                        UtaruActionButton(enabled = curPass.isNotBlank(), accent = true, onClick = {
+                            scope.launch {
+                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/begin", tok, JSONObject().put("currentPassword", curPass)) }
+                                if (r != null) { totpQrSvg = r.optString("qrSvg"); totpSecret = r.optString("secret") }
+                            }
+                        }) { Text(t(631), style = MaterialTheme.typography.bodySmall) }
+                    } else {
+                        Text(t(633), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            QrCodeView(qrSvg = totpQrSvg.orEmpty(), size = 170.dp)
+                        }
+                        if (!totpSecret.isNullOrBlank()) {
+                            Text(totpSecret.orEmpty(), style = UtaruMonoStyle, color = winInk.fg)
+                        }
+                        UtaruInputField(value = totpCode, onValueChange = { totpCode = it }, placeholder = t(634))
+                        UtaruActionButton(enabled = totpCode.isNotBlank(), accent = true, onClick = {
+                            scope.launch {
+                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/enable", tok, JSONObject().put("code", totpCode.trim())) }
+                                if (r != null) {
+                                    recoveryCodes = r.optJSONArray("recoveryCodes").toStringList()
+                                    totpQrSvg = null; totpSecret = null; totpCode = ""
+                                    onChanged()
+                                }
+                            }
+                        }) { Text(t(635), style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+
+                if (recoveryCodes.isNotEmpty()) {
+                    Text(t(636), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                    Text(
+                        recoveryCodes.joinToString("\n"),
+                        style = UtaruMonoStyle,
+                        color = winInk.fg,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(p.code).padding(8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { UtaruActionButton(onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+    )
 }
 
 // ==================== NOTIFICATIONS TAB ====================
@@ -615,11 +1137,12 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
     val scope = rememberCoroutineScope()
 
     var current by remember { mutableStateOf(AppNotificationSettings()) }
+    var policyNotify by remember { mutableStateOf(true) }
     var enabled by remember { mutableStateOf(false) }
     var onlyAway by remember { mutableStateOf(false) }
     var channel by remember { mutableStateOf("direct") }
     var detail by remember { mutableStateOf("short") }
-    var lang by remember { mutableStateOf("en") }
+    var lang by remember { mutableStateOf("ru") }
     var weeklyReset by remember { mutableStateOf(false) }
     var fiveReset by remember { mutableStateOf(false) }
     var weeklyMin by remember { mutableStateOf("0") }
@@ -647,12 +1170,19 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
         weeklyReset = n.weeklyReset; fiveReset = n.fiveHourReset; weeklyMin = n.weeklyMinimum.toString()
         proxyAlerts.clear(); proxyAlerts.putAll(n.proxy)
         fbProj = n.firebaseProjectId; fbApp = n.firebaseAppId; fbKey = n.firebaseApiKey; fbSender = n.firebaseSenderId
-        ntfyUrl = n.ntfyUrl; ntfyTopic = n.ntfyTopic; ntfyAuth = n.ntfyAuthKind; ntfyUser = n.ntfyUsername
+        ntfyUrl = n.ntfyUrl.ifBlank { "https://ntfy.sh" }
+        ntfyTopic = n.ntfyTopic
+        // Server uses "none" | "bearer" | "basic"
+        ntfyAuth = if (n.ntfyAuthKind == "token") "bearer" else n.ntfyAuthKind.ifBlank { "none" }
+        ntfyUser = n.ntfyUsername
         ntfyToken = ""; ntfyPass = ""; fbSaJson = ""; fbGsJson = ""
     }
 
     LaunchedEffect(Unit) {
         repo.runAuthed { b, tok -> repo.api.notifications(b, tok) }?.let(::applyLoaded)
+        repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, JSONObject()) }?.let { pol ->
+            policyNotify = pol.optBoolean("notify", true)
+        }
     }
 
     val saPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -668,89 +1198,157 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            SwitchLine(t(644), enabled) { enabled = it }
-            SwitchLine(t(645), onlyAway) { onlyAway = it }
-            Text(t(646), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("direct" to t(647), "firebase" to t(648), "ntfy" to t(649)).forEach { (id, label) ->
-                    UtaruActionButton(onClick = { channel = id }, selected = channel == id) { Text(label, style = MaterialTheme.typography.labelSmall) }
-                }
-            }
-            Text(t(670), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                UtaruActionButton(onClick = { detail = "short" }, selected = detail == "short") { Text(t(671), style = MaterialTheme.typography.labelSmall) }
-                UtaruActionButton(onClick = { detail = "full" }, selected = detail == "full") { Text(t(672), style = MaterialTheme.typography.labelSmall) }
-            }
-            Text(t(673), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                UtaruActionButton(onClick = { lang = "en" }, selected = lang == "en") { Text(t(392), style = MaterialTheme.typography.labelSmall) }
-                UtaruActionButton(onClick = { lang = "ru" }, selected = lang == "ru") { Text(t(393), style = MaterialTheme.typography.labelSmall) }
-            }
+    // 1. Project security notifications (top of Notifications tab, matching web!)
+    SettingsCheckboxRow(t(1128), policyNotify) { next ->
+        policyNotify = next
+        scope.launch {
+            repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, JSONObject().put("notify", next)) }
         }
+    }
+    Text(t(1156), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+    UtaruDivider()
 
-        // Quota resets & Proxy alerts
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            Text(t(753), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            SwitchLine(t(754), weeklyReset) { weeklyReset = it }
-            SwitchLine(t(755), fiveReset) { fiveReset = it }
-            Text(t(756), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+    // 2. Global mobile notifications toggles
+    SettingsCheckboxRow(t(644), enabled) { enabled = it }
+    SettingsCheckboxRow(t(645), onlyAway) { onlyAway = it }
+
+    // 3. Proxy alerts fieldset (translated labels!)
+    SettingsFieldset(t(1000)) {
+        listOf(
+            "lost" to t(1080),
+            "restored" to t(1081),
+            "switched" to t(1082),
+            "subscription" to t(1083),
+            "update" to t(1084),
+        ).forEach { (key, label) ->
+            SettingsCheckboxRow(label, proxyAlerts[key] == true) { proxyAlerts[key] = it }
+        }
+    }
+
+    // 4. Quota limits fieldset
+    SettingsFieldset(t(753)) {
+        SettingsCheckboxRow(t(754), weeklyReset) { weeklyReset = it }
+        SettingsCheckboxRow(t(755), fiveReset) { fiveReset = it }
+        SettingsRow(t(756)) {
             UtaruInputField(value = weeklyMin, onValueChange = { weeklyMin = it.filter(Char::isDigit) })
-            UtaruDivider()
-            Text(t(1000), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            listOf("lost", "restored", "switched", "subscription", "update").forEach { key ->
-                SwitchLine("Proxy · $key", proxyAlerts[key] == true) { proxyAlerts[key] = it }
+        }
+    }
+
+    // 5. Channel, Detail level, Language dropdowns (.settings-row)
+    val channelOptions = listOf("direct" to t(647), "firebase" to t(648), "ntfy" to t(649))
+    SettingsRow(t(646)) {
+        SettingsDropdown(
+            selectedLabel = channelOptions.firstOrNull { it.first == channel }?.second ?: t(647),
+            options = channelOptions,
+            selectedId = channel,
+            onSelect = { channel = it },
+        )
+    }
+
+    val detailOptions = listOf("short" to t(671), "full" to t(672))
+    SettingsRow(t(670)) {
+        SettingsDropdown(
+            selectedLabel = detailOptions.firstOrNull { it.first == detail }?.second ?: t(671),
+            options = detailOptions,
+            selectedId = detail,
+            onSelect = { detail = it },
+        )
+    }
+
+    val langOptions = listOf("ru" to t(393), "en" to t(392))
+    SettingsRow(t(673)) {
+        SettingsDropdown(
+            selectedLabel = langOptions.firstOrNull { it.first == lang }?.second ?: t(393),
+            options = langOptions,
+            selectedId = lang,
+            onSelect = { lang = it },
+        )
+    }
+
+    // 6. Firebase config section
+    if (channel == "firebase") {
+        UtaruDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(t(674), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
+            if (current.firebaseServiceAccountEmail.isNotBlank()) {
+                Text(current.firebaseServiceAccountEmail, style = UtaruMonoStyle.copy(fontSize = 10.5.sp), color = p.success, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-
-        if (channel == "firebase") {
-            UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-                Text(t(648), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                if (current.firebaseServiceAccountEmail.isNotBlank()) {
-                    Text(current.firebaseServiceAccountEmail, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.success)
-                }
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    UtaruActionButton(onClick = { saPicker.launch(arrayOf("application/json", "*/*")) }) { Text(t(674), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(onClick = { gsPicker.launch(arrayOf("application/json", "*/*")) }) { Text(t(675), style = MaterialTheme.typography.labelSmall) }
-                    if (current.firebaseHasServiceAccount) {
-                        UtaruActionButton(danger = true, onClick = {
-                            scope.launch {
-                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, JSONObject().put("firebase", JSONObject().put("clearServiceAccount", true))) }
-                                if (r != null) applyLoaded(JsonParsers.parseNotifications(r))
-                            }
-                        }) { Text(t(680), style = MaterialTheme.typography.labelSmall) }
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            UtaruActionButton(onClick = { saPicker.launch(arrayOf("application/json", "*/*")) }) { Text("JSON", style = MaterialTheme.typography.labelSmall) }
+            UtaruActionButton(onClick = { gsPicker.launch(arrayOf("application/json", "*/*")) }) { Text(t(675), style = MaterialTheme.typography.labelSmall) }
+            if (current.firebaseHasServiceAccount) {
+                UtaruActionButton(danger = true, onClick = {
+                    scope.launch {
+                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, JSONObject().put("firebase", JSONObject().put("clearServiceAccount", true))) }
+                        if (r != null) applyLoaded(JsonParsers.parseNotifications(r))
                     }
-                }
-                UtaruInputField(value = fbProj, onValueChange = { fbProj = it }, placeholder = t(676))
-                UtaruInputField(value = fbApp, onValueChange = { fbApp = it }, placeholder = t(677))
-                UtaruInputField(value = fbKey, onValueChange = { fbKey = it }, placeholder = t(678))
-                UtaruInputField(value = fbSender, onValueChange = { fbSender = it }, placeholder = t(679))
+                }) { Text(t(680), style = MaterialTheme.typography.labelSmall) }
             }
         }
+        SettingsRow(t(676)) { UtaruInputField(value = fbProj, onValueChange = { fbProj = it }) }
+        SettingsRow(t(677)) { UtaruInputField(value = fbApp, onValueChange = { fbApp = it }) }
+        SettingsRow(t(678)) { UtaruInputField(value = fbKey, onValueChange = { fbKey = it }) }
+        SettingsRow(t(679)) { UtaruInputField(value = fbSender, onValueChange = { fbSender = it }) }
+    }
 
-        if (channel == "ntfy") {
-            UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-                Text(t(649), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                UtaruInputField(value = ntfyUrl, onValueChange = { ntfyUrl = it }, placeholder = "https://ntfy.sh")
-                UtaruInputField(value = ntfyTopic, onValueChange = { ntfyTopic = it }, placeholder = "Topic")
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("none", "token", "basic").forEach { a ->
-                        UtaruActionButton(onClick = { ntfyAuth = a }, selected = ntfyAuth == a) { Text(a, style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-                if (ntfyAuth == "token") {
-                    UtaruInputField(value = ntfyToken, onValueChange = { ntfyToken = it }, placeholder = if (current.ntfyHasToken) t(601) else "Token", visualTransformation = PasswordVisualTransformation())
-                }
-                if (ntfyAuth == "basic") {
-                    UtaruInputField(value = ntfyUser, onValueChange = { ntfyUser = it }, placeholder = t(581))
-                    UtaruInputField(value = ntfyPass, onValueChange = { ntfyPass = it }, placeholder = if (current.ntfyHasPassword) t(601) else t(583), visualTransformation = PasswordVisualTransformation())
-                }
+    // 7. ntfy config section (exact authKind: none | bearer | basic)
+    if (channel == "ntfy") {
+        UtaruDivider()
+        SettingsRow(t(682)) { UtaruInputField(value = ntfyUrl, onValueChange = { ntfyUrl = it }, placeholder = "https://ntfy.sh") }
+        SettingsRow(t(683)) { UtaruInputField(value = ntfyTopic, onValueChange = { ntfyTopic = it }, placeholder = "utaru-alerts") }
+        val authOptions = listOf("none" to t(685), "bearer" to t(686), "basic" to t(687))
+        SettingsRow(t(684)) {
+            SettingsDropdown(
+                selectedLabel = authOptions.firstOrNull { it.first == ntfyAuth }?.second ?: t(685),
+                options = authOptions,
+                selectedId = ntfyAuth,
+                onSelect = { ntfyAuth = it },
+            )
+        }
+        if (ntfyAuth == "bearer") {
+            SettingsRow(t(686)) {
+                UtaruInputField(
+                    value = ntfyToken,
+                    onValueChange = { ntfyToken = it },
+                    placeholder = if (current.ntfyHasToken) t(601) else "",
+                    visualTransformation = PasswordVisualTransformation(),
+                )
             }
         }
+        if (ntfyAuth == "basic") {
+            SettingsRow(t(581)) { UtaruInputField(value = ntfyUser, onValueChange = { ntfyUser = it }) }
+            SettingsRow(t(583)) {
+                UtaruInputField(
+                    value = ntfyPass,
+                    onValueChange = { ntfyPass = it },
+                    placeholder = if (current.ntfyHasPassword) t(601) else "",
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+            }
+        }
+    }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            UtaruActionButton(accent = true, onClick = {
+    // 8. Footer actions: Test + Save
+    UtaruDivider()
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtaruActionButton(
+            onClick = {
+                scope.launch {
+                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications/test", tok, JSONObject().put("language", lang)) }
+                    if (r != null) repo.setNotice(t(353))
+                }
+            },
+            modifier = Modifier.weight(1f),
+        ) { Text(t(688), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+
+        UtaruActionButton(
+            accent = true,
+            onClick = {
                 val proxyObj = JSONObject()
                 proxyAlerts.forEach { (k, v) -> proxyObj.put(k, v) }
                 val body = JSONObject()
@@ -774,7 +1372,6 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
                 }
                 if (channel == "ntfy") {
                     val nf = JSONObject().put("url", ntfyUrl.trim()).put("topic", ntfyTopic.trim()).put("authKind", ntfyAuth)
-                    // Only send token/password when user typed a new value — never overwrite saved secrets with ""!
                     if (ntfyToken.isNotBlank()) nf.put("token", ntfyToken.trim())
                     if (ntfyUser.isNotBlank()) nf.put("username", ntfyUser.trim())
                     if (ntfyPass.isNotBlank()) nf.put("password", ntfyPass)
@@ -784,17 +1381,11 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
                     val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, body) }
                     if (r != null) {
                         applyLoaded(JsonParsers.parseNotifications(r))
-                        repo.setNotice(t(1371))
+                        repo.setNotice(t(689))
                     }
                 }
-            }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
-
-            UtaruActionButton(onClick = {
-                scope.launch {
-                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications/test", tok, JSONObject().put("language", lang)) }
-                    if (r != null) repo.setNotice(t(353))
-                }
-            }) { Text(t(2037), style = MaterialTheme.typography.bodySmall) }
-        }
+            },
+            modifier = Modifier.weight(1f),
+        ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
     }
 }

@@ -54,8 +54,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -1209,15 +1209,15 @@ fun ChatScreen(
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(p.buttons)
                                             .border(1.dp, p.border, RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text(att.name, style = MaterialTheme.typography.labelSmall, color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                                        Text(att.name, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
                                         if (att.kind in setOf("pdf", "audio", "video", "file")) {
                                             Text(
                                                 text = att.range?.takeIf { it.isNotBlank() } ?: t(1312),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                                 color = p.link,
                                                 modifier = Modifier.clickable {
                                                     rangeEditIdx = idx
@@ -1229,7 +1229,7 @@ fun ChatScreen(
                                             Icons.Rounded.Close,
                                             t(27),
                                             tint = p.error,
-                                            modifier = Modifier.size(14.dp).clickable { attachments.removeAt(idx) },
+                                            modifier = Modifier.size(16.dp).clickable { attachments.removeAt(idx) },
                                         )
                                     }
                                 }
@@ -1240,17 +1240,17 @@ fun ChatScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(p.link.copy(alpha = 0.12f))
                                             .border(1.dp, p.link.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Extension, null, tint = p.link, modifier = Modifier.size(12.dp))
-                                        Text(label, style = MaterialTheme.typography.labelSmall, color = p.inputInk.fg)
+                                        Icon(Icons.Rounded.Extension, null, tint = p.link, modifier = Modifier.size(15.dp))
+                                        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.inputInk.fg)
                                         Icon(
                                             Icons.Rounded.Close,
                                             t(27),
                                             tint = p.inputInk.muted,
-                                            modifier = Modifier.size(13.dp).clickable { selectedSkills.removeAt(idx) },
+                                            modifier = Modifier.size(16.dp).clickable { selectedSkills.removeAt(idx) },
                                         )
                                     }
                                 }
@@ -1258,11 +1258,16 @@ fun ChatScreen(
                         }
 
                         // Text input area (#web-chat-input, JetBrains Mono)
+                        val composerTextSize = (state.chatFontSize + 2).coerceAtLeast(15).sp
+                        val composerTextStyle = chatTypo.body.copy(
+                            fontSize = composerTextSize,
+                            lineHeight = (composerTextSize.value * 1.42f).sp,
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp, max = 160.dp)
-                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+                                .heightIn(min = 52.dp, max = 168.dp)
+                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
                         ) {
                             if (draft.isEmpty()) {
                                 Text(
@@ -1271,7 +1276,7 @@ fun ChatScreen(
                                         transcribing -> t(1280)
                                         else -> t(307)
                                     },
-                                    style = chatTypo.body,
+                                    style = composerTextStyle,
                                     color = p.inputInk.muted,
                                 )
                             }
@@ -1281,41 +1286,38 @@ fun ChatScreen(
                                     draft = it
                                     if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, it)
                                 },
-                                textStyle = chatTypo.body.copy(color = p.inputInk.fg),
+                                textStyle = composerTextStyle.copy(color = p.inputInk.fg),
                                 cursorBrush = SolidColor(p.inputInk.fg),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
-                        // #web-chat-toolbar: [+ ▾] [Clock] [Queue?] ... [ModeShield] [Model · Effort] [Send/Mic]
+                        // #web-chat-toolbar: [+] [Clock] [Queue?] ... [ModeShield] [Model · Effort] [Send/Mic]
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            // [+ ▾]
+                            // [+] (clean plus button without dropdown caret)
                             Box {
-                                Row(
+                                Box(
                                     modifier = Modifier
-                                        .height(28.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { showAddMenu = true }
-                                        .padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showAddMenu = true },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.inputInk.fg)
-                                    Text("▾", fontSize = 10.sp, color = p.inputInk.muted)
+                                    Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(24.dp))
                                 }
                                 DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }, modifier = Modifier.background(p.submenu)) {
                                     DropdownMenuItem(
-                                        text = { Text(t(743), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                        leadingIcon = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(16.dp)) },
+                                        text = { Text(t(743), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                        leadingIcon = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
                                         onClick = { showAddMenu = false; filePicker.launch(arrayOf("*/*")) },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(t(744), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                        leadingIcon = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(16.dp)) },
+                                        text = { Text(t(744), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
+                                        leadingIcon = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             showAddMenu = false
                                             scope.launch {
@@ -1333,7 +1335,7 @@ fun ChatScreen(
                                 val schedMissed = state.chatScheduledMissed
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .clickable {
                                             scope.launch {
@@ -1350,20 +1352,20 @@ fun ChatScreen(
                                     if (schedMissed > 0 || schedPending > 0) {
                                         Box(
                                             modifier = Modifier
-                                                .size(20.dp)
+                                                .size(24.dp)
                                                 .clip(CircleShape)
-                                                .border(1.5.dp, if (schedMissed > 0) p.error else p.inputInk.fg, CircleShape),
+                                                .border(1.7.dp, if (schedMissed > 0) p.error else p.inputInk.fg, CircleShape),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = if (schedMissed > 0) "!" else "$schedPending",
-                                                fontSize = 9.5.sp,
+                                                fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = if (schedMissed > 0) p.error else p.inputInk.fg,
                                             )
                                         }
                                     } else {
-                                        Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size(22.dp))
                                     }
                                 }
                             }
@@ -1375,8 +1377,8 @@ fun ChatScreen(
                             if (isBusy && hasPayload) {
                                 UtaruActionButton(
                                     onClick = { submitComposer(queue = true) },
-                                    padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                                ) { Text(t(1304), style = MaterialTheme.typography.labelSmall) }
+                                    padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) { Text(t(1304), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)) }
                             }
 
                             // Mode shield (#web-chat-mode)
@@ -1384,22 +1386,22 @@ fun ChatScreen(
                                 Box {
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
+                                            .size(36.dp)
                                             .clip(CircleShape)
                                             .clickable { showModeMenu = true },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = 18.dp)
+                                        UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = 23.dp)
                                     }
                                     DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }, modifier = Modifier.background(p.submenu)) {
                                         settings?.modes.orEmpty().forEach { opt ->
                                             val cur = opt.id == settings?.modeCurrent
                                             DropdownMenuItem(
-                                                leadingIcon = { UtaruModeShield(modeId = opt.id, surfaceColor = p.submenu, size = 15.dp) },
+                                                leadingIcon = { UtaruModeShield(modeId = opt.id, surfaceColor = p.submenu, size = 18.dp) },
                                                 text = {
                                                     Text(
                                                         opt.label,
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
                                                         color = if (cur) p.selectedInk.fg else p.submenuInk.fg,
                                                     )
                                                 },
@@ -1428,27 +1430,27 @@ fun ChatScreen(
                                 Box {
                                     Text(
                                         text = buttonLabel,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
                                         color = p.inputInk.fg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
-                                            .widthIn(max = 170.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .widthIn(max = 200.dp)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable { modelSubmenu = "root"; showModelMenu = true }
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                                            .padding(horizontal = 8.dp, vertical = 7.dp),
                                     )
                                     DropdownMenu(expanded = showModelMenu, onDismissRequest = { showModelMenu = false }, modifier = Modifier.background(p.submenu)) {
                                         when (modelSubmenu) {
                                             "effort" -> {
                                                 DropdownMenuItem(
-                                                    text = { Text("← ${t(309)}", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.muted) },
+                                                    text = { Text("← ${t(309)}", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.muted) },
                                                     onClick = { modelSubmenu = "root" },
                                                 )
                                                 allowedEfforts.forEach { opt ->
                                                     val cur = opt.id == settings?.effortCurrent
                                                     DropdownMenuItem(
-                                                        text = { Text((if (cur) "✓ " else "") + t.localizeEffort(opt.id), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                        text = { Text((if (cur) "✓ " else "") + t.localizeEffort(opt.id), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
                                                         onClick = {
                                                             showModelMenu = false
                                                             scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "effort").put("value", opt.id)) }
@@ -1458,13 +1460,13 @@ fun ChatScreen(
                                             }
                                             "summary" -> {
                                                 DropdownMenuItem(
-                                                    text = { Text("← ${t(1220)}", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.muted) },
+                                                    text = { Text("← ${t(1220)}", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.muted) },
                                                     onClick = { modelSubmenu = "root" },
                                                 )
                                                 settings?.summaries.orEmpty().forEach { opt ->
                                                     val cur = opt.id == settings?.summaryCurrent
                                                     DropdownMenuItem(
-                                                        text = { Text((if (cur) "✓ " else "") + t.localizeSummary(opt.id), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                        text = { Text((if (cur) "✓ " else "") + t.localizeSummary(opt.id), style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
                                                         onClick = {
                                                             showModelMenu = false
                                                             scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "summary").put("value", opt.id)) }
@@ -1479,7 +1481,7 @@ fun ChatScreen(
                                                         text = {
                                                             Text(
                                                                 (if (cur) "✓ " else "") + ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
-                                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
+                                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal),
                                                                 color = p.submenuInk.fg,
                                                             )
                                                         },
@@ -1492,20 +1494,20 @@ fun ChatScreen(
                                                 if (allowedEfforts.isNotEmpty()) {
                                                     UtaruDivider()
                                                     DropdownMenuItem(
-                                                        text = { Text("${t(309)}: ${t.localizeEffort(settings?.effortCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                        text = { Text("${t(309)}: ${t.localizeEffort(settings?.effortCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
                                                         onClick = { modelSubmenu = "effort" },
                                                     )
                                                 }
                                                 if (!settings?.summaries.isNullOrEmpty()) {
                                                     DropdownMenuItem(
-                                                        text = { Text("${t(1220)}: ${t.localizeSummary(settings?.summaryCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                        text = { Text("${t(1220)}: ${t.localizeSummary(settings?.summaryCurrent.orEmpty())} ▸", style = MaterialTheme.typography.bodyMedium, color = p.submenuInk.fg) },
                                                         onClick = { modelSubmenu = "summary" },
                                                     )
                                                 }
                                                 if (profileObj?.provider == "antigravity" && !active.isDemo) {
                                                     UtaruDivider()
                                                     DropdownMenuItem(
-                                                        text = { Text(t(1273), style = MaterialTheme.typography.bodySmall, color = p.link) },
+                                                        text = { Text(t(1273), style = MaterialTheme.typography.bodyMedium, color = p.link) },
                                                         onClick = { showModelMenu = false; onOpenOrchestrator(profileObj.id) },
                                                     )
                                                 }
@@ -1515,7 +1517,7 @@ fun ChatScreen(
                                 }
                             }
 
-                            // Circular 32dp Send / Pulsing Mic button (recording checked FIRST!)
+                            // Circular 38dp Send (Up Arrow) / Pulsing Mic button
                             val voiceAvailable = state.voiceConfig.engine == "custom" && state.voiceConfig.url.isNotBlank()
                             val pulseAlpha = if (recording) {
                                 val tr = rememberInfiniteTransition(label = "voicePulse")
@@ -1528,7 +1530,7 @@ fun ChatScreen(
                             } else 1f
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(38.dp)
                                     .alpha(pulseAlpha)
                                     .clip(CircleShape)
                                     .background(
@@ -1555,10 +1557,10 @@ fun ChatScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
-                                    transcribing -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = p.accentInk.fg)
-                                    recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(17.dp))
-                                    hasPayload || !voiceAvailable -> Icon(Icons.AutoMirrored.Rounded.Send, t(312), tint = p.accentInk.fg, modifier = Modifier.size(16.dp))
-                                    else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(16.dp))
+                                    transcribing -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.accentInk.fg)
+                                    recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(21.dp))
+                                    hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(22.dp))
+                                    else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
@@ -1870,7 +1872,7 @@ fun SplitChatPane(
             UtaruInputField(value = draft, onValueChange = { draft = it }, placeholder = t(307), singleLine = false, maxLines = 4, modifier = Modifier.weight(1f))
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(p.accent)
                     .clickable(enabled = draft.isNotBlank()) {
@@ -1879,7 +1881,7 @@ fun SplitChatPane(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, t(312), tint = p.accentInk.fg, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(20.dp))
             }
         }
     }

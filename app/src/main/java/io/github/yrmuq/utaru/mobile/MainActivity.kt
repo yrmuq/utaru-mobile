@@ -14,14 +14,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -47,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -299,8 +293,9 @@ private fun UtaruWorkspaceShell(
         val containerWidth = maxWidth
         val wide = containerWidth >= 840.dp
         val maxWidthPx = with(density) { containerWidth.toPx() }
-        // On phone start with drawer open when no active chat; on wide start open
-        var sidebarOpen by remember(wide) { mutableStateOf(wide || state.activeChat == null) }
+        // On phone, sidebar is the primary full-screen home view; on wide, shown alongside workspace
+        var sidebarOpen by remember(wide) { mutableStateOf(true) }
+        val hasOpenWorkspace = workspaceView != WorkspaceView.CHAT || state.activeChat != null
 
         // React to notification deep-links
         LaunchedEffect(state.pendingOpenChatSignal) {
@@ -319,8 +314,9 @@ private fun UtaruWorkspaceShell(
             }
         }
 
-        BackHandler(enabled = !wide && sidebarOpen && state.activeChat != null) {
-            sidebarOpen = false
+        // On phone, Back from chat/bot/GitHub returns to the primary full-screen sidebar
+        BackHandler(enabled = !wide && !sidebarOpen) {
+            sidebarOpen = true
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -328,7 +324,15 @@ private fun UtaruWorkspaceShell(
                 state = state,
                 repo = repo,
                 sidebarOpen = sidebarOpen,
-                onToggleSidebar = { sidebarOpen = !sidebarOpen },
+                onToggleSidebar = {
+                    if (wide) {
+                        sidebarOpen = !sidebarOpen
+                    } else if (sidebarOpen) {
+                        if (hasOpenWorkspace) sidebarOpen = false
+                    } else {
+                        sidebarOpen = true
+                    }
+                },
                 onBrandDevTap = { devUnlocked = !devUnlocked },
             )
 
@@ -491,40 +495,11 @@ private fun UtaruWorkspaceShell(
                         mainWorkspaceNode(Modifier.weight(1f).fillMaxHeight())
                     }
                 } else {
-                    // Phone: Main workspace underneath + slide-over #sidebar drawer with #sidebar-backdrop!
-                    mainWorkspaceNode(Modifier.fillMaxSize())
-
-                    androidx.compose.animation.AnimatedVisibility(visible = sidebarOpen, enter = fadeIn(), exit = fadeOut()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0x78090A0D))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { sidebarOpen = false },
-                        )
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = sidebarOpen,
-                        enter = slideInHorizontally { -it },
-                        exit = slideOutHorizontally { -it },
-                    ) {
-                        val drawerWidth = (containerWidth * 0.86f).coerceIn(260.dp, 360.dp)
-                        Row(
-                            modifier = Modifier
-                                .width(drawerWidth)
-                                .fillMaxHeight()
-                                .pointerInput(Unit) {
-                                    detectHorizontalDragGestures { _, dragAmount ->
-                                        if (dragAmount < -24f) sidebarOpen = false
-                                    }
-                                },
-                        ) {
-                            sidebarNode(Modifier.weight(1f))
-                            Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(p.border))
-                        }
+                    // Phone: Sidebar is the primary full-screen home view; opening a chat/bot/repo swaps to full-screen workspace
+                    if (sidebarOpen) {
+                        sidebarNode(Modifier.fillMaxSize())
+                    } else {
+                        mainWorkspaceNode(Modifier.fillMaxSize())
                     }
                 }
 

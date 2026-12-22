@@ -26,8 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -398,7 +398,7 @@ fun BotChatWorkspace(
                     )
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(if (composerText.isNotBlank()) p.accent else p.accent.copy(alpha = 0.45f))
                             .clickable(enabled = composerText.isNotBlank()) {
@@ -413,7 +413,7 @@ fun BotChatWorkspace(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, t(913), tint = p.accentInk.fg, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.ArrowUpward, t(913), tint = p.accentInk.fg, modifier = Modifier.size(22.dp))
                     }
                 }
             }
