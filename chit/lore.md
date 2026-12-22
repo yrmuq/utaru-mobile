@@ -7,3 +7,4 @@
 - Keep local file download URLs encoded per path segment while preserving `/` separators under `/api/v1/files/{root}/{path}` and `/api/v1/assets/{root}/{path}`.
 - Sign dev APKs (`io.github.yrmuq.utaru.mobile.dev`) only in the dedicated signing job using `UTARU_ANDROID_DEV_KEYSTORE` and `UTARU_ANDROID_DEV_PASSWORD`, and verify the exact SHA-256 certificate digest before publishing.
 - Expose full owner functionality (chat, bots, integrations, Vault, proxy, skills, plugins, policies, security journal, accounts, recovery, appearance, notifications) directly in the mobile client without requiring a separate web admin UI.
+- Disable Firebase auto-initialization in the manifest and initialize the default `FirebaseApp` only when the server's notification channel is `firebase` and `FCM_CONFIG_FILE` is configured, selecting `devAppId` on `dev` builds and `appId` on release builds.

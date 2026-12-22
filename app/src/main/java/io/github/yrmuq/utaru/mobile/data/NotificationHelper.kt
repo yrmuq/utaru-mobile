@@ -11,6 +11,7 @@ import androidx.core.content.edit
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
+import io.github.yrmuq.utaru.mobile.BuildConfig
 import io.github.yrmuq.utaru.mobile.MainActivity
 import io.github.yrmuq.utaru.mobile.R
 import kotlinx.coroutines.CoroutineScope
@@ -70,36 +71,50 @@ object NotificationHelper {
     fun cachedFcmToken(context: Context): String? =
         context.getSharedPreferences("utaru_fcm", Context.MODE_PRIVATE).getString("token", null)
 
+    fun selectFirebaseAppId(appId: String, devAppId: String, buildType: String = BuildConfig.BUILD_TYPE): String =
+        devAppId.trim().takeIf { it.isNotEmpty() && buildType == "dev" } ?: appId.trim()
+
     suspend fun initFirebaseIfConfigured(context: Context, repo: UtaruRepository) {
         val status = repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) } ?: return
         val n = status.second
-        if (!n.firebaseConfigured || n.firebaseAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
-        val signature = "${n.firebaseProjectId}|${n.firebaseAppId}|${n.firebaseApiKey}|${n.firebaseSenderId}"
-        runCatching {
-            val existing = FirebaseApp.getApps(context).firstOrNull { it.name == "utaru_dynamic" }
-            if (existing != null && lastFirebaseSignature.isNotEmpty() && lastFirebaseSignature != signature) {
-                existing.delete()
-            }
-            val app = FirebaseApp.getApps(context).firstOrNull { it.name == "utaru_dynamic" }
-                ?: FirebaseApp.initializeApp(
-                    context,
-                    FirebaseOptions.Builder()
-                        .setProjectId(n.firebaseProjectId)
-                        .setApplicationId(n.firebaseAppId)
-                        .setApiKey(n.firebaseApiKey)
-                        .setGcmSenderId(n.firebaseSenderId)
-                        .build(),
-                    "utaru_dynamic",
-                )
-            lastFirebaseSignature = signature
-            app.get(FirebaseMessaging::class.java).token.addOnSuccessListener { token ->
-                cacheFcmToken(context, token)
-                notifScope.launch {
-                    repo.runAuthed { base, authTok ->
-                        repo.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
-                    }
+        val targetAppId = selectFirebaseAppId(n.firebaseAppId, n.firebaseDevAppId)
+        if (n.channel != "firebase" || !n.firebaseConfigured || targetAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
+        val signature = "${n.firebaseProjectId}|$targetAppId|${n.firebaseApiKey}|${n.firebaseSenderId}"
+        try {
+            val options = FirebaseOptions.Builder()
+                .setProjectId(n.firebaseProjectId)
+                .setApplicationId(targetAppId)
+                .setApiKey(n.firebaseApiKey)
+                .setGcmSenderId(n.firebaseSenderId)
+                .build()
+            val existingDefault = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+            val app = when {
+                existingDefault == null -> FirebaseApp.initializeApp(context.applicationContext, options)
+                lastFirebaseSignature == signature &&
+                    existingDefault.options.projectId == n.firebaseProjectId &&
+                    existingDefault.options.applicationId == targetAppId &&
+                    existingDefault.options.apiKey == n.firebaseApiKey &&
+                    existingDefault.options.gcmSenderId == n.firebaseSenderId -> existingDefault
+                else -> {
+                    existingDefault.delete()
+                    FirebaseApp.initializeApp(context.applicationContext, options)
                 }
             }
+            lastFirebaseSignature = signature
+            app.get(FirebaseMessaging::class.java).token
+                .addOnSuccessListener { token ->
+                    cacheFcmToken(context, token)
+                    notifScope.launch {
+                        repo.runAuthed { base, authTok ->
+                            repo.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
+                        }
+                    }
+                }
+                .addOnFailureListener { err ->
+                    repo.setError("UTM-016: ${err.message ?: "Firebase registration failed"}")
+                }
+        } catch (err: Throwable) {
+            repo.setError("UTM-016: ${err.message ?: "Firebase initialization failed"}")
         }
     }
 }

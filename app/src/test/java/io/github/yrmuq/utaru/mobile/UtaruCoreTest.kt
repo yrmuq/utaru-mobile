@@ -3,6 +3,7 @@ package io.github.yrmuq.utaru.mobile
 import io.github.yrmuq.utaru.mobile.data.ChatPhase
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
+import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 import io.github.yrmuq.utaru.mobile.ui.DevMetrics
@@ -160,12 +161,34 @@ class UtaruCoreTest {
         val notif = JsonParsers.parseNotifications(
             JSONObject()
                 .put("enabled", true)
-                .put("channel", "ntfy")
+                .put("channel", "firebase")
                 .put("proxy", JSONObject().put("lost", true))
+                .put(
+                    "firebase",
+                    JSONObject()
+                        .put("configured", true)
+                        .put("hasServiceAccount", true)
+                        .put("serviceAccountEmail", "fcm@demo.iam.gserviceaccount.com")
+                        .put(
+                            "client",
+                            JSONObject()
+                                .put("projectId", "demo")
+                                .put("appId", "1:123:android:release")
+                                .put("devAppId", "1:123:android:dev")
+                                .put("apiKey", "AIzaTest")
+                                .put("messagingSenderId", "123"),
+                        ),
+                )
                 .put("ntfy", JSONObject().put("configured", true).put("url", "https://ntfy.sh").put("topic", "t").put("hasToken", true)),
         )
         assertTrue(notif.ntfyHasToken)
         assertEquals(true, notif.proxy["lost"])
+        assertTrue(notif.firebaseConfigured)
+        assertEquals("1:123:android:release", notif.firebaseAppId)
+        assertEquals("1:123:android:dev", notif.firebaseDevAppId)
+        assertEquals("1:123:android:dev", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, notif.firebaseDevAppId, "dev"))
+        assertEquals("1:123:android:release", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, notif.firebaseDevAppId, "release"))
+        assertEquals("1:123:android:release", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, "", "dev"))
     }
 
     @Test

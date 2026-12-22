@@ -3,8 +3,6 @@ package io.github.yrmuq.utaru.mobile.ui
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,7 +14,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,6 +96,7 @@ import io.github.yrmuq.utaru.mobile.data.AuthStatus
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
+import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1715,14 +1713,6 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
     var weeklyMin by remember { mutableStateOf("0") }
     val proxyAlerts = remember { mutableStateMapOf<String, Boolean>() }
 
-    // Firebase fields
-    var fbSaJson by remember { mutableStateOf("") }
-    var fbGsJson by remember { mutableStateOf("") }
-    var fbProj by remember { mutableStateOf("") }
-    var fbApp by remember { mutableStateOf("") }
-    var fbKey by remember { mutableStateOf("") }
-    var fbSender by remember { mutableStateOf("") }
-
     // ntfy fields (never pre-filled with redacted secrets; blank = keep existing!)
     var ntfyUrl by remember { mutableStateOf("") }
     var ntfyTopic by remember { mutableStateOf("") }
@@ -1736,32 +1726,18 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
         enabled = n.enabled; onlyAway = n.onlyWhenAway; channel = n.channel; detail = n.detailLevel; lang = n.language
         weeklyReset = n.weeklyReset; fiveReset = n.fiveHourReset; weeklyMin = n.weeklyMinimum.toString()
         proxyAlerts.clear(); proxyAlerts.putAll(n.proxy)
-        fbProj = n.firebaseProjectId; fbApp = n.firebaseAppId; fbKey = n.firebaseApiKey; fbSender = n.firebaseSenderId
         ntfyUrl = n.ntfyUrl.ifBlank { "https://ntfy.sh" }
         ntfyTopic = n.ntfyTopic
         // Server uses "none" | "bearer" | "basic"
         ntfyAuth = if (n.ntfyAuthKind == "token") "bearer" else n.ntfyAuthKind.ifBlank { "none" }
         ntfyUser = n.ntfyUsername
-        ntfyToken = ""; ntfyPass = ""; fbSaJson = ""; fbGsJson = ""
+        ntfyToken = ""; ntfyPass = ""
     }
 
     LaunchedEffect(Unit) {
         repo.runAuthed { b, tok -> repo.api.notifications(b, tok) }?.let(::applyLoaded)
         repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, JSONObject()) }?.let { pol ->
             policyNotify = pol.optBoolean("notify", true)
-        }
-    }
-
-    val saPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            fbSaJson = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty() }
-        }
-    }
-    val gsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            fbGsJson = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty() }
         }
     }
 
@@ -1832,35 +1808,21 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
         )
     }
 
-    // 6. Firebase config section
+    // 6. Firebase status section (configured on server via FCM_CONFIG_FILE)
     if (channel == "firebase") {
         UtaruDivider()
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(t(674), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-            if (current.firebaseServiceAccountEmail.isNotBlank()) {
-                Text(current.firebaseServiceAccountEmail, style = UtaruMonoStyle.copy(fontSize = 10.5.sp), color = p.success, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        Text(t(1400), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
+        if (current.firebaseConfigured) {
+            Text(
+                t(1401, "email" to current.firebaseServiceAccountEmail),
+                style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                color = p.success,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(t(1402), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
         }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            UtaruActionButton(onClick = { saPicker.launch(arrayOf("application/json", "*/*")) }) { Text("JSON", style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { gsPicker.launch(arrayOf("application/json", "*/*")) }) { Text(t(675), style = MaterialTheme.typography.labelSmall) }
-            if (current.firebaseHasServiceAccount) {
-                UtaruActionButton(danger = true, onClick = {
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, JSONObject().put("firebase", JSONObject().put("clearServiceAccount", true))) }
-                        if (r != null) applyLoaded(JsonParsers.parseNotifications(r))
-                    }
-                }) { Text(t(680), style = MaterialTheme.typography.labelSmall) }
-            }
-        }
-        SettingsRow(t(676)) { UtaruInputField(value = fbProj, onValueChange = { fbProj = it }) }
-        SettingsRow(t(677)) { UtaruInputField(value = fbApp, onValueChange = { fbApp = it }) }
-        SettingsRow(t(678)) { UtaruInputField(value = fbKey, onValueChange = { fbKey = it }) }
-        SettingsRow(t(679)) { UtaruInputField(value = fbSender, onValueChange = { fbSender = it }) }
     }
 
     // 7. ntfy config section (exact authKind: none | bearer | basic)
@@ -1928,15 +1890,6 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
                     .put("fiveHourReset", fiveReset)
                     .put("weeklyMinimum", (weeklyMin.toIntOrNull() ?: 0).coerceIn(0, 100))
                     .put("proxy", proxyObj)
-                if (channel == "firebase") {
-                    val fb = JSONObject().put(
-                        "client",
-                        JSONObject().put("projectId", fbProj.trim()).put("appId", fbApp.trim()).put("apiKey", fbKey.trim()).put("messagingSenderId", fbSender.trim()),
-                    )
-                    if (fbSaJson.isNotBlank()) fb.put("serviceAccountJson", fbSaJson)
-                    if (fbGsJson.isNotBlank()) fb.put("googleServicesJson", fbGsJson)
-                    body.put("firebase", fb)
-                }
                 if (channel == "ntfy") {
                     val nf = JSONObject().put("url", ntfyUrl.trim()).put("topic", ntfyTopic.trim()).put("authKind", ntfyAuth)
                     if (ntfyToken.isNotBlank()) nf.put("token", ntfyToken.trim())
@@ -1947,7 +1900,11 @@ private fun SettingsNotificationsTab(repo: UtaruRepository) {
                 scope.launch {
                     val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, body) }
                     if (r != null) {
-                        applyLoaded(JsonParsers.parseNotifications(r))
+                        val saved = JsonParsers.parseNotifications(r)
+                        applyLoaded(saved)
+                        if (saved.channel == "firebase" && saved.firebaseConfigured) {
+                            NotificationHelper.initFirebaseIfConfigured(context, repo)
+                        }
                         repo.setNotice(t(689))
                     }
                 }
