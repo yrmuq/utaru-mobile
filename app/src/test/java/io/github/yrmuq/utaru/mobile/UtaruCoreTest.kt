@@ -4,6 +4,9 @@ import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
+import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
+import io.github.yrmuq.utaru.mobile.data.SelectOption
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -28,8 +31,8 @@ class UtaruCoreTest {
     }
 
     @Test
-    fun fileUrlEncodesSegmentsAndPreservesSlashes() {
-        val url = UtaruUrls.fileUrl("https://utaru.example.com", "/shared/public/отчет 2026/result.zip")
+    fun fileUrlEncodesSegmentsAndPreservesSlashesAndStripsSandbox() {
+        val url = UtaruUrls.fileUrl("https://utaru.example.com", "sandbox:/shared/public/отчет 2026/result.zip")
         assertNotNull(url)
         assertTrue(url!!.startsWith("https://utaru.example.com/api/v1/files/shared/public/"))
         assertTrue(url.contains("%202026/result.zip"))
@@ -38,62 +41,128 @@ class UtaruCoreTest {
     }
 
     @Test
-    fun i18nParsesBomCommentsAndFallback() {
-        val raw = "\uFEFF; comment\n1 = Utaru = Utaru\n2 = Hello {name} = Привет, {name}\n"
+    fun i18nParsesBomCommentsEqualsAndFallback() {
+        val raw = "\uFEFF; comment\n1 = Utaru = Utaru\n2 = a=b = значение a=b\n3 = Hello {name} = Привет, {name}\n"
         val map = I18n.parseCatalog(raw)
         assertEquals("Utaru", map[1])
-        assertEquals("Привет, {name}", map[2])
+        assertEquals("значение a=b", map[2])
+        assertEquals("Привет, {name}", map[3])
         assertEquals("ru", I18n.resolveLanguage("auto", java.util.Locale.forLanguageTag("ru-RU")))
         assertEquals("en", I18n.resolveLanguage("auto", java.util.Locale.forLanguageTag("de-DE")))
     }
 
     @Test
-    fun jsonParsersHandleCoreV1Payloads() {
-        val auth = JsonParsers.parseAuthStatus(
-            JSONObject().put("authenticated", false).put("setupRequired", true).put("setupCodeRequired", true),
-        )
-        assertTrue(auth.setupRequired)
-        assertTrue(auth.setupCodeRequired)
+    fun iniThemeEngineResolvesBuiltInsCustomFallbacksAndContrast() {
+        val dark = IniThemeEngine.resolvePalette("dark", systemDark = true)
+        assertTrue(dark.isDark)
+        assertEquals("#17191f", IniThemeEngine.toHex(dark.sidebar))
+        assertEquals("#1b242c", IniThemeEngine.toHex(dark.agentMessage))
+        assertTrue(dark.agentBordered)
+        assertTrue(IniThemeEngine.isDarkColor(dark.background))
 
-        val grant = JsonParsers.parseDeviceGrant(
-            JSONObject().put("username", "owner").put(
-                "device",
-                JSONObject()
-                    .put("id", "dev-1")
-                    .put("name", "Pixel")
-                    .put("platform", "android")
-                    .put("token", "utn_abc")
-                    .put("expiresAt", 123456L),
+        val silver = IniThemeEngine.resolvePalette("silver", systemDark = true)
+        assertFalse(silver.isDark)
+        assertTrue(silver.isSilverBuiltIn)
+        assertEquals("#f0f1f4", IniThemeEngine.toHex(silver.background))
+        assertEquals("#e1e4e9", IniThemeEngine.toHex(silver.sidebar))
+
+        val custom = IniThemeEngine.parseIni(
+            raw = "theme = Black\nbackground = #101218\nbuttons = #202430\ninput = #151821\nlink = #88aaff\n",
+            id = "custom:night",
+            name = "Night",
+        )
+        assertFalse(custom.legacy)
+        val resolved = IniThemeEngine.resolvePalette("custom:night", systemDark = false, customThemes = listOf(custom))
+        assertTrue(resolved.isDark)
+        // Menu falls back to buttons, submenu falls back to input, agent_message falls back to background
+        assertEquals("#202430", IniThemeEngine.toHex(resolved.menu))
+        assertEquals("#151821", IniThemeEngine.toHex(resolved.submenu))
+        assertEquals("#101218", IniThemeEngine.toHex(resolved.agentMessage))
+        assertFalse(resolved.agentBordered)
+
+        val legacy = IniThemeEngine.parseIni("panel = #111111\n", id = "custom:old", name = "Old")
+        assertTrue(legacy.legacy)
+    }
+
+    @Test
+    fun modelLabelFormatterFormatsAndSortsConsistently() {
+        assertEquals("Opus 4.6", ModelLabelFormatter.format("claude-opus-4-6"))
+        assertEquals("GPT 5.4", ModelLabelFormatter.format("gpt-5.4"))
+        assertEquals("Pro 2.5", ModelLabelFormatter.format("gemini-2.5-pro"))
+        val sorted = ModelLabelFormatter.sortModels(
+            listOf(
+                SelectOption("gpt-5-mini", "gpt-5-mini"),
+                SelectOption("claude-opus-4-6", "claude-opus-4-6"),
+                SelectOption("gemini-2.5-pro", "gemini-2.5-pro"),
             ),
         )
-        assertEquals("owner", grant.username)
-        assertEquals("utn_abc", grant.token)
+        assertEquals("claude-opus-4-6", sorted[0].id)
+        assertEquals("gemini-2.5-pro", sorted[1].id)
+        assertEquals("gpt-5-mini", sorted[2].id)
+    }
 
-        val changes = JsonParsers.parseChanges(
-            JSONObject().put("cursor", "c-42").put("reset", false).put("domains", JSONArray().put("projects").put("usage")),
+    @Test
+    fun jsonParsersHandleFixedV1Contracts() {
+        val state = JsonParsers.parseState(
+            JSONObject()
+                .put("profiles", JSONArray().put(JSONObject().put("id", "p1").put("label", "Work").put("provider", "codex").put("signedIn", true)))
+                .put("projects", JSONArray())
+                .put("projectLists", JSONArray())
+                .put("sessions", JSONArray())
+                .put("bots", JSONArray().put(JSONObject().put("id", "b1").put("title", "Deployer").put("avatar", 3).put("paused", false)))
+                .put("remotes", JSONObject().put("demo", JSONObject().put("status", "enabled").put("url", "https://r.example")))
+                .put("security", JSONObject().put("unread", 4))
+                .put("preferences", JSONObject().put("showAllChats", true)),
         )
-        assertEquals("c-42", changes.cursor)
-        assertEquals(listOf("projects", "usage"), changes.domains)
-
-        val usage = JsonParsers.parseUsage(
-            JSONObject().put(
-                "windows",
-                JSONArray().put(JSONObject().put("label", "5h").put("remaining", 82).put("resetAt", 999999L)),
-            ).put("availableResets", 2),
-        )
-        assertEquals(1, usage.windows.size)
-        assertEquals(82, usage.windows[0].remaining)
-        assertEquals(2, usage.availableResets)
+        assertEquals("Deployer", state.bots[0].title)
+        assertEquals(3, state.bots[0].avatar)
+        assertEquals("enabled", state.remotes["demo"]?.status)
+        assertEquals(4, state.securityUnread)
 
         val packet = JsonParsers.parseChatPacket(
             JSONObject()
-                .put("full", true)
-                .put("items", JSONArray().put(JSONObject().put("id", "m1").put("role", "assistant").put("text", "OK")))
-                .put("scheduled", JSONObject().put("pending", 3).put("missed", 1)),
+                .put("full", false)
+                .put("items", JSONArray().put(JSONObject().put("id", "m1").put("role", "agent").put("text", "OK")))
+                .put("phase", JSONObject().put("kind", "thinking").put("title", "Thinking…").put("startedAt", 1000L))
+                .put(
+                    "approvals",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("id", "a1")
+                            .put("title", "Confirm")
+                            .put(
+                                "questions",
+                                JSONArray().put(
+                                    JSONObject()
+                                        .put("id", "q1")
+                                        .put("title", "Token")
+                                        .put("text", "Enter secret")
+                                        .put("secret", true)
+                                        .put("options", JSONArray().put(JSONObject().put("label", "Yes").put("description", "Use saved"))),
+                                ),
+                            ),
+                    ),
+                ),
         )
-        assertTrue(packet.full)
-        assertEquals(1, packet.items.size)
-        assertEquals(3, packet.scheduledPending)
-        assertEquals(1, packet.scheduledMissed)
+        assertFalse(packet.full)
+        assertFalse(packet.hasScheduled)
+        assertFalse(packet.hasQueuePaused)
+        assertTrue(packet.hasPhase)
+        assertEquals("thinking", packet.phase?.kind)
+        assertEquals("Thinking…", packet.phase?.title)
+        assertTrue(packet.hasApprovals)
+        assertEquals("Yes", packet.approvals[0].questions[0].options[0].label)
+        assertEquals("Use saved", packet.approvals[0].questions[0].options[0].description)
+        assertTrue(packet.approvals[0].questions[0].secret)
+
+        val notif = JsonParsers.parseNotifications(
+            JSONObject()
+                .put("enabled", true)
+                .put("channel", "ntfy")
+                .put("proxy", JSONObject().put("lost", true))
+                .put("ntfy", JSONObject().put("configured", true).put("url", "https://ntfy.sh").put("topic", "t").put("hasToken", true)),
+        )
+        assertTrue(notif.ntfyHasToken)
+        assertEquals(true, notif.proxy["lost"])
     }
 }
