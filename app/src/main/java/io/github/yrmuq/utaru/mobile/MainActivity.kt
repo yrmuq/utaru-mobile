@@ -111,6 +111,8 @@ class MainActivity : FragmentActivity() {
                 themePreference = state.theme,
                 customThemes = state.appearance.themes,
                 builtInThemes = state.appearance.builtInThemes,
+                syncDeviceTheme = state.syncDeviceTheme,
+                materialYou = state.materialYou,
                 chatFont = state.chatFont,
                 chatFontSizeSp = state.chatFontSize,
                 devMetrics = state.devMetrics,

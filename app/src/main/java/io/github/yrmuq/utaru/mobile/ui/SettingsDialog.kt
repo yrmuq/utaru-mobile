@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -678,12 +679,30 @@ private fun SettingsMainTab(
         }
     }
 
-    // 6. Theme (t(3)): built-in + custom server INI themes in appearance menu
+    // 6. Theme (t(3)): built-in + custom server INI themes + device sync + Material You (Android 12+)
+    val isRu = t.code == "ru"
+    SettingsCheckboxRow(
+        label = if (isRu) "Синхронизировать тему с устройством" else "Sync theme with device",
+        checked = state.syncDeviceTheme,
+        onCheckedChange = { repo.updateSyncDeviceTheme(it) },
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        SettingsCheckboxRow(
+            label = if (isRu) "Material Design (динамическая палитра)" else "Material Design (dynamic palette)",
+            checked = state.materialYou,
+            onCheckedChange = { repo.updateMaterialYou(it) },
+        )
+    }
+
     val builtInThemes = listOf("auto" to t(4), "dark" to t(5), "light" to t(6), "silver" to t(305))
     val customThemes = state.appearance.themes
-    val currentThemeLabel = builtInThemes.firstOrNull { it.first == state.theme }?.second
-        ?: customThemes.firstOrNull { it.id == state.theme }?.name
-        ?: state.theme
+    val currentThemeLabel = if (state.syncDeviceTheme) {
+        t(4)
+    } else {
+        builtInThemes.firstOrNull { it.first == state.theme }?.second
+            ?: customThemes.firstOrNull { it.id == state.theme }?.name
+            ?: state.theme
+    }
     SettingsRow(t(3)) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(

@@ -735,13 +735,6 @@ fun ChatScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    if (settings?.canFork == true) {
-                                        UtaruActionButton(
-                                            enabled = !isBusy,
-                                            onClick = { scope.launch { repo.chatCommand("fork") } },
-                                            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
-                                        ) { Text(t(1225), fontSize = m.chatCapsuleText.sp) }
-                                    }
                                     UtaruIconBtn(onClick = { scope.launch { repo.stopActiveSession() } }, size = capBtn) {
                                         Icon(Icons.Rounded.Close, t(741), tint = p.error, modifier = Modifier.size(m.chatCapsuleIcon.dp))
                                     }
@@ -1861,8 +1854,11 @@ private fun ChatTimelineItem(
     onFork: () -> Unit,
 ) {
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
     val chatTypo = LocalUtaruChatTypography.current
     val context = LocalContext.current
+    val actionBtnSize = (m.uiIconBtnTouch - 4).coerceAtLeast(28).dp
+    val actionIconSize = (m.uiControlIcon - 3).coerceAtLeast(15).dp
     var copied by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -1910,18 +1906,18 @@ private fun ChatTimelineItem(
                     }
                 }
                 Row(
-                    modifier = Modifier.padding(top = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (item.text.isNotEmpty()) {
-                        UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = 24.dp) {
-                            Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(13.dp))
+                        UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = actionBtnSize) {
+                            Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(actionIconSize))
                         }
                     }
                     if (allowEdit) {
-                        UtaruIconBtn(onClick = onEdit, size = 24.dp) {
-                            Icon(Icons.Rounded.Edit, t(749), tint = p.bgInk.muted, modifier = Modifier.size(13.dp))
+                        UtaruIconBtn(onClick = onEdit, size = actionBtnSize) {
+                            Icon(Icons.Rounded.Edit, t(749), tint = p.bgInk.muted, modifier = Modifier.size(actionIconSize))
                         }
                     }
                 }
@@ -1965,13 +1961,13 @@ private fun ChatTimelineItem(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (item.text.isNotEmpty()) {
-                            UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = 24.dp) {
-                                Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(13.dp))
+                            UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = actionBtnSize) {
+                                Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(actionIconSize))
                             }
                         }
                         if (showFork) {
-                            UtaruIconBtn(enabled = isIdle, onClick = onFork, size = 24.dp) {
-                                Icon(Icons.Rounded.ForkRight, t(1226), tint = p.bgInk.muted, modifier = Modifier.size(14.dp))
+                            UtaruIconBtn(enabled = isIdle, onClick = onFork, size = actionBtnSize) {
+                                Icon(Icons.Rounded.ForkRight, t(1226), tint = p.bgInk.muted, modifier = Modifier.size((actionIconSize + 1.dp)))
                             }
                         }
                         if (dur != null) {

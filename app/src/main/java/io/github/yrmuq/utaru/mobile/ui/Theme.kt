@@ -1,6 +1,7 @@
 package io.github.yrmuq.utaru.mobile.ui
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,6 +12,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,6 +27,7 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
@@ -421,6 +425,41 @@ object IniThemeEngine {
         )
     }
 
+    fun fromDynamicColorScheme(scheme: ColorScheme, isDark: Boolean): UtaruPalette = UtaruPalette(
+        id = if (isDark) "material-dark" else "material-light",
+        isDark = isDark,
+        background = scheme.background,
+        header = scheme.surfaceContainer,
+        sidebar = scheme.surfaceContainerLow,
+        windows = scheme.surfaceContainer,
+        status = scheme.surfaceContainerHigh,
+        menu = scheme.surfaceContainerHigh,
+        submenu = scheme.surfaceContainerHighest,
+        buttons = scheme.secondaryContainer,
+        selected = scheme.primaryContainer,
+        lightText = if (isDark) scheme.onSurface else Color(0xFFE6E8F0),
+        darkText = if (!isDark) scheme.onSurface else Color(0xFF1A1C22),
+        lightMuted = if (isDark) scheme.onSurfaceVariant else Color(0xFFA8B0C0),
+        darkMuted = if (!isDark) scheme.onSurfaceVariant else Color(0xFF495162),
+        accent = scheme.primaryContainer,
+        link = scheme.primary,
+        border = scheme.outlineVariant,
+        lightBorder = Color(0xFFD0D5E2),
+        darkBorder = Color(0xFF323846),
+        success = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D),
+        warning = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309),
+        error = scheme.error,
+        agentMessage = scheme.surfaceContainerLow,
+        approval = scheme.surfaceContainerHigh,
+        vaultApproval = scheme.tertiaryContainer,
+        code = scheme.surfaceContainerLowest,
+        input = scheme.surfaceContainerHigh,
+        agentBordered = true,
+        backgroundImageUrl = null,
+        backgroundMode = "stretch",
+        isSilverBuiltIn = false,
+    )
+
     fun toColorScheme(p: UtaruPalette): ColorScheme = if (p.isDark) {
         darkColorScheme(
             primary = p.link,
@@ -554,14 +593,27 @@ fun UtaruTheme(
     themePreference: String,
     customThemes: List<UtaruThemeSpec> = emptyList(),
     builtInThemes: List<UtaruThemeSpec> = emptyList(),
+    syncDeviceTheme: Boolean = false,
+    materialYou: Boolean = false,
     chatFont: String = "JetBrains Mono",
     chatFontSizeSp: Int = 15,
     devMetrics: DevMetrics = DevMetrics.Defaults,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val palette = IniThemeEngine.resolvePalette(themePreference, systemDark, customThemes, builtInThemes)
-    val scheme = IniThemeEngine.toColorScheme(palette)
+    val context = LocalContext.current
+    val effectiveTheme = if (syncDeviceTheme) (if (systemDark) "dark" else "light") else themePreference
+    val basePalette = IniThemeEngine.resolvePalette(effectiveTheme, systemDark, customThemes, builtInThemes)
+    val useDynamic = materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val dynamicScheme = if (useDynamic) {
+        if (basePalette.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else null
+    val palette = if (dynamicScheme != null) {
+        IniThemeEngine.fromDynamicColorScheme(dynamicScheme, basePalette.isDark)
+    } else {
+        basePalette
+    }
+    val scheme = dynamicScheme ?: IniThemeEngine.toColorScheme(palette)
     val effectiveBodySp = if (devMetrics.isModified("chatBodyText")) devMetrics.chatBodyText else chatFontSizeSp
     val chatTypo = UtaruChatTypography(
         fontFamily = UtaruFonts.resolveChatFont(chatFont),

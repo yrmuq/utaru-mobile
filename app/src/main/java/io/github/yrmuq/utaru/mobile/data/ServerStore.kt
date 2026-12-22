@@ -112,6 +112,14 @@ class ServerStore(context: Context) {
         get() = prefs.getString("theme", "dark") ?: "dark"
         set(value) = prefs.edit { putString("theme", value) }
 
+    var syncDeviceTheme: Boolean
+        get() = prefs.getBoolean("sync_device_theme", false)
+        set(value) = prefs.edit { putBoolean("sync_device_theme", value) }
+
+    var materialYou: Boolean
+        get() = prefs.getBoolean("material_you", false)
+        set(value) = prefs.edit { putBoolean("material_you", value) }
+
     var chatFont: String
         get() = prefs.getString("chat_font", "JetBrains Mono") ?: "JetBrains Mono"
         set(value) = prefs.edit { putString("chat_font", value) }

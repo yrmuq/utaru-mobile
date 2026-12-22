@@ -79,6 +79,8 @@ data class AppUiState(
     val sharedDraftFiles: List<AttachmentDraft> = emptyList(),
     val language: String = "auto",
     val theme: String = "dark",
+    val syncDeviceTheme: Boolean = false,
+    val materialYou: Boolean = false,
     val chatFont: String = "JetBrains Mono",
     val chatFontSize: Int = 15,
     val density: String = "compact",
@@ -103,6 +105,8 @@ class UtaruRepository(
             unlocked = !store.biometricLock,
             language = store.language,
             theme = store.theme,
+            syncDeviceTheme = store.syncDeviceTheme,
+            materialYou = store.materialYou,
             chatFont = store.chatFont,
             chatFontSize = store.chatFontSize,
             density = store.chatDensity,
@@ -211,12 +215,23 @@ class UtaruRepository(
 
     fun updateTheme(pref: String, syncServer: Boolean = true) {
         store.theme = pref
-        _ui.update { it.copy(theme = pref) }
+        if (store.syncDeviceTheme) store.syncDeviceTheme = false
+        _ui.update { it.copy(theme = pref, syncDeviceTheme = false) }
         if (syncServer && _ui.value.authenticated) {
             scope.launch {
                 runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatTheme", pref)) }
             }
         }
+    }
+
+    fun updateSyncDeviceTheme(enabled: Boolean) {
+        store.syncDeviceTheme = enabled
+        _ui.update { it.copy(syncDeviceTheme = enabled) }
+    }
+
+    fun updateMaterialYou(enabled: Boolean) {
+        store.materialYou = enabled
+        _ui.update { it.copy(materialYou = enabled) }
     }
 
     fun updateChatFont(font: String) {
