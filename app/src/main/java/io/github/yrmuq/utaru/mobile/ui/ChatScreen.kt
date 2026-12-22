@@ -656,12 +656,12 @@ fun ChatScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Transcript area with floating #active-session-bar capsules on top!
+            // Transcript area
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 52.dp, bottom = 48.dp, start = 9.dp, end = 9.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp, start = 9.dp, end = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -719,7 +719,10 @@ fun ChatScreen(
                                 is TimelineEntry.WorkGroup -> {
                                     // Web collapses active work groups by default unless user toggles them open
                                     val isOpen = expandedGroups[entry.key] ?: false
-                                    val phaseText = if (!entry.cooked) t.localizePhase(state.chatPhase).ifBlank { t(378) } else ""
+                                    val phaseText = if (!entry.cooked) {
+                                        if (state.chatInfo?.status == "waiting") t(1326)
+                                        else t.localizePhase(state.chatPhase).ifBlank { t(378) }
+                                    } else ""
                                     val phaseSec = state.chatPhase?.startedAt?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) }
                                     WorkGroupCard(
                                         group = entry,
@@ -746,68 +749,47 @@ fun ChatScreen(
                     }
                 }
 
-                // Floating slim left capsule: account avatar + project name only (right capsule removed)
-                val capsuleH = (m.chatCapsuleIcon + 20).coerceAtLeast(40).dp
-                Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                // Error banner if present
+                if (!state.error.isNullOrBlank()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(capsuleH + 2.dp),
-                        horizontalArrangement = Arrangement.Start,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .widthIn(max = 830.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(p.status)
+                            .border(1.dp, p.error, RoundedCornerShape(7.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .widthIn(max = 320.dp)
-                                .height(capsuleH)
-                                .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
-                                .background(p.header.copy(alpha = 0.78f))
-                                .padding(start = 12.dp, end = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (profileObj != null) {
-                                UtaruAccountAvatar(profileObj.avatar, profileObj.provider, baseUrl, size = m.chatCapsuleAvatar.dp)
-                            }
-                            Text(
-                                text = active.projectName,
-                                fontSize = m.chatCapsuleText.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = p.headerInk.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (isReadOnly) {
-                                Text(t(31), style = MaterialTheme.typography.labelSmall, color = p.headerInk.muted)
-                            }
-                        }
-                    }
-
-                    // Error banner if present
-                    if (!state.error.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                                .widthIn(max = 830.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(p.status)
-                                .border(1.dp, p.error, RoundedCornerShape(7.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(state.error, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
-                            UtaruIconBtn(onClick = { repo.clearMessages() }, size = 22.dp) {
-                                Icon(Icons.Rounded.Close, t(27), tint = p.error, modifier = Modifier.size(14.dp))
-                            }
+                        Text(state.error, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                        UtaruIconBtn(onClick = { repo.clearMessages() }, size = 22.dp) {
+                            Icon(Icons.Rounded.Close, t(27), tint = p.error, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
 
                 // Transparent floating #web-chat-overlay row over transcript: [status] | [centered ↓ jump] | [amber Stop + timer]
-                val statusNotice = when {
+                // Hide the small floating status pill whenever the active WorkGroup card is visible on screen (single live status like web)
+                val activeWorkGroupKey = remember(timeline) {
+                    timeline.lastOrNull { it is TimelineEntry.WorkGroup && !it.cooked }?.key
+                }
+                val isWorkGroupVisible by remember(activeWorkGroupKey) {
+                    derivedStateOf {
+                        activeWorkGroupKey != null && listState.layoutInfo.visibleItemsInfo.any { it.key == activeWorkGroupKey }
+                    }
+                }
+                val connectionNotice = when {
                     state.chatInfo?.connecting == true -> t(42)
                     state.chatConnection == "reconnecting" -> t(1320)
                     state.offlineMode -> t(1319)
+                    else -> ""
+                }
+                val statusNotice = when {
+                    connectionNotice.isNotBlank() -> connectionNotice
+                    isWorkGroupVisible -> ""
                     state.chatInfo?.status == "waiting" -> t(1326)
                     isBusy -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
                     else -> ""

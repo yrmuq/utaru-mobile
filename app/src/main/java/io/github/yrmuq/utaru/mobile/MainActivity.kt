@@ -313,7 +313,6 @@ private fun UtaruWorkspaceShell(
         val maxWidthPx = with(density) { containerWidth.toPx() }
         // On phone, sidebar is the primary full-screen home view; on wide, shown alongside workspace
         var sidebarOpen by remember(wide) { mutableStateOf(true) }
-        val hasOpenWorkspace = workspaceView != WorkspaceView.CHAT || state.activeChat != null
 
         // React to notification deep-links
         LaunchedEffect(state.pendingOpenChatSignal) {
@@ -344,32 +343,27 @@ private fun UtaruWorkspaceShell(
             sidebarOpen = true
         }
 
-        val focusedQuotaProfileId = if (
-            workspaceView == WorkspaceView.CHAT &&
+        val inOpenChat = workspaceView == WorkspaceView.CHAT &&
             state.activeChat != null &&
-            !state.activeChat.isDemo &&
             (wide || !sidebarOpen)
-        ) {
-            state.activeChat.profileId
-        } else {
-            null
+        val activeChatScope = if (inOpenChat) state.activeChat else null
+        val focusedQuotaProfileId = activeChatScope?.takeIf { !it.isDemo }?.profileId
+        val activeChatProfile = activeChatScope?.let { ac ->
+            state.state.profiles.firstOrNull { it.id == ac.profileId }
         }
+        val activeChatReadOnly = activeChatScope?.let { ac ->
+            val proj = state.state.projects.firstOrNull { it.name == ac.projectName }
+            proj?.profile != null && proj.profile != ac.profileId
+        } == true
 
         Column(modifier = Modifier.fillMaxSize()) {
             UtaruTopBar(
                 state = state,
                 repo = repo,
-                sidebarOpen = sidebarOpen,
                 focusedProfileId = focusedQuotaProfileId,
-                onToggleSidebar = {
-                    if (wide) {
-                        sidebarOpen = !sidebarOpen
-                    } else if (sidebarOpen) {
-                        if (hasOpenWorkspace) sidebarOpen = false
-                    } else {
-                        sidebarOpen = true
-                    }
-                },
+                activeChatProfile = activeChatProfile,
+                activeProjectName = activeChatScope?.projectName,
+                activeChatReadOnly = activeChatReadOnly,
                 onBrandDevTap = { openSettings("dev") },
             )
 

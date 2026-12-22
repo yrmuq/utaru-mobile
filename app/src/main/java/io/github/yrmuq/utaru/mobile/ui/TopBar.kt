@@ -59,7 +59,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Persistent Utaru #topbar (46dp) with sidebar toggle, brand logo (5-tap Dev toggle),
+ * Persistent Utaru #topbar with brand logo (or active chat avatar + project name inside a chat)
  * and horizontally scrollable #usage-strip of per-account quota cards.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -67,9 +67,10 @@ import java.util.UUID
 fun UtaruTopBar(
     state: AppUiState,
     repo: UtaruRepository,
-    sidebarOpen: Boolean,
     focusedProfileId: String? = null,
-    onToggleSidebar: () -> Unit,
+    activeChatProfile: ProfileItem? = null,
+    activeProjectName: String? = null,
+    activeChatReadOnly: Boolean = false,
     onBrandDevTap: () -> Unit = {},
 ) {
     val t = repo.i18n
@@ -100,45 +101,63 @@ fun UtaruTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // #sidebar-toggle-btn
-            Box(
-                modifier = Modifier
-                    .size(width = (m.topBarToggleBtn + 4).dp, height = m.topBarToggleBtn.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (sidebarOpen) p.selected else p.buttons)
-                    .border(1.dp, p.border, RoundedCornerShape(7.dp))
-                    .clickable(onClick = onToggleSidebar),
-                contentAlignment = Alignment.Center,
-            ) {
-                SidebarToggleIcon(color = if (sidebarOpen) p.selectedInk.fg else p.buttonsInk.fg)
-            }
+            val inOpenChat = !activeProjectName.isNullOrBlank()
 
-            // Brand logo + Utaru
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.clickable {
-                    brandTapCount += 1
-                    if (brandTapCount >= 5) {
-                        brandTapCount = 0
-                        onBrandDevTap()
+            if (inOpenChat) {
+                // Active chat identity: account avatar + project name (replaces Utaru logo)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.widthIn(max = 180.dp),
+                ) {
+                    if (activeChatProfile != null) {
+                        UtaruAccountAvatar(
+                            activeChatProfile.avatar,
+                            activeChatProfile.provider,
+                            baseUrl,
+                            size = m.topBarLogo.dp,
+                        )
                     }
-                },
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_utaru_logo),
-                    contentDescription = "Utaru",
-                    modifier = Modifier.size(m.topBarLogo.dp).clip(RoundedCornerShape(6.dp)),
-                )
-                Text(
-                    text = "Utaru",
-                    fontSize = m.topBarBrandText.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = headerInk.fg,
-                )
+                    Text(
+                        text = activeProjectName.orEmpty(),
+                        fontSize = m.topBarBrandText.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = headerInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (activeChatReadOnly) {
+                        Text(t(31), style = MaterialTheme.typography.labelSmall, color = headerInk.muted)
+                    }
+                }
+            } else {
+                // Brand logo + Utaru
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.clickable {
+                        brandTapCount += 1
+                        if (brandTapCount >= 5) {
+                            brandTapCount = 0
+                            onBrandDevTap()
+                        }
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_utaru_logo),
+                        contentDescription = "Utaru",
+                        modifier = Modifier.size(m.topBarLogo.dp).clip(RoundedCornerShape(6.dp)),
+                    )
+                    Text(
+                        text = "Utaru",
+                        fontSize = m.topBarBrandText.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = headerInk.fg,
+                    )
+                }
             }
 
-            // #usage-strip (inside an active chat, show only that chat's account limits)
+            // #usage-strip (inside an active chat, show only that chat's account limits without avatar)
             val signedInProfiles = state.state.profiles.filter {
                 it.signedIn && (focusedProfileId == null || it.id == focusedProfileId)
             }
@@ -159,7 +178,7 @@ fun UtaruTopBar(
                         Row(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .widthIn(min = 156.dp)
+                                .widthIn(min = if (inOpenChat) 124.dp else 156.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(p.header)
                                 .drawBehind {
@@ -192,7 +211,9 @@ fun UtaruTopBar(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = m.topBarQuotaAvatar.dp)
+                                if (!inOpenChat) {
+                                    UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = m.topBarQuotaAvatar.dp)
+                                }
                                 Text(
                                     text = profile.label,
                                     fontSize = m.topBarQuotaName.sp,
