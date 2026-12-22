@@ -9,6 +9,7 @@ import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 import io.github.yrmuq.utaru.mobile.ui.DevMetrics
 import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
 import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
+import io.github.yrmuq.utaru.mobile.ui.preprocessChatMarkdown
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import org.json.JSONArray
 import org.json.JSONObject
@@ -227,5 +228,29 @@ class UtaruCoreTest {
         assertEquals("Координирует субагентов", i18n.localizePhase(ChatPhase(kind = "agents")))
         assertEquals("Модель ещё думает…", i18n.localizePhase(ChatPhase(kind = "silent")))
         assertEquals("Работает", i18n.localizePhase(ChatPhase(kind = "unknown_phase", title = "raw english")))
+    }
+
+    @Test
+    fun preprocessChatMarkdownHandlesRuLetterListsAndBlankLines() {
+        val sample = listOf(
+            "1. Выбери вариант?",
+            "А. ⭐ Первый вариант",
+            "Б. Второй вариант",
+            "",
+            "",
+            "",
+            "А. С. Пушкин писал стихи.",
+            "",
+            "```txt",
+            "А. Внутри кода",
+            "Б. Не трогать",
+            "```",
+        ).joinToString("\n")
+        val out = preprocessChatMarkdown(sample)
+        assertTrue(out.contains("   1. UTARURUMARKERАEND ⭐ Первый вариант"))
+        assertTrue(out.contains("   2. UTARURUMARKERБEND Второй вариант"))
+        assertFalse(out.contains("\n\n\n"))
+        assertTrue(out.contains("\n\nА. С. Пушкин писал стихи."))
+        assertTrue(out.contains("А. Внутри кода\nБ. Не трогать"))
     }
 }

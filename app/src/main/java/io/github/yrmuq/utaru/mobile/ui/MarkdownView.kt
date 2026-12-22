@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
@@ -104,6 +105,184 @@ private val markdownParser: Parser by lazy {
         .build()
 }
 
+private const val RU_ALPHABET = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+private const val RU_MARKER_PREFIX = "UTARURUMARKER"
+private val RU_ITEM_REGEX = Regex("^([ \\t]*)([А-ЯЁ])\\.[ \\t]+(.*)$")
+private val LIST_HEADER_REGEX = Regex("^[ \\t]*(?:\\d+\\.|[-*+])[ \\t]+")
+private val FENCE_OPEN_REGEX = Regex("^[ \\t]*(`{3,}|~{3,})")
+private val FENCE_CLOSE_ONLY_REGEX = Regex("^[ \\t]*[`~]+[ \\t]*$")
+private val INDENTED_CONT_REGEX = Regex("^[ \\t]{2,}\\S")
+private val RU_MARKER_REGEX = Regex("^UTARURUMARKER([А-ЯЁ])END\\s?")
+
+private data class RuRunItem(
+    val indent: String,
+    val letter: Char,
+    var body: String,
+    val blankBefore: Boolean,
+)
+
+private data class ParsedMarkdown(
+    val document: Node,
+    val ruLetterMarkers: Map<Node, String>,
+)
+
+private fun isNextRuLetter(prev: Char, next: Char): Boolean {
+    val i1 = RU_ALPHABET.indexOf(prev)
+    val i2 = RU_ALPHABET.indexOf(next)
+    if (i1 < 0 || i2 <= i1) return false
+    if (i2 == i1 + 1) return true
+    if (prev == 'Е' && next == 'Ж') return true
+    if (prev == 'И' && next == 'К') return true
+    if (prev == 'Щ' && next == 'Э') return true
+    return false
+}
+
+internal fun preprocessChatMarkdown(source: String): String {
+    if (source.isEmpty()) return source
+    val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    val out = ArrayList<String>(lines.size)
+    var fenceChar: Char? = null
+    var fenceLen = 0
+    var blankRun = 0
+    var prevNonBlank = ""
+    var i = 0
+
+    while (i < lines.size) {
+        val line = lines[i]
+        val fenceMatch = FENCE_OPEN_REGEX.find(line)
+        if (fenceMatch != null) {
+            val marker = fenceMatch.groupValues[1]
+            if (fenceChar == null) {
+                fenceChar = marker[0]
+                fenceLen = marker.length
+            } else if (marker[0] == fenceChar && marker.length >= fenceLen && FENCE_CLOSE_ONLY_REGEX.matches(line)) {
+                fenceChar = null
+                fenceLen = 0
+            }
+            blankRun = 0
+            out.add(line)
+            prevNonBlank = line
+            i++
+            continue
+        }
+        if (fenceChar != null) {
+            out.add(line)
+            i++
+            continue
+        }
+        if (line.isBlank()) {
+            blankRun++
+            if (blankRun <= 1) out.add("")
+            i++
+            continue
+        }
+
+        val startMatch = RU_ITEM_REGEX.matchEntire(line)
+        if (startMatch != null) {
+            val startIndent = startMatch.groupValues[1]
+            val startLetter = startMatch.groupValues[2][0]
+            val run = mutableListOf(RuRunItem(startIndent, startLetter, startMatch.groupValues[3], blankBefore = false))
+            var j = i + 1
+            while (j < lines.size) {
+                var look = j
+                var skippedBlank = false
+                while (look < lines.size && lines[look].isBlank()) {
+                    skippedBlank = true
+                    look++
+                }
+                if (look >= lines.size) break
+                val nextLine = lines[look]
+                val nextMatch = RU_ITEM_REGEX.matchEntire(nextLine)
+                if (nextMatch != null && nextMatch.groupValues[1] == startIndent && isNextRuLetter(run.last().letter, nextMatch.groupValues[2][0])) {
+                    run.add(RuRunItem(nextMatch.groupValues[1], nextMatch.groupValues[2][0], nextMatch.groupValues[3], blankBefore = skippedBlank))
+                    j = look + 1
+                    continue
+                }
+                if (!skippedBlank && !FENCE_OPEN_REGEX.containsMatchIn(nextLine) && INDENTED_CONT_REGEX.containsMatchIn(nextLine)) {
+                    run.last().body += "\n" + nextLine.trim()
+                    j = look + 1
+                    continue
+                }
+                break
+            }
+            if (run.size >= 2) {
+                val nestUnderList = LIST_HEADER_REGEX.containsMatchIn(prevNonBlank)
+                val itemIndent = if (nestUnderList) "$startIndent   " else startIndent
+                val contIndent = "$itemIndent   "
+                for (k in run.indices) {
+                    val entry = run[k]
+                    if (k > 0 && entry.blankBefore) out.add("")
+                    val parts = entry.body.split('\n')
+                    out.add("$itemIndent${k + 1}. $RU_MARKER_PREFIX${entry.letter}END ${parts[0]}")
+                    for (pIdx in 1 until parts.size) {
+                        out.add("$contIndent${parts[pIdx]}")
+                    }
+                }
+                blankRun = 0
+                prevNonBlank = lines[j - 1]
+                i = j
+                continue
+            }
+        }
+
+        blankRun = 0
+        out.add(line)
+        prevNonBlank = line
+        i++
+    }
+    return out.joinToString("\n")
+}
+
+private fun firstTextNode(node: Node): Text? {
+    var cur = node.firstChild
+    while (cur != null) {
+        if (cur is Text && !cur.literal.isNullOrEmpty()) return cur
+        val nested = firstTextNode(cur)
+        if (nested != null) return nested
+        cur = cur.next
+    }
+    return null
+}
+
+private fun collectRuLetterLists(parent: Node, markers: MutableMap<Node, String>) {
+    var child = parent.firstChild
+    while (child != null) {
+        if (child is OrderedList) {
+            val matched = mutableListOf<Triple<ListItem, Text, MatchResult>>()
+            var allMatched = true
+            var item = child.firstChild
+            while (item != null) {
+                if (item is ListItem) {
+                    val textNode = firstTextNode(item)
+                    val match = textNode?.literal?.let { RU_MARKER_REGEX.find(it) }
+                    if (textNode == null || match == null) {
+                        allMatched = false
+                        break
+                    }
+                    matched.add(Triple(item, textNode, match))
+                }
+                item = item.next
+            }
+            if (allMatched && matched.size >= 2) {
+                for ((listItem, textNode, match) in matched) {
+                    textNode.literal = textNode.literal.substring(match.value.length)
+                    markers[listItem] = "${match.groupValues[1]}."
+                }
+            }
+        }
+        collectRuLetterLists(child, markers)
+        child = child.next
+    }
+}
+
+private fun parseChatMarkdown(markdown: String): ParsedMarkdown {
+    val prepared = preprocessChatMarkdown(markdown)
+    val doc = markdownParser.parse(prepared)
+    val markers = HashMap<Node, String>()
+    collectRuLetterLists(doc, markers)
+    return ParsedMarkdown(doc, markers)
+}
+
 fun copyTextToClipboard(context: Context, label: String, text: String, copiedToast: String? = null) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -143,15 +322,25 @@ fun MarkdownContent(
     onImageClick: ((String) -> Unit)? = null,
     copiedLabel: String = "Copied",
 ) {
-    val document = remember(markdown) { markdownParser.parse(markdown) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        RenderBlockChildren(document, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
+    val parsed = remember(markdown) { parseChatMarkdown(markdown) }
+    val blankLineGap = remember(baseStyle.lineHeight, baseStyle.fontSize) {
+        val raw = when {
+            !baseStyle.lineHeight.isUnspecified -> baseStyle.lineHeight.value * 0.9f
+            !baseStyle.fontSize.isUnspecified -> baseStyle.fontSize.value * 1.25f
+            else -> 18f
+        }
+        raw.coerceAtLeast(15f).dp
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(blankLineGap)) {
+        RenderBlockChildren(parsed.document, parsed.ruLetterMarkers, blankLineGap, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
     }
 }
 
 @Composable
 private fun RenderBlockChildren(
     parent: Node,
+    ruLetterMarkers: Map<Node, String>,
+    blankLineGap: androidx.compose.ui.unit.Dp,
     textColor: Color,
     baseStyle: TextStyle,
     baseUrl: String?,
@@ -218,14 +407,15 @@ private fun RenderBlockChildren(
                     Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(blankLineGap),
                     ) {
-                        RenderBlockChildren(child, textColor.copy(alpha = 0.85f), baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
+                        RenderBlockChildren(child, ruLetterMarkers, blankLineGap, textColor.copy(alpha = 0.85f), baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                     }
                 }
             }
             is BulletList -> {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val itemGap = if (child.isTight) 4.dp else blankLineGap
+                Column(verticalArrangement = Arrangement.spacedBy(itemGap)) {
                     var item = child.firstChild
                     while (item != null) {
                         if (item is ListItem) {
@@ -247,7 +437,7 @@ private fun RenderBlockChildren(
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    RenderBlockChildren(item, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
+                                    RenderBlockChildren(item, ruLetterMarkers, blankLineGap, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                                 }
                             }
                         }
@@ -256,20 +446,24 @@ private fun RenderBlockChildren(
                 }
             }
             is OrderedList -> {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val isRuList = child.firstChild?.let { ruLetterMarkers.containsKey(it) } == true
+                val itemGap = if (child.isTight) 4.dp else blankLineGap
+                val listModifier = if (isRuList && parent is ListItem) Modifier.padding(start = 6.dp, top = 2.dp) else Modifier
+                Column(modifier = listModifier, verticalArrangement = Arrangement.spacedBy(itemGap)) {
                     var index = child.startNumber
                     var item = child.firstChild
                     while (item != null) {
                         if (item is ListItem) {
+                            val markerText = ruLetterMarkers[item] ?: "$index."
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                 Text(
-                                    "$index.",
+                                    markerText,
                                     style = baseStyle.copy(fontWeight = FontWeight.Medium),
                                     color = textColor.copy(alpha = 0.75f),
                                     modifier = Modifier.padding(end = 7.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    RenderBlockChildren(item, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
+                                    RenderBlockChildren(item, ruLetterMarkers, blankLineGap, textColor, baseStyle, baseUrl, projectName, onLinkClick, onImageClick, copiedLabel)
                                 }
                             }
                             index++

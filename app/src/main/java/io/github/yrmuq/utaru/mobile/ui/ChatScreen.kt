@@ -29,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,22 +98,33 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +132,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -358,7 +371,13 @@ fun ChatScreen(
     val settings = state.chatSettings
 
     // Scoped per active chat so nothing leaks across chats
-    var draft by remember(chatScopeKey) { mutableStateOf("") }
+    var draft by remember(chatScopeKey) { mutableStateOf(TextFieldValue("")) }
+    var savedCursorSelection by remember(chatScopeKey) { mutableStateOf<TextRange?>(null) }
+    var pendingCursorRestore by remember(chatScopeKey) { mutableStateOf(false) }
+    var composerFocused by remember(chatScopeKey) { mutableStateOf(false) }
+    val composerFocusRequester = remember(chatScopeKey) { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val attachments = remember(chatScopeKey) { mutableStateListOf<AttachmentDraft>() }
     val selectedSkills = remember(chatScopeKey) { mutableStateListOf<String>() }
     val expandedGroups = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
@@ -366,9 +385,13 @@ fun ChatScreen(
     var btwCard by remember(chatScopeKey) { mutableStateOf<Triple<String, String?, Boolean>?>(null) } // (question, answerOrError, loading)
     var stepsExpanded by remember(chatScopeKey) { mutableStateOf(false) }
     var initialScrolled by remember(chatScopeKey) { mutableStateOf(false) }
+    var followBottom by remember(chatScopeKey) { mutableStateOf(true) }
     var forceScrollSignal by remember(chatScopeKey) { mutableIntStateOf(0) }
     val seenKeys = remember(chatScopeKey) { mutableSetOf<String>() }
     val animatingKeys = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
+
+    fun clampSelection(range: TextRange, textLength: Int): TextRange =
+        TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
 
     var showAddMenu by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
@@ -422,7 +445,8 @@ fun ChatScreen(
 
     LaunchedEffect(chatScopeKey) {
         if (active != null && !active.isDemo) {
-            draft = repo.loadDraft(active.profileId, active.projectName, active.chatId)
+            val loaded = repo.loadDraft(active.profileId, active.projectName, active.chatId)
+            draft = TextFieldValue(loaded, TextRange(loaded.length))
         }
     }
 
@@ -430,9 +454,25 @@ fun ChatScreen(
         val text = state.sharedDraftText
         val files = state.sharedDraftFiles
         if (!text.isNullOrBlank() || files.isNotEmpty()) {
-            if (!text.isNullOrBlank()) draft = if (draft.isBlank()) text else "$draft\n$text"
+            if (!text.isNullOrBlank()) {
+                val merged = if (draft.text.isBlank()) text else "${draft.text}\n$text"
+                draft = TextFieldValue(merged, TextRange(merged.length))
+            }
             files.take((8 - attachments.size).coerceAtLeast(0)).forEach { attachments.add(it) }
             repo.consumeSharedDraft()
+        }
+    }
+
+    LaunchedEffect(composerFocused, pendingCursorRestore) {
+        if (composerFocused && pendingCursorRestore) {
+            savedCursorSelection?.let { saved ->
+                val clamped = clampSelection(saved, draft.text.length)
+                if (draft.selection != clamped) {
+                    draft = draft.copy(selection = clamped)
+                }
+            }
+            delay(180)
+            pendingCursorRestore = false
         }
     }
 
@@ -440,21 +480,24 @@ fun ChatScreen(
         buildTimeline(state.chatMessages, state.density, state.chatInfo?.status)
     }
 
-    // Track whether the user is near the bottom sentinel item
-    val isNearBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            info.totalItemsCount <= 1 || lastVisible >= info.totalItemsCount - 2
-        }
+    val isAtBottom by remember {
+        derivedStateOf { !listState.canScrollForward }
     }
     val bottomSentinelIndex = timeline.size + (if (settings?.history == true) 1 else 0)
+
+    // Resume following automatically once the user scrolls all the way back to the bottom
+    LaunchedEffect(isAtBottom, listState.isScrollInProgress) {
+        if (isAtBottom && !listState.isScrollInProgress) {
+            followBottom = true
+        }
+    }
 
     // 1) On entering a chat, immediately land at the newest messages at the very bottom
     LaunchedEffect(chatScopeKey, timeline.size) {
         if (timeline.isNotEmpty() && !initialScrolled) {
             timeline.forEach { seenKeys.add(it.key) }
-            listState.scrollToItem(bottomSentinelIndex)
+            followBottom = true
+            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
             initialScrolled = true
         } else if (initialScrolled) {
             // Mark newly arrived user messages for smooth slide-up entrance
@@ -467,45 +510,82 @@ fun ChatScreen(
                     }
                 }
             }
-            if (addedNew && isNearBottom) {
-                listState.animateScrollToItem(bottomSentinelIndex)
+            if (addedNew && followBottom && timeline.isNotEmpty()) {
+                listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
             }
         }
     }
 
-    // Keep pinned to bottom during streaming updates when already near bottom
-    LaunchedEffect(state.chatMessages.lastOrNull()?.text?.length, state.chatPhase?.kind) {
-        if (initialScrolled && timeline.isNotEmpty() && isNearBottom) {
-            listState.scrollToItem(bottomSentinelIndex)
+    // Keep pinned to the very bottom during streaming updates, steps, and approvals while following
+    val lastMessage = state.chatMessages.lastOrNull()
+    LaunchedEffect(
+        state.chatMessages.size,
+        lastMessage?.id,
+        lastMessage?.text?.length,
+        lastMessage?.files?.size,
+        state.chatPhase?.kind,
+        state.chatPhase?.title,
+        state.chatSteps.size,
+        state.chatApprovals.size,
+        btwCard?.second?.length,
+    ) {
+        if (initialScrolled && followBottom && timeline.isNotEmpty()) {
+            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
         }
     }
 
-    // 2) After sending a message, smoothly scroll to the very bottom
+    // 2) After sending a message, smoothly scroll to the very bottom and keep following replies
     LaunchedEffect(forceScrollSignal) {
         if (forceScrollSignal > 0 && timeline.isNotEmpty()) {
-            listState.animateScrollToItem(bottomSentinelIndex)
+            followBottom = true
+            listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
         }
     }
 
-    // 3) When the keyboard opens while at the bottom, keep the chat lifted above IME without snapping back on user scroll
+    // 3) Keep pinned to bottom when IME opens while following; dismiss IME + save cursor on upward chat scroll
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
-    var stickToBottomOnIme by remember(chatScopeKey) { mutableStateOf(true) }
-    LaunchedEffect(isNearBottom, listState.isScrollInProgress) {
-        if (imeBottomPx == 0) {
-            stickToBottomOnIme = isNearBottom
-        } else if (listState.isScrollInProgress && !isNearBottom) {
-            stickToBottomOnIme = false
-        }
-    }
     LaunchedEffect(imeBottomPx) {
-        if (imeBottomPx > prevImeBottomPx && stickToBottomOnIme && timeline.isNotEmpty()) {
-            listState.scrollToItem(bottomSentinelIndex)
-        } else if (imeBottomPx == 0) {
-            stickToBottomOnIme = isNearBottom
+        if (imeBottomPx > prevImeBottomPx && followBottom && timeline.isNotEmpty()) {
+            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
         }
         prevImeBottomPx = imeBottomPx
+    }
+
+    val currentImeBottomPx by rememberUpdatedState(imeBottomPx)
+    val currentFocusManager by rememberUpdatedState(focusManager)
+    val currentKeyboardController by rememberUpdatedState(keyboardController)
+    val hideKeyboardThresholdPx = with(density) { 18.dp.toPx() }
+    val transcriptNestedScrollConnection = remember(chatScopeKey, hideKeyboardThresholdPx) {
+        var upwardDragPx = 0f
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y > 0f) {
+                        followBottom = false
+                        if (currentImeBottomPx > 0 || composerFocused) {
+                            upwardDragPx += available.y
+                            if (upwardDragPx >= hideKeyboardThresholdPx) {
+                                upwardDragPx = 0f
+                                savedCursorSelection = clampSelection(draft.selection, draft.text.length)
+                                pendingCursorRestore = true
+                                currentKeyboardController?.hide()
+                                currentFocusManager.clearFocus(force = true)
+                            }
+                        }
+                    } else if (available.y < 0f) {
+                        upwardDragPx = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                upwardDragPx = 0f
+                return Velocity.Zero
+            }
+        }
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -609,7 +689,7 @@ fun ChatScreen(
 
     fun submitComposer(queue: Boolean) {
         if (active == null) return
-        val raw = draft.trim()
+        val raw = draft.text.trim()
         // Intercept slash commands in composer
         if (!queue && attachments.isEmpty() && selectedSkills.isEmpty() && raw.startsWith("/")) {
             val parts = raw.substring(1).split(Regex("\\s+"), limit = 2)
@@ -617,7 +697,9 @@ fun ChatScreen(
             val cmdArg = parts.getOrNull(1).orEmpty().trim()
             when {
                 cmdName == "btw" && cmdArg.isNotBlank() -> {
-                    draft = ""
+                    draft = TextFieldValue("")
+                    savedCursorSelection = null
+                    pendingCursorRestore = false
                     btwCard = Triple(cmdArg, null, true)
                     scope.launch {
                         val res = repo.chatCommand("btw", JSONObject().put("question", cmdArg))
@@ -627,31 +709,41 @@ fun ChatScreen(
                     return
                 }
                 cmdName == "diff" -> {
-                    draft = ""
+                    draft = TextFieldValue("")
+                    savedCursorSelection = null
+                    pendingCursorRestore = false
                     onOpenDiff(active.projectName)
                     return
                 }
                 cmdName == "thinking" -> {
-                    draft = ""
+                    draft = TextFieldValue("")
+                    savedCursorSelection = null
+                    pendingCursorRestore = false
                     scope.launch { repo.chatCommand("command", JSONObject().put("name", "thinking").put("text", cmdArg)) }
                     return
                 }
                 settings?.commands?.any { it.equals(cmdName, ignoreCase = true) } == true -> {
-                    draft = ""
+                    draft = TextFieldValue("")
+                    savedCursorSelection = null
+                    pendingCursorRestore = false
                     scope.launch { repo.chatCommand("command", JSONObject().put("name", cmdName).put("text", cmdArg)) }
                     return
                 }
             }
         }
-        val textToSend = draft
+        val textToSend = draft.text
         val filesToSend = attachments.toList()
         val skillsToSend = selectedSkills.toList()
-        draft = ""
+        draft = TextFieldValue("")
+        savedCursorSelection = null
+        pendingCursorRestore = false
         attachments.clear()
         selectedSkills.clear()
+        followBottom = true
         forceScrollSignal += 1
         scope.launch {
             repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
+            followBottom = true
             forceScrollSignal += 1
         }
     }
@@ -669,7 +761,7 @@ fun ChatScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(transcriptNestedScrollConnection),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp, start = 9.dp, end = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -803,7 +895,7 @@ fun ChatScreen(
                     isBusy -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
                     else -> ""
                 }
-                val showJump = !isNearBottom && timeline.size > 2
+                val showJump = !isAtBottom && !followBottom && timeline.isNotEmpty()
                 if (statusNotice.isNotBlank() || showJump || isBusy) {
                     Row(
                         modifier = Modifier
@@ -838,7 +930,10 @@ fun ChatScreen(
                                     .clip(CircleShape)
                                     .background(p.input)
                                     .border(1.dp, p.border, CircleShape)
-                                    .clickable { scope.launch { listState.animateScrollToItem(bottomSentinelIndex) } },
+                                    .clickable {
+                                        followBottom = true
+                                        scope.launch { listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE) }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size((m.chatJumpBtn * 0.56f).dp))
@@ -1147,9 +1242,16 @@ fun ChatScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp, max = 168.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    composerFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
                                 .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
                         ) {
-                            if (draft.isEmpty()) {
+                            if (draft.text.isEmpty()) {
                                 Text(
                                     text = when {
                                         recording -> t(1256)
@@ -1162,13 +1264,31 @@ fun ChatScreen(
                             }
                             BasicTextField(
                                 value = draft,
-                                onValueChange = {
-                                    draft = it
-                                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, it)
+                                onValueChange = { incoming ->
+                                    val next = if (pendingCursorRestore && incoming.text == draft.text) {
+                                        val restored = savedCursorSelection?.let { clampSelection(it, incoming.text.length) }
+                                        if (restored != null) incoming.copy(selection = restored) else incoming
+                                    } else {
+                                        if (incoming.text != draft.text) pendingCursorRestore = false
+                                        incoming
+                                    }
+                                    draft = next
+                                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)
                                 },
                                 textStyle = composerTextStyle.copy(color = p.inputInk.fg),
                                 cursorBrush = SolidColor(p.inputInk.fg),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(composerFocusRequester)
+                                    .onFocusChanged { fs ->
+                                        composerFocused = fs.isFocused
+                                        if (fs.isFocused && pendingCursorRestore) {
+                                            savedCursorSelection?.let { saved ->
+                                                draft = draft.copy(selection = clampSelection(saved, draft.text.length))
+                                            }
+                                            keyboardController?.show()
+                                        }
+                                    },
                             )
                         }
 
@@ -1258,7 +1378,7 @@ fun ChatScreen(
                             Spacer(Modifier.weight(1f))
 
                             // Right controls (#web-chat-send-controls)
-                            val hasPayload = draft.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
+                            val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
 
                             // Mode shield (#web-chat-mode) with popup anchored directly above it
                             if (!settings?.modes.isNullOrEmpty()) {
@@ -1426,13 +1546,19 @@ fun ChatScreen(
                                     .clickable(enabled = recording || hasPayload || (voiceAvailable && !transcribing)) {
                                         when {
                                             recording -> toggleVoice { transcribed ->
-                                                draft = if (draft.isBlank()) transcribed else "$draft $transcribed"
-                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, draft)
+                                                val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
+                                                draft = TextFieldValue(merged, TextRange(merged.length))
+                                                savedCursorSelection = null
+                                                pendingCursorRestore = false
+                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
                                             }
                                             hasPayload -> submitComposer(queue = false)
                                             voiceAvailable && !transcribing -> toggleVoice { transcribed ->
-                                                draft = if (draft.isBlank()) transcribed else "$draft $transcribed"
-                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, draft)
+                                                val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
+                                                draft = TextFieldValue(merged, TextRange(merged.length))
+                                                savedCursorSelection = null
+                                                pendingCursorRestore = false
+                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
                                             }
                                         }
                                     },
