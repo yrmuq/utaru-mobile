@@ -4,6 +4,7 @@ import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import io.github.yrmuq.utaru.mobile.ui.DevMetrics
 import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
 import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
 import io.github.yrmuq.utaru.mobile.data.SelectOption
@@ -164,5 +165,23 @@ class UtaruCoreTest {
         )
         assertTrue(notif.ntfyHasToken)
         assertEquals(true, notif.proxy["lost"])
+    }
+
+    @Test
+    fun devMetricsTracksOverridesClampsAndExports() {
+        val base = DevMetrics.Defaults
+        assertEquals(0, base.modifiedCount())
+        val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999)
+        assertTrue(edited.isModified("topBarHeight"))
+        assertTrue(edited.isModified("chatBodyText"))
+        assertEquals(20, edited.uiButtonPadV)
+        assertEquals(3, edited.modifiedCount())
+
+        val restored = DevMetrics.fromStorageJson(edited.toStorageJson())
+        assertEquals(edited, restored)
+
+        val exported = JSONObject(edited.toExportJson())
+        assertEquals(62, exported.getJSONObject("changed").getInt("topBarHeight"))
+        assertEquals(18, exported.getJSONObject("all").getInt("chatBodyText"))
     }
 }

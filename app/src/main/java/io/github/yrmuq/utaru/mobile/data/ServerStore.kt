@@ -117,7 +117,7 @@ class ServerStore(context: Context) {
         set(value) = prefs.edit { putString("chat_font", value) }
 
     var chatFontSize: Int
-        get() = prefs.getInt("chat_font_size", 13).coerceIn(10, 26)
+        get() = prefs.getInt("chat_font_size", 15).coerceIn(10, 26)
         set(value) = prefs.edit { putInt("chat_font_size", value.coerceIn(10, 26)) }
 
     var chatDensity: String
@@ -164,5 +164,11 @@ class ServerStore(context: Context) {
         get() = prefs.getString("cached_appearance", null)
         set(value) = prefs.edit {
             if (value == null) remove("cached_appearance") else putString("cached_appearance", value)
+        }
+
+    var devMetricsJson: String?
+        get() = prefs.getString("dev_metrics_v1", null)
+        set(value) = prefs.edit {
+            if (value == null) remove("dev_metrics_v1") else putString("dev_metrics_v1", value)
         }
 }

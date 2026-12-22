@@ -328,7 +328,7 @@ private fun InlineMarkdownImage(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 280.dp)
+                .heightIn(max = LocalUtaruMetrics.current.chatImageHeight.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .border(1.dp, p.border, RoundedCornerShape(7.dp))
                 .clickable(enabled = onImageClick != null) { onImageClick?.invoke(resolvedUrl) },

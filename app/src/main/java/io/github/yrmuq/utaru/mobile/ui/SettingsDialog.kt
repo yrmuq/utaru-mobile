@@ -1,7 +1,15 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,21 +21,38 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -48,15 +73,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppNotificationSettings
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.AuthStatus
@@ -73,12 +101,13 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Unified 7-tab Settings modal aligned with web #settings-dialog:
- * Main | Proxy | Skills | Plugins | Vault | Security | Notifications.
+ * Full-screen Settings with a vertical row-by-row tab menu and slide navigation into each tab:
+ * Main | Proxy | Skills | Plugins | Vault | Security | Notifications | Dev.
  */
 @Composable
-fun SettingsDialog(
-    initialTab: String,
+fun SettingsScreen(
+    selectedTab: String?,
+    onSelectTab: (String?) -> Unit,
     state: AppUiState,
     repo: UtaruRepository,
     onSyncBgService: () -> Unit,
@@ -89,95 +118,322 @@ fun SettingsDialog(
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
+    val headerInk = p.headerInk
     val winInk = p.windowInk
-    var tab by remember(initialTab) { mutableStateOf(initialTab) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    data class SettingsTabEntry(val id: String, val label: String, val icon: ImageVector)
+    val tabs = listOf(
+        SettingsTabEntry("main", t(573), Icons.Rounded.Tune),
+        SettingsTabEntry("proxy", t(1000), Icons.Rounded.Public),
+        SettingsTabEntry("skills", t(744), Icons.Rounded.Extension),
+        SettingsTabEntry("plugins", t(960), Icons.Rounded.Widgets),
+        SettingsTabEntry("vault", t(574), Icons.Rounded.Key),
+        SettingsTabEntry("security", t(615), Icons.Rounded.Security),
+        SettingsTabEntry("notifications", t(616), Icons.Rounded.Notifications),
+        SettingsTabEntry("dev", "Dev", Icons.Rounded.Code),
+    )
+
+    BackHandler {
+        if (selectedTab != null) onSelectTab(null) else onDismiss()
+    }
+
+    val currentTitle = selectedTab?.let { id -> tabs.firstOrNull { it.id == id }?.label } ?: t(295)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.windows)
+            .navigationBarsPadding()
+            .imePadding(),
+        color = p.windows,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.96f).heightIn(max = 720.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = p.windows,
-            border = BorderStroke(1.dp, p.border),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Header (#settings-dialog-handle)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(t(295), style = MaterialTheme.typography.titleMedium, color = winInk.fg)
-                    UtaruIconBtn(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, t(27), tint = winInk.fg, modifier = Modifier.size(17.dp))
-                    }
-                }
-                // 7 tabs bar (.settings-tabs)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Full-screen Settings header bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(p.header)
+                    .statusBarsPadding(),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(
-                        "main" to t(573),
-                        "proxy" to t(1000),
-                        "skills" to t(744),
-                        "plugins" to t(960),
-                        "vault" to t(574),
-                        "security" to t(615),
-                        "notifications" to t(616),
-                    ).forEach { (id, label) ->
-                        val active = tab == id
-                        UtaruActionButton(
-                            onClick = { tab = id },
-                            selected = active,
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
+                    UtaruIconBtn(
+                        onClick = { if (selectedTab != null) onSelectTab(null) else onDismiss() },
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            t(27),
+                            tint = headerInk.fg,
+                            modifier = Modifier.size(m.uiControlIcon.dp),
+                        )
+                    }
+                    Text(
+                        text = currentTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = headerInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                UtaruDivider()
+            }
+
+            // Animated vertical list <-> tab detail
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    if (targetState != null && initialState == null) {
+                        (slideInHorizontally(tween(240)) { it } + fadeIn(tween(180)))
+                            .togetherWith(slideOutHorizontally(tween(240)) { -it / 4 } + fadeOut(tween(180)))
+                    } else if (targetState == null && initialState != null) {
+                        (slideInHorizontally(tween(240)) { -it / 4 } + fadeIn(tween(180)))
+                            .togetherWith(slideOutHorizontally(tween(240)) { it } + fadeOut(tween(180)))
+                    } else {
+                        fadeIn(tween(160)).togetherWith(fadeOut(tween(160)))
+                    }
+                },
+                label = "settingsTabTransition",
+            ) { activeTab ->
+                if (activeTab == null) {
+                    // Vertical row-by-row Settings tabs list
+                    val devModCount = state.devMetrics.modifiedCount()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 6.dp),
+                    ) {
+                        tabs.forEachIndexed { idx, entry ->
+                            if (entry.id == "dev") {
+                                UtaruDivider(modifier = Modifier.padding(vertical = 6.dp))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectTab(entry.id) }
+                                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Icon(
+                                    entry.icon,
+                                    contentDescription = null,
+                                    tint = if (entry.id == "dev" && devModCount > 0) p.link else winInk.muted,
+                                    modifier = Modifier.size((m.uiControlIcon + 2).dp),
+                                )
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = winInk.fg,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (entry.id == "dev" && devModCount > 0) {
+                                    Text(
+                                        text = "$devModCount",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = p.accentInk.fg,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(p.accent)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = winInk.muted,
+                                    modifier = Modifier.size((m.uiControlIcon + 2).dp),
+                                )
+                            }
+                            if (idx < tabs.lastIndex && tabs[idx + 1].id != "dev") {
+                                UtaruDivider(modifier = Modifier.padding(start = 52.dp), alpha = 0.55f)
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        when (activeTab) {
+                            "main" -> SettingsMainTab(
+                                state = state,
+                                repo = repo,
+                                onSyncBgService = onSyncBgService,
+                                onOpenThemeEditor = { onDismiss(); onOpenThemeEditor() },
+                                onOpenDemo = { repo.openThemeDemo(); onDismiss() },
+                                onOpenRecovery = { onDismiss(); onOpenRecovery() },
+                                onAddServer = { onDismiss(); repo.enterAddServerMode() },
                             )
+                            "proxy" -> SettingsProxyTab(repo = repo)
+                            "skills" -> SettingsPackagesTab(kind = "skills", repo = repo)
+                            "plugins" -> SettingsPackagesTab(kind = "plugins", repo = repo)
+                            "vault" -> SettingsVaultTab(repo = repo)
+                            "security" -> SettingsSecurityTab(
+                                state = state,
+                                repo = repo,
+                                onOpenSecurityJournal = { onDismiss(); onOpenSecurityJournal() },
+                            )
+                            "notifications" -> SettingsNotificationsTab(repo = repo)
+                            "dev" -> SettingsDevTab(state = state, repo = repo)
                         }
                     }
                 }
-                UtaruDivider()
+            }
+        }
+    }
+}
 
-                // Tab body (#settings-dialog-body)
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+// ==================== DEV METRICS TAB ====================
+
+@Composable
+private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val context = LocalContext.current
+    val isRu = repo.i18n.code == "ru"
+    val metrics = state.devMetrics
+    val modifiedCount = metrics.modifiedCount()
+
+    // Action bar: Export to clipboard + Reset
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        UtaruActionButton(
+            accent = true,
+            onClick = {
+                copyTextToClipboard(
+                    context = context,
+                    label = "utaru-dev-metrics",
+                    text = metrics.toExportJson(),
+                    toast = if (isRu) "Dev-значения скопированы в буфер" else "Dev values copied to clipboard",
+                )
+            },
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
+            Text(if (isRu) "Экспорт в буфер" else "Export to clipboard", style = MaterialTheme.typography.bodySmall)
+        }
+        UtaruActionButton(
+            danger = true,
+            enabled = modifiedCount > 0,
+            onClick = {
+                repo.resetDevMetrics()
+                repo.setNotice(if (isRu) "Dev-значения сброшены" else "Dev values reset")
+            },
+        ) {
+            Text(if (isRu) "Сброс ($modifiedCount)" else "Reset ($modifiedCount)", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    val grouped = remember {
+        DevMetrics.Definitions.groupBy { it.groupRu to it.groupEn }
+    }
+
+    grouped.forEach { (groupNames, defs) ->
+        UtaruDivider()
+        Text(
+            text = if (isRu) groupNames.first else groupNames.second,
+            style = MaterialTheme.typography.titleSmall,
+            color = p.link,
+        )
+        defs.forEach { def ->
+            val current = def.get(metrics)
+            val changed = current != def.defaultValue
+            var textDraft by remember(def.key, current) { mutableStateOf(current.toString()) }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (changed) p.selected else Color.Transparent)
+                    .border(
+                        width = if (changed) 1.5.dp else 1.dp,
+                        color = if (changed) p.link else p.border.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isRu) def.labelRu else def.labelEn,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (changed) p.selectedInk.fg else winInk.fg,
+                    )
+                    Text(
+                        text = if (changed) {
+                            if (isRu) "${def.unit} · по умолч. ${def.defaultValue}" else "${def.unit} · default ${def.defaultValue}"
+                        } else {
+                            def.unit
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (changed) p.selectedInk.muted else winInk.muted,
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    when (tab) {
-                        "main" -> SettingsMainTab(
-                            state = state,
-                            repo = repo,
-                            onSyncBgService = onSyncBgService,
-                            onOpenThemeEditor = { onDismiss(); onOpenThemeEditor() },
-                            onOpenDemo = { repo.openThemeDemo(); onDismiss() },
-                            onOpenRecovery = { onDismiss(); onOpenRecovery() },
-                            onAddServer = { onDismiss(); repo.enterAddServerMode() },
+                    UtaruActionButton(
+                        enabled = current > def.minValue,
+                        onClick = { repo.updateDevMetric(def.key, current - 1) },
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                    ) { Text("−", style = MaterialTheme.typography.bodyMedium) }
+
+                    Box(
+                        modifier = Modifier
+                            .width(54.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.input)
+                            .border(1.dp, if (changed) p.link else p.border, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicTextField(
+                            value = textDraft,
+                            onValueChange = { raw ->
+                                val digits = raw.filter(Char::isDigit).take(3)
+                                textDraft = digits
+                                val parsed = digits.toIntOrNull()
+                                if (parsed != null && parsed in def.minValue..def.maxValue) {
+                                    repo.updateDevMetric(def.key, parsed)
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = p.inputInk.fg,
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            cursorBrush = SolidColor(p.link),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        "proxy" -> SettingsProxyTab(repo = repo)
-                        "skills" -> SettingsPackagesTab(kind = "skills", repo = repo)
-                        "plugins" -> SettingsPackagesTab(kind = "plugins", repo = repo)
-                        "vault" -> SettingsVaultTab(repo = repo)
-                        "security" -> SettingsSecurityTab(
-                            state = state,
-                            repo = repo,
-                            onOpenSecurityJournal = { onDismiss(); onOpenSecurityJournal() },
-                        )
-                        "notifications" -> SettingsNotificationsTab(repo = repo)
                     }
+
+                    UtaruActionButton(
+                        enabled = current < def.maxValue,
+                        onClick = { repo.updateDevMetric(def.key, current + 1) },
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                    ) { Text("+", style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         }

@@ -1,6 +1,7 @@
 package io.github.yrmuq.utaru.mobile.data
 
 import android.content.Context
+import io.github.yrmuq.utaru.mobile.ui.DevMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,11 +80,12 @@ data class AppUiState(
     val language: String = "auto",
     val theme: String = "dark",
     val chatFont: String = "JetBrains Mono",
-    val chatFontSize: Int = 13,
+    val chatFontSize: Int = 15,
     val density: String = "compact",
     val botLayout: String = "horizontal",
     val biometricLock: Boolean = false,
     val showAllChats: Boolean = false,
+    val devMetrics: DevMetrics = DevMetrics.Defaults,
     val pendingOpenChatSignal: Int = 0,
 )
 
@@ -107,6 +109,7 @@ class UtaruRepository(
             botLayout = store.botLayout,
             biometricLock = store.biometricLock,
             showAllChats = store.showAllChats,
+            devMetrics = DevMetrics.fromStorageJson(store.devMetricsJson),
             appearance = store.cachedAppearanceJson?.let { raw ->
                 runCatching { JsonParsers.parseAppearance(JSONObject(raw), store.activeServer()?.baseUrl) }.getOrNull()
             } ?: AppearanceSnapshot(),
@@ -222,8 +225,28 @@ class UtaruRepository(
     }
 
     fun updateChatFontSize(sizeSp: Int) {
-        store.chatFontSize = sizeSp
-        _ui.update { it.copy(chatFontSize = store.chatFontSize) }
+        val clamped = sizeSp.coerceIn(10, 26)
+        store.chatFontSize = clamped
+        val nextMetrics = _ui.value.devMetrics.withValue("chatBodyText", clamped)
+        store.devMetricsJson = nextMetrics.toStorageJson()
+        _ui.update { it.copy(chatFontSize = clamped, devMetrics = nextMetrics) }
+    }
+
+    fun updateDevMetric(key: String, value: Int) {
+        val next = _ui.value.devMetrics.withValue(key, value)
+        store.devMetricsJson = next.toStorageJson()
+        if (key == "chatBodyText") {
+            store.chatFontSize = next.chatBodyText
+            _ui.update { it.copy(devMetrics = next, chatFontSize = next.chatBodyText) }
+        } else {
+            _ui.update { it.copy(devMetrics = next) }
+        }
+    }
+
+    fun resetDevMetrics() {
+        store.devMetricsJson = null
+        store.chatFontSize = DevMetrics.Defaults.chatBodyText
+        _ui.update { it.copy(devMetrics = DevMetrics.Defaults, chatFontSize = DevMetrics.Defaults.chatBodyText) }
     }
 
     fun updateDensity(pref: String, syncServer: Boolean = true) {

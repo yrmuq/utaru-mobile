@@ -78,10 +78,12 @@ fun UtaruActionButton(
     danger: Boolean = false,
     accent: Boolean = false,
     selected: Boolean = false,
-    padding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+    padding: PaddingValues? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
+    val resolvedPadding = padding ?: PaddingValues(horizontal = 13.dp, vertical = m.uiButtonPadV.dp)
     val bg = when {
         accent -> p.accent
         selected -> p.selected
@@ -97,17 +99,17 @@ fun UtaruActionButton(
     Surface(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.5f)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(7.dp))
             .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(5.dp),
+        shape = RoundedCornerShape(7.dp),
         color = bg,
         border = BorderStroke(1.dp, borderColor),
     ) {
         CompositionLocalProvider(LocalContentColor provides fg) {
             Row(
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.padding(resolvedPadding),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 content = content,
             )
         }
@@ -118,21 +120,23 @@ fun UtaruActionButton(
 fun UtaruIconBtn(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 28.dp,
+    size: Dp? = null,
     active: Boolean = false,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
+    val resolvedSize = size ?: m.uiIconBtnTouch.dp
     val bg = if (active) p.selected else Color.Transparent
     val border = if (active) p.border else Color.Transparent
     Box(
         modifier = modifier
-            .size(size)
+            .size(resolvedSize)
             .alpha(if (enabled) 1f else 0.45f)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(5.dp))
+            .border(1.dp, border, RoundedCornerShape(7.dp))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -160,10 +164,10 @@ fun UtaruInputField(
     val textStyle = (if (monospace) UtaruMonoStyle else MaterialTheme.typography.bodyMedium).copy(color = ink.fg)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(p.input)
-            .border(1.dp, p.border, RoundedCornerShape(5.dp))
-            .padding(horizontal = 9.dp, vertical = if (singleLine) 8.dp else 7.dp),
+            .border(1.dp, p.border, RoundedCornerShape(7.dp))
+            .padding(horizontal = 11.dp, vertical = if (singleLine) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

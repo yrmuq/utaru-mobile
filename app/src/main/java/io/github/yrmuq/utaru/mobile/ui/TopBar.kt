@@ -73,6 +73,7 @@ fun UtaruTopBar(
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
     val headerInk = p.headerInk
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -93,18 +94,18 @@ fun UtaruTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .height(m.topBarHeight.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // #sidebar-toggle-btn (34x28dp)
+            // #sidebar-toggle-btn
             Box(
                 modifier = Modifier
-                    .size(width = 34.dp, height = 28.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .size(width = (m.topBarToggleBtn + 4).dp, height = m.topBarToggleBtn.dp)
+                    .clip(RoundedCornerShape(7.dp))
                     .background(if (sidebarOpen) p.selected else p.buttons)
-                    .border(1.dp, p.border, RoundedCornerShape(6.dp))
+                    .border(1.dp, p.border, RoundedCornerShape(7.dp))
                     .clickable(onClick = onToggleSidebar),
                 contentAlignment = Alignment.Center,
             ) {
@@ -114,7 +115,7 @@ fun UtaruTopBar(
             // Brand logo + Utaru
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.clickable {
                     brandTapCount += 1
                     if (brandTapCount >= 5) {
@@ -126,11 +127,11 @@ fun UtaruTopBar(
                 Image(
                     painter = painterResource(R.drawable.ic_utaru_logo),
                     contentDescription = "Utaru",
-                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(5.dp)),
+                    modifier = Modifier.size(m.topBarLogo.dp).clip(RoundedCornerShape(6.dp)),
                 )
                 Text(
                     text = "Utaru",
-                    fontSize = 15.sp,
+                    fontSize = m.topBarBrandText.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = headerInk.fg,
                 )
@@ -186,17 +187,17 @@ fun UtaruTopBar(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = 18.dp)
+                                UtaruAccountAvatar(profile.avatar, profile.provider, baseUrl, size = m.topBarQuotaAvatar.dp)
                                 Text(
                                     text = profile.label,
-                                    fontSize = 11.sp,
+                                    fontSize = m.topBarQuotaName.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = headerInk.fg,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 84.dp),
+                                    modifier = Modifier.widthIn(max = 96.dp),
                                 )
                             }
 
@@ -207,7 +208,7 @@ fun UtaruTopBar(
                                 ) {
                                     usage.windows.forEach { w ->
                                         Column(
-                                            modifier = Modifier.widthIn(min = 46.dp),
+                                            modifier = Modifier.widthIn(min = 52.dp),
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Row(
@@ -216,31 +217,31 @@ fun UtaruTopBar(
                                             ) {
                                                 Text(
                                                     text = localizeWindowLabel(w.label, t),
-                                                    fontSize = 9.5.sp,
+                                                    fontSize = m.topBarQuotaText.sp,
                                                     color = headerInk.muted,
-                                                    lineHeight = 11.sp,
+                                                    lineHeight = (m.topBarQuotaText + 2).sp,
                                                 )
                                                 Text(
                                                     text = "${w.remaining}%",
-                                                    fontSize = 9.5.sp,
+                                                    fontSize = m.topBarQuotaText.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = headerInk.fg,
-                                                    lineHeight = 11.sp,
+                                                    lineHeight = (m.topBarQuotaText + 2).sp,
                                                 )
                                                 w.resetAt?.let { ra ->
                                                     if (ra > System.currentTimeMillis()) {
                                                         Text(
                                                             text = t.formatResetCountdown(ra),
-                                                            fontSize = 8.5.sp,
+                                                            fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
                                                             color = headerInk.muted,
-                                                            lineHeight = 10.sp,
+                                                            lineHeight = (m.topBarQuotaText + 1).sp,
                                                         )
                                                     }
                                                 }
                                             }
                                             Box(
                                                 modifier = Modifier
-                                                    .width(52.dp)
+                                                    .width(56.dp)
                                                     .height(4.dp)
                                                     .clip(RoundedCornerShape(2.dp))
                                                     .background(p.buttons),
@@ -256,7 +257,7 @@ fun UtaruTopBar(
                                     }
                                 }
                             } else if (usage?.unavailable == true) {
-                                Text(t(52), fontSize = 10.sp, color = headerInk.muted)
+                                Text(t(52), fontSize = m.topBarQuotaText.sp, color = headerInk.muted)
                             }
 
                             if (!usage?.issue.isNullOrBlank()) {

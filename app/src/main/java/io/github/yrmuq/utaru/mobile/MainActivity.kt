@@ -14,6 +14,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -68,7 +75,7 @@ import io.github.yrmuq.utaru.mobile.ui.LocalUtaruColors
 import io.github.yrmuq.utaru.mobile.ui.OrchestratorDialog
 import io.github.yrmuq.utaru.mobile.ui.ProjectDiffDialog
 import io.github.yrmuq.utaru.mobile.ui.SecurityJournalDialog
-import io.github.yrmuq.utaru.mobile.ui.SettingsDialog
+import io.github.yrmuq.utaru.mobile.ui.SettingsScreen
 import io.github.yrmuq.utaru.mobile.ui.SidebarContent
 import io.github.yrmuq.utaru.mobile.ui.SidebarMode
 import io.github.yrmuq.utaru.mobile.ui.SplitChatPane
@@ -106,6 +113,7 @@ class MainActivity : FragmentActivity() {
                 builtInThemes = state.appearance.builtInThemes,
                 chatFont = state.chatFont,
                 chatFontSizeSp = state.chatFontSize,
+                devMetrics = state.devMetrics,
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = LocalUtaruColors.current.background) {
                     when {
@@ -113,6 +121,9 @@ class MainActivity : FragmentActivity() {
                             BiometricLockScreen(repo = repo, onUnlockRequest = ::promptBiometric)
                         }
                         !state.authenticated || state.addingServer -> {
+                            BackHandler(enabled = state.authenticated && state.addingServer) {
+                                repo.cancelAddServerMode()
+                            }
                             AuthScreen(state = state, repo = repo)
                         }
                         else -> {
@@ -272,10 +283,10 @@ private fun UtaruWorkspaceShell(
     var workspaceView by remember { mutableStateOf(WorkspaceView.CHAT) }
     var selectedBotId by remember { mutableStateOf<String?>(null) }
     var selectedGithubRepo by remember { mutableStateOf<String?>(null) }
-    var devUnlocked by remember { mutableStateOf(false) }
 
-    // Modals
-    var settingsTab by remember { mutableStateOf<String?>(null) }
+    // Full-screen Settings & Modals
+    var settingsOpen by remember { mutableStateOf(false) }
+    var settingsActiveTab by remember { mutableStateOf<String?>(null) }
     var showThemeEditor by remember { mutableStateOf(false) }
     var showSecurityJournal by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
@@ -284,6 +295,11 @@ private fun UtaruWorkspaceShell(
     var storageProfile by remember { mutableStateOf<ProfileItem?>(null) }
     var orchestratorProfileId by remember { mutableStateOf<String?>(null) }
     var diffProjectName by remember { mutableStateOf<String?>(null) }
+
+    fun openSettings(tab: String?) {
+        settingsActiveTab = if (tab.isNullOrBlank() || tab == "list") null else tab
+        settingsOpen = true
+    }
 
     // Persisted pane sizes (resizable on wide screens per UI guidelines §7.5)
     var sidebarWidthDp by remember { mutableIntStateOf(repo.store.sidebarWidthDp) }
@@ -302,6 +318,7 @@ private fun UtaruWorkspaceShell(
             if (state.pendingOpenChatSignal > 0) {
                 workspaceView = WorkspaceView.CHAT
                 sidebarMode = SidebarMode.CHATS
+                settingsOpen = false
                 if (!wide) sidebarOpen = false
             }
         }
@@ -314,7 +331,13 @@ private fun UtaruWorkspaceShell(
             }
         }
 
-        // On phone, Back from chat/bot/GitHub returns to the primary full-screen sidebar
+        // Step-by-step Back navigation on phone:
+        // 1) In GitHub/non-Chats sidebar mode -> return to Chats mode
+        BackHandler(enabled = !wide && sidebarOpen && sidebarMode != SidebarMode.CHATS) {
+            sidebarMode = SidebarMode.CHATS
+            if (workspaceView == WorkspaceView.GITHUB) workspaceView = WorkspaceView.CHAT
+        }
+        // 2) Inside chat/bot/GitHub workspace -> slide back to primary sidebar
         BackHandler(enabled = !wide && !sidebarOpen) {
             sidebarOpen = true
         }
@@ -333,7 +356,7 @@ private fun UtaruWorkspaceShell(
                         sidebarOpen = true
                     }
                 },
-                onBrandDevTap = { devUnlocked = !devUnlocked },
+                onBrandDevTap = { openSettings("dev") },
             )
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -343,7 +366,7 @@ private fun UtaruWorkspaceShell(
                         repo = repo,
                         mode = sidebarMode,
                         wideLayout = wide,
-                        devUnlocked = devUnlocked,
+                        devUnlocked = true,
                         selectedBotId = if (workspaceView == WorkspaceView.BOT) selectedBotId else null,
                         selectedGithubRepo = selectedGithubRepo,
                         onModeChange = { nextMode ->
@@ -374,7 +397,7 @@ private fun UtaruWorkspaceShell(
                             workspaceView = WorkspaceView.GITHUB
                             if (!wide) sidebarOpen = false
                         },
-                        onOpenSettings = { tab -> settingsTab = tab },
+                        onOpenSettings = { tab -> openSettings(tab) },
                         onOpenAccountLogin = { loginProfile = it },
                         onOpenAccountStorage = { storageProfile = it },
                         onOpenOrchestrator = { orchestratorProfileId = it.id },
@@ -411,7 +434,7 @@ private fun UtaruWorkspaceShell(
                                 repo = repo,
                                 selectedRepo = selectedGithubRepo,
                                 onSelectRepo = { selectedGithubRepo = it },
-                                onOpenVault = { settingsTab = "vault" },
+                                onOpenVault = { openSettings("vault") },
                                 modifier = mod,
                             )
                         }
@@ -488,11 +511,28 @@ private fun UtaruWorkspaceShell(
                         mainWorkspaceNode(Modifier.weight(1f).fillMaxHeight())
                     }
                 } else {
-                    // Phone: Sidebar is the primary full-screen home view; opening a chat/bot/repo swaps to full-screen workspace
-                    if (sidebarOpen) {
-                        sidebarNode(Modifier.fillMaxSize())
-                    } else {
-                        mainWorkspaceNode(Modifier.fillMaxSize())
+                    // Phone: Sidebar is the primary full-screen home view with horizontal slide transitions
+                    AnimatedContent(
+                        targetState = sidebarOpen,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            if (!targetState) {
+                                // Opening chat/bot/GitHub: slide right-to-left
+                                (slideInHorizontally(tween(260)) { it } + fadeIn(tween(180)))
+                                    .togetherWith(slideOutHorizontally(tween(260)) { -it / 4 } + fadeOut(tween(180)))
+                            } else {
+                                // Closing chat/bot/GitHub back to sidebar: slide left-to-right
+                                (slideInHorizontally(tween(260)) { -it / 4 } + fadeIn(tween(180)))
+                                    .togetherWith(slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180)))
+                            }
+                        },
+                        label = "phoneWorkspaceSlide",
+                    ) { showingSidebar ->
+                        if (showingSidebar) {
+                            sidebarNode(Modifier.fillMaxSize())
+                        } else {
+                            mainWorkspaceNode(Modifier.fillMaxSize())
+                        }
                     }
                 }
 
@@ -512,22 +552,28 @@ private fun UtaruWorkspaceShell(
                 }
             }
         }
+
+        // Full-screen Settings overlay with right-to-left / left-to-right slide
+        androidx.compose.animation.AnimatedVisibility(
+            visible = settingsOpen,
+            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180)),
+        ) {
+            SettingsScreen(
+                selectedTab = settingsActiveTab,
+                onSelectTab = { settingsActiveTab = it },
+                state = state,
+                repo = repo,
+                onSyncBgService = onSyncBgService,
+                onOpenThemeEditor = { showThemeEditor = true },
+                onOpenSecurityJournal = { showSecurityJournal = true },
+                onOpenRecovery = { showRecovery = true },
+                onDismiss = { settingsOpen = false; settingsActiveTab = null },
+            )
+        }
     }
 
     // --- Unified Workspace Modals ---
-
-    settingsTab?.let { tab ->
-        SettingsDialog(
-            initialTab = tab,
-            state = state,
-            repo = repo,
-            onSyncBgService = onSyncBgService,
-            onOpenThemeEditor = { showThemeEditor = true },
-            onOpenSecurityJournal = { showSecurityJournal = true },
-            onOpenRecovery = { showRecovery = true },
-            onDismiss = { settingsTab = null },
-        )
-    }
 
     if (showThemeEditor) {
         ThemeEditorDialog(state = state, repo = repo, onDismiss = { showThemeEditor = false })

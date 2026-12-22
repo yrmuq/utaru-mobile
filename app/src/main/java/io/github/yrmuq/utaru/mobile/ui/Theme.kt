@@ -490,34 +490,36 @@ object UtaruFonts {
 @Immutable
 data class UtaruChatTypography(
     val fontFamily: FontFamily = UtaruFonts.JetBrainsMono,
-    val fontSizeSp: Int = 13,
+    val fontSizeSp: Int = 15,
+    val codeSizeSp: Int = 13,
+    val metaSizeSp: Int = 13,
 ) {
     val body: TextStyle
         get() = TextStyle(
             fontFamily = fontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.55f).sp,
+            lineHeight = (fontSizeSp * 1.52f).sp,
         )
 
     val workTitle: TextStyle
         get() = TextStyle(
             fontFamily = fontFamily,
-            fontSize = (fontSizeSp - 1).coerceAtLeast(10).sp,
-            lineHeight = ((fontSizeSp - 1).coerceAtLeast(10) * 1.4f).sp,
+            fontSize = (fontSizeSp - 1).coerceAtLeast(11).sp,
+            lineHeight = ((fontSizeSp - 1).coerceAtLeast(11) * 1.4f).sp,
         )
 
     val workCode: TextStyle
         get() = TextStyle(
             fontFamily = fontFamily,
-            fontSize = (fontSizeSp - 2).coerceAtLeast(9).sp,
-            lineHeight = ((fontSizeSp - 2).coerceAtLeast(9) * 1.45f).sp,
+            fontSize = codeSizeSp.sp,
+            lineHeight = (codeSizeSp * 1.45f).sp,
         )
 
     val meta: TextStyle
         get() = TextStyle(
             fontFamily = fontFamily,
-            fontSize = (fontSizeSp * 0.85f).coerceAtLeast(10f).sp,
-            lineHeight = (fontSizeSp * 1.2f).coerceAtLeast(13f).sp,
+            fontSize = metaSizeSp.sp,
+            lineHeight = (metaSizeSp * 1.3f).sp,
         )
 }
 
@@ -529,22 +531,22 @@ val LocalUtaruChatTypography = staticCompositionLocalOf {
     UtaruChatTypography()
 }
 
-private val UtaruUiTypography = Typography(
-    titleLarge = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp),
-    titleMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp),
-    titleSmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
-    bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-    labelLarge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 16.sp),
-    labelMedium = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 15.sp),
-    labelSmall = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 13.sp),
+private fun buildUiTypography(m: DevMetrics) = Typography(
+    titleLarge = TextStyle(fontSize = m.uiTitleLarge.sp, fontWeight = FontWeight.SemiBold, lineHeight = (m.uiTitleLarge * 1.3f).sp),
+    titleMedium = TextStyle(fontSize = m.uiTitleMedium.sp, fontWeight = FontWeight.SemiBold, lineHeight = (m.uiTitleMedium * 1.32f).sp),
+    titleSmall = TextStyle(fontSize = m.uiTitleSmall.sp, fontWeight = FontWeight.SemiBold, lineHeight = (m.uiTitleSmall * 1.32f).sp),
+    bodyLarge = TextStyle(fontSize = m.uiBodyLarge.sp, lineHeight = (m.uiBodyLarge * 1.4f).sp),
+    bodyMedium = TextStyle(fontSize = m.uiBodyMedium.sp, lineHeight = (m.uiBodyMedium * 1.38f).sp),
+    bodySmall = TextStyle(fontSize = m.uiBodySmall.sp, lineHeight = (m.uiBodySmall * 1.35f).sp),
+    labelLarge = TextStyle(fontSize = m.uiBodySmall.sp, fontWeight = FontWeight.SemiBold, lineHeight = (m.uiBodySmall * 1.32f).sp),
+    labelMedium = TextStyle(fontSize = (m.uiLabelText + 1).sp, fontWeight = FontWeight.Medium, lineHeight = ((m.uiLabelText + 1) * 1.3f).sp),
+    labelSmall = TextStyle(fontSize = m.uiLabelText.sp, fontWeight = FontWeight.Medium, lineHeight = (m.uiLabelText * 1.3f).sp),
 )
 
 val UtaruMonoStyle = TextStyle(
     fontFamily = UtaruFonts.JetBrainsMono,
-    fontSize = 12.sp,
-    lineHeight = 17.sp,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
 )
 
 @Composable
@@ -553,15 +555,19 @@ fun UtaruTheme(
     customThemes: List<UtaruThemeSpec> = emptyList(),
     builtInThemes: List<UtaruThemeSpec> = emptyList(),
     chatFont: String = "JetBrains Mono",
-    chatFontSizeSp: Int = 13,
+    chatFontSizeSp: Int = 15,
+    devMetrics: DevMetrics = DevMetrics.Defaults,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
     val palette = IniThemeEngine.resolvePalette(themePreference, systemDark, customThemes, builtInThemes)
     val scheme = IniThemeEngine.toColorScheme(palette)
+    val effectiveBodySp = if (devMetrics.isModified("chatBodyText")) devMetrics.chatBodyText else chatFontSizeSp
     val chatTypo = UtaruChatTypography(
         fontFamily = UtaruFonts.resolveChatFont(chatFont),
-        fontSizeSp = chatFontSizeSp.coerceIn(10, 26),
+        fontSizeSp = effectiveBodySp.coerceIn(10, 26),
+        codeSizeSp = devMetrics.chatCodeText.coerceIn(9, 22),
+        metaSizeSp = devMetrics.chatMetaText.coerceIn(9, 20),
     )
 
     val view = LocalView.current
@@ -578,11 +584,12 @@ fun UtaruTheme(
 
     CompositionLocalProvider(
         LocalUtaruColors provides palette,
+        LocalUtaruMetrics provides devMetrics,
         LocalUtaruChatTypography provides chatTypo,
     ) {
         MaterialTheme(
             colorScheme = scheme,
-            typography = UtaruUiTypography,
+            typography = buildUiTypography(devMetrics),
             content = content,
         )
     }

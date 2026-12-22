@@ -345,6 +345,7 @@ fun ChatScreen(
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
     val chatTypo = LocalUtaruChatTypography.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -678,9 +679,10 @@ fun ChatScreen(
                 }
 
                 // Floating twin-capsule #active-session-bar (75% header opacity)
+                val capsuleH = (m.chatCapsuleIcon + 20).coerceAtLeast(40).dp
                 Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = Modifier.fillMaxWidth().height(capsuleH + 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -688,15 +690,15 @@ fun ChatScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .height(38.dp)
+                                .height(capsuleH)
                                 .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
                                 .background(p.header.copy(alpha = 0.78f))
-                                .padding(start = 10.dp, end = 16.dp),
+                                .padding(start = 12.dp, end = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             if (profileObj != null) {
-                                UtaruAccountAvatar(profileObj.avatar, profileObj.provider, baseUrl, size = 18.dp)
+                                UtaruAccountAvatar(profileObj.avatar, profileObj.provider, baseUrl, size = m.chatCapsuleAvatar.dp)
                             }
                             Text(
                                 text = listOfNotNull(
@@ -704,7 +706,8 @@ fun ChatScreen(
                                     active.projectName,
                                     chatTitle.takeIf { it != active.projectName },
                                 ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                fontSize = m.chatCapsuleText.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = p.headerInk.fg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -717,12 +720,13 @@ fun ChatScreen(
                         Spacer(Modifier.width(6.dp))
 
                         // Right capsule: #active-session-tools with sliding triangle tray
+                        val capBtn = (m.chatCapsuleIcon + 13).coerceAtLeast(32).dp
                         Row(
                             modifier = Modifier
-                                .height(38.dp)
+                                .height(capsuleH)
                                 .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
                                 .background(p.header.copy(alpha = 0.78f))
-                                .padding(start = if (toolsTrayExpanded) 10.dp else 6.dp, end = 6.dp),
+                                .padding(start = if (toolsTrayExpanded) 12.dp else 8.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -735,26 +739,26 @@ fun ChatScreen(
                                         UtaruActionButton(
                                             enabled = !isBusy,
                                             onClick = { scope.launch { repo.chatCommand("fork") } },
-                                            padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
-                                        ) { Text(t(1225), style = MaterialTheme.typography.labelMedium) }
+                                            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                        ) { Text(t(1225), fontSize = m.chatCapsuleText.sp) }
                                     }
-                                    UtaruIconBtn(onClick = { scope.launch { repo.stopActiveSession() } }, size = 26.dp) {
-                                        Icon(Icons.Rounded.Close, t(741), tint = p.error, modifier = Modifier.size(16.dp))
+                                    UtaruIconBtn(onClick = { scope.launch { repo.stopActiveSession() } }, size = capBtn) {
+                                        Icon(Icons.Rounded.Close, t(741), tint = p.error, modifier = Modifier.size(m.chatCapsuleIcon.dp))
                                     }
                                 }
                             }
 
-                            UtaruIconBtn(onClick = { toolsTrayExpanded = !toolsTrayExpanded }, size = 26.dp) {
-                                Text(if (toolsTrayExpanded) "▸" else "◂", fontSize = 11.sp, color = p.headerInk.fg)
+                            UtaruIconBtn(onClick = { toolsTrayExpanded = !toolsTrayExpanded }, size = capBtn) {
+                                Text(if (toolsTrayExpanded) "▸" else "◂", fontSize = m.chatCapsuleText.sp, color = p.headerInk.fg)
                             }
 
                             Box {
-                                UtaruIconBtn(onClick = onOpenSecurityJournal, size = 26.dp) {
+                                UtaruIconBtn(onClick = onOpenSecurityJournal, size = capBtn) {
                                     Icon(
                                         Icons.Rounded.Security,
                                         t(1113),
                                         tint = if (state.state.securityUnread > 0) p.warning else p.headerInk.fg,
-                                        modifier = Modifier.size(17.dp),
+                                        modifier = Modifier.size(m.chatCapsuleIcon.dp),
                                     )
                                 }
                                 if (state.state.securityUnread > 0) {
@@ -830,7 +834,7 @@ fun ChatScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     if (isBusy) UtaruActivityDot("working", activeColor = p.windowInk.fg, mutedColor = p.windowInk.muted)
-                                    Text(statusNotice, style = MaterialTheme.typography.labelMedium, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -838,14 +842,14 @@ fun ChatScreen(
                         if (showJump) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(m.chatJumpBtn.dp)
                                     .clip(CircleShape)
                                     .background(p.input)
                                     .border(1.dp, p.border, CircleShape)
                                     .clickable { scope.launch { listState.animateScrollToItem(bottomSentinelIndex) } },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size((m.chatJumpBtn * 0.56f).dp))
                             }
                         }
 
@@ -854,18 +858,18 @@ fun ChatScreen(
                                 val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) }
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(7.dp))
                                         .background(p.warning)
-                                        .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                                        .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
                                         .clickable { scope.launch { repo.chatCommand("cancel") } }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     if (elapsedSec != null) {
-                                        Text(formatElapsedClock(elapsedSec), style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.warningInk.fg)
+                                        Text(formatElapsedClock(elapsedSec), style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp), color = p.warningInk.fg)
                                     }
-                                    Text(t(313), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = p.warningInk.fg)
+                                    Text(t(313), fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Bold, color = p.warningInk.fg)
                                 }
                             }
                         }
@@ -1142,7 +1146,7 @@ fun ChatScreen(
                         }
 
                         // Text input area (#web-chat-input, JetBrains Mono)
-                        val composerTextSize = (state.chatFontSize + 2).coerceAtLeast(15).sp
+                        val composerTextSize = m.composerInputText.sp
                         val composerTextStyle = chatTypo.body.copy(
                             fontSize = composerTextSize,
                             lineHeight = (composerTextSize.value * 1.42f).sp,
@@ -1183,15 +1187,16 @@ fun ChatScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             // [+] (clean plus button without dropdown caret)
+                            val composerTouch = (m.composerIcon + 12).dp
                             Box {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(composerTouch)
                                         .clip(CircleShape)
                                         .clickable { showAddMenu = true },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(m.composerIcon.dp))
                                 }
                                 AnchoredAbovePopup(
                                     expanded = showAddMenu,
@@ -1223,7 +1228,7 @@ fun ChatScreen(
                                 val schedMissed = state.chatScheduledMissed
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(composerTouch)
                                         .clip(CircleShape)
                                         .clickable {
                                             scope.launch {
@@ -1240,7 +1245,7 @@ fun ChatScreen(
                                     if (schedMissed > 0 || schedPending > 0) {
                                         Box(
                                             modifier = Modifier
-                                                .size(24.dp)
+                                                .size(m.composerIcon.dp)
                                                 .clip(CircleShape)
                                                 .border(1.7.dp, if (schedMissed > 0) p.error else p.inputInk.fg, CircleShape),
                                             contentAlignment = Alignment.Center,
@@ -1253,7 +1258,7 @@ fun ChatScreen(
                                             )
                                         }
                                     } else {
-                                        Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size(22.dp))
+                                        Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size((m.composerIcon - 2).coerceAtLeast(16).dp))
                                     }
                                 }
                             }
@@ -1268,12 +1273,12 @@ fun ChatScreen(
                                 Box {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(composerTouch)
                                             .clip(CircleShape)
                                             .clickable { showModeMenu = true },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = 23.dp)
+                                        UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
                                     }
                                     AnchoredAbovePopup(
                                         expanded = showModeMenu,
@@ -1311,7 +1316,7 @@ fun ChatScreen(
                                 Box {
                                     Text(
                                         text = buttonLabel,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = m.composerModelText.sp, fontWeight = FontWeight.Medium),
                                         color = p.inputInk.fg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1415,7 +1420,7 @@ fun ChatScreen(
                             } else 1f
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(m.composerSendBtn.dp)
                                     .alpha(pulseAlpha)
                                     .clip(CircleShape)
                                     .background(
@@ -1441,11 +1446,12 @@ fun ChatScreen(
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val sendIconDp = (m.composerSendBtn * 0.58f).dp
                                 when {
-                                    transcribing -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.accentInk.fg)
-                                    recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(21.dp))
-                                    hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(22.dp))
-                                    else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(21.dp))
+                                    transcribing -> CircularProgressIndicator(modifier = Modifier.size((m.composerSendBtn * 0.47f).dp), strokeWidth = 2.dp, color = p.accentInk.fg)
+                                    recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(sendIconDp))
+                                    hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(sendIconDp))
+                                    else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(sendIconDp))
                                 }
                             }
                         }
