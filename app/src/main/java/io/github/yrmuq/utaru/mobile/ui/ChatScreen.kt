@@ -16,6 +16,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,10 +36,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -71,7 +75,6 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Warning
@@ -338,7 +341,6 @@ private fun buildTimeline(
 fun ChatScreen(
     state: AppUiState,
     repo: UtaruRepository,
-    onOpenSecurityJournal: () -> Unit,
     onOpenDiff: (String) -> Unit,
     onOpenOrchestrator: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -362,8 +364,11 @@ fun ChatScreen(
     val expandedGroups = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     val expandedItems = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     var btwCard by remember(chatScopeKey) { mutableStateOf<Triple<String, String?, Boolean>?>(null) } // (question, answerOrError, loading)
-    var toolsTrayExpanded by remember { mutableStateOf(false) }
     var stepsExpanded by remember(chatScopeKey) { mutableStateOf(false) }
+    var initialScrolled by remember(chatScopeKey) { mutableStateOf(false) }
+    var forceScrollSignal by remember(chatScopeKey) { mutableIntStateOf(0) }
+    val seenKeys = remember(chatScopeKey) { mutableSetOf<String>() }
+    val animatingKeys = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
 
     var showAddMenu by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
@@ -400,9 +405,6 @@ fun ChatScreen(
     val isBusy = isBusyStatus(state.chatInfo?.status)
     val baseUrl = repo.currentBaseUrl()
     val profileObj = state.state.profiles.firstOrNull { it.id == active?.profileId }
-    val projectObj = state.state.projects.firstOrNull { it.name == active?.projectName }
-    val chatObj = projectObj?.chats?.firstOrNull { it.id == active?.chatId }
-    val chatTitle = if (active?.isDemo == true) t(432) else chatObj?.title?.ifBlank { t(30) } ?: active?.projectName ?: "Utaru"
     val isReadOnly = state.chatInfo?.writable == false
 
     // Wall-clock anchored elapsed timer (never drifts)
@@ -447,8 +449,52 @@ fun ChatScreen(
         }
     }
     val bottomSentinelIndex = timeline.size + (if (settings?.history == true) 1 else 0)
-    LaunchedEffect(timeline.size, state.chatMessages.lastOrNull()?.text?.length) {
-        if (timeline.isNotEmpty() && isNearBottom) {
+
+    // 1) On entering a chat, immediately land at the newest messages at the very bottom
+    LaunchedEffect(chatScopeKey, timeline.size) {
+        if (timeline.isNotEmpty() && !initialScrolled) {
+            timeline.forEach { seenKeys.add(it.key) }
+            listState.scrollToItem(bottomSentinelIndex)
+            initialScrolled = true
+        } else if (initialScrolled) {
+            // Mark newly arrived user messages for smooth slide-up entrance
+            var addedNew = false
+            timeline.forEach { entry ->
+                if (seenKeys.add(entry.key)) {
+                    addedNew = true
+                    if (entry is TimelineEntry.Single && entry.item.role == "user") {
+                        animatingKeys[entry.key] = true
+                    }
+                }
+            }
+            if (addedNew && isNearBottom) {
+                listState.animateScrollToItem(bottomSentinelIndex)
+            }
+        }
+    }
+
+    // Keep pinned to bottom during streaming updates when already near bottom
+    LaunchedEffect(state.chatMessages.lastOrNull()?.text?.length, state.chatPhase?.kind) {
+        if (initialScrolled && timeline.isNotEmpty() && isNearBottom) {
+            listState.scrollToItem(bottomSentinelIndex)
+        }
+    }
+
+    // 2) After sending a message, smoothly scroll to the very bottom
+    LaunchedEffect(forceScrollSignal) {
+        if (forceScrollSignal > 0 && timeline.isNotEmpty()) {
+            listState.animateScrollToItem(bottomSentinelIndex)
+        }
+    }
+
+    // 3) When the keyboard opens while at the bottom, keep the chat and latest statuses lifted above IME
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var stickToBottomOnIme by remember(chatScopeKey) { mutableStateOf(true) }
+    LaunchedEffect(isNearBottom, imeBottomPx) {
+        if (imeBottomPx == 0) {
+            stickToBottomOnIme = isNearBottom
+        } else if (stickToBottomOnIme && timeline.isNotEmpty()) {
             listState.scrollToItem(bottomSentinelIndex)
         }
     }
@@ -594,7 +640,11 @@ fun ChatScreen(
         draft = ""
         attachments.clear()
         selectedSkills.clear()
-        scope.launch { repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue) }
+        forceScrollSignal += 1
+        scope.launch {
+            repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
+            forceScrollSignal += 1
+        }
     }
 
     UtaruBackgroundBox(modifier = modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
@@ -626,7 +676,25 @@ fun ChatScreen(
                     }
 
                     items(timeline, key = { it.key }) { entry ->
-                        Box(modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth()) {
+                        val animateEntrance = animatingKeys[entry.key] == true
+                        val slideAnim = remember(entry.key) { Animatable(if (animateEntrance) 1f else 0f) }
+                        LaunchedEffect(entry.key, animateEntrance) {
+                            if (animateEntrance) {
+                                slideAnim.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+                                animatingKeys.remove(entry.key)
+                            }
+                        }
+                        val slideOffsetPx = with(density) { 42.dp.toPx() } * slideAnim.value
+                        Box(
+                            modifier = Modifier
+                                .animateItem()
+                                .widthIn(max = 830.dp)
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationY = slideOffsetPx
+                                    alpha = 1f - (slideAnim.value * 0.65f)
+                                },
+                        ) {
                             when (entry) {
                                 is TimelineEntry.Single -> {
                                     val allowEdit = !isBusy && state.chatQueued.isEmpty() && state.chatApprovals.isEmpty() &&
@@ -678,34 +746,29 @@ fun ChatScreen(
                     }
                 }
 
-                // Floating twin-capsule #active-session-bar (75% header opacity)
+                // Floating slim left capsule: account avatar + project name only (right capsule removed)
                 val capsuleH = (m.chatCapsuleIcon + 20).coerceAtLeast(40).dp
                 Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(capsuleH + 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.Start,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Left capsule: #active-session-identity
                         Row(
                             modifier = Modifier
-                                .weight(1f, fill = false)
+                                .widthIn(max = 320.dp)
                                 .height(capsuleH)
                                 .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
                                 .background(p.header.copy(alpha = 0.78f))
                                 .padding(start = 12.dp, end = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (profileObj != null) {
                                 UtaruAccountAvatar(profileObj.avatar, profileObj.provider, baseUrl, size = m.chatCapsuleAvatar.dp)
                             }
                             Text(
-                                text = listOfNotNull(
-                                    profileObj?.label,
-                                    active.projectName,
-                                    chatTitle.takeIf { it != active.projectName },
-                                ).joinToString(" · "),
+                                text = active.projectName,
                                 fontSize = m.chatCapsuleText.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = p.headerInk.fg,
@@ -714,62 +777,6 @@ fun ChatScreen(
                             )
                             if (isReadOnly) {
                                 Text(t(31), style = MaterialTheme.typography.labelSmall, color = p.headerInk.muted)
-                            }
-                        }
-
-                        Spacer(Modifier.width(6.dp))
-
-                        // Right capsule: #active-session-tools with sliding triangle tray
-                        val capBtn = (m.chatCapsuleIcon + 13).coerceAtLeast(32).dp
-                        Row(
-                            modifier = Modifier
-                                .height(capsuleH)
-                                .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
-                                .background(p.header.copy(alpha = 0.78f))
-                                .padding(start = if (toolsTrayExpanded) 12.dp else 8.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            AnimatedVisibility(visible = toolsTrayExpanded) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    UtaruIconBtn(onClick = { scope.launch { repo.stopActiveSession() } }, size = capBtn) {
-                                        Icon(Icons.Rounded.Close, t(741), tint = p.error, modifier = Modifier.size(m.chatCapsuleIcon.dp))
-                                    }
-                                }
-                            }
-
-                            UtaruIconBtn(onClick = { toolsTrayExpanded = !toolsTrayExpanded }, size = capBtn) {
-                                Text(if (toolsTrayExpanded) "▸" else "◂", fontSize = m.chatCapsuleText.sp, color = p.headerInk.fg)
-                            }
-
-                            Box {
-                                UtaruIconBtn(onClick = onOpenSecurityJournal, size = capBtn) {
-                                    Icon(
-                                        Icons.Rounded.Security,
-                                        t(1113),
-                                        tint = if (state.state.securityUnread > 0) p.warning else p.headerInk.fg,
-                                        modifier = Modifier.size(m.chatCapsuleIcon.dp),
-                                    )
-                                }
-                                if (state.state.securityUnread > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(p.error)
-                                            .padding(horizontal = 3.dp),
-                                    ) {
-                                        Text(
-                                            text = if (state.state.securityUnread > 99) "99+" else "${state.state.securityUnread}",
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = p.errorInk.fg,
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -796,12 +803,13 @@ fun ChatScreen(
                     }
                 }
 
-                // Transparent floating #web-chat-overlay row over transcript: [sticky status] | [centered ↓ jump] | [amber Stop + timer]
+                // Transparent floating #web-chat-overlay row over transcript: [status] | [centered ↓ jump] | [amber Stop + timer]
                 val statusNotice = when {
-                    state.chatInfo?.connecting == true -> t(1327)
+                    state.chatInfo?.connecting == true -> t(42)
                     state.chatConnection == "reconnecting" -> t(1320)
                     state.offlineMode -> t(1319)
-                    isBusy && !isNearBottom -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
+                    state.chatInfo?.status == "waiting" -> t(1326)
+                    isBusy -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
                     else -> ""
                 }
                 val showJump = !isNearBottom && timeline.size > 2

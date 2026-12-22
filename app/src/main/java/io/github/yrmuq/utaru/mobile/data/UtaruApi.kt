@@ -314,6 +314,23 @@ class UtaruApi(
         return client.newWebSocket(request, listener)
     }
 
+    fun fetchLatestMobileRelease(): Pair<String, String>? {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/yrmuq/utaru-mobile/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val obj = JSONObject(res.body.string())
+                val tag = obj.optString("tag_name").trim().removePrefix("v")
+                val url = obj.optString("html_url").trim()
+                if (tag.isBlank()) null else tag to url
+            }
+        }.getOrNull()
+    }
+
     companion object {
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

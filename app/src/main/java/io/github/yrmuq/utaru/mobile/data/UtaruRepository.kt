@@ -923,6 +923,23 @@ class UtaruRepository(
         refreshState()
     }
 
+    suspend fun restartChat(profileId: String, projectName: String, chatId: String) {
+        val st = _ui.value
+        val activeSid = st.activeChat
+            ?.takeIf { it.profileId == profileId && it.projectName == projectName && it.chatId == chatId }
+            ?.sessionId
+        val matchingSessions = st.state.sessions
+            .filter { it.profile == profileId && it.project == projectName && it.chat == chatId }
+            .map { it.id }
+        val toStop = (listOfNotNull(activeSid) + matchingSessions).distinct()
+        for (sid in toStop) {
+            runAuthed { base, tok -> api.stopSession(base, tok, sid) }
+        }
+        if (activeSid != null) closeChat()
+        refreshState()
+        openChat(profileId, projectName, chatId)
+    }
+
     suspend fun downloadFileToCache(url: String, fileName: String): File? = withContext(Dispatchers.IO) {
         val server = _ui.value.activeServer ?: return@withContext null
         val token = store.loadToken(server.id)

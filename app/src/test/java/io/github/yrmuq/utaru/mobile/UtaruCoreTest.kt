@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile
 
+import io.github.yrmuq.utaru.mobile.data.ChatPhase
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.data.UtaruException
@@ -183,5 +184,25 @@ class UtaruCoreTest {
         val exported = JSONObject(edited.toExportJson())
         assertEquals(62, exported.getJSONObject("changed").getInt("topBarHeight"))
         assertEquals(18, exported.getJSONObject("all").getInt("chatBodyText"))
+    }
+
+    @Test
+    fun localizePhaseTranslatesAllKindsAndToolDetailsWithoutLeakingEnglish() {
+        val ru = mapOf(
+            357 to "Чтение файла",
+            360 to "Изменение файлов",
+            378 to "Работает",
+            1249 to "Думает…",
+            1250 to "Выполняет команду…",
+            1316 to "Выполняет команду",
+            1318 to "Координирует субагентов",
+        )
+        val i18n = I18n(english = ru, active = ru, code = "ru")
+        assertEquals("Чтение файла", i18n.localizePhase(ChatPhase(kind = "tool", title = "read_file")))
+        assertEquals("Изменение файлов", i18n.localizePhase(ChatPhase(kind = "tool", title = "edit")))
+        assertEquals("Выполняет команду…", i18n.localizePhase(ChatPhase(kind = "tool", title = "unknownCustomTool")))
+        assertEquals("Координирует субагентов", i18n.localizePhase(ChatPhase(kind = "agents")))
+        assertEquals("Модель ещё думает…", i18n.localizePhase(ChatPhase(kind = "silent")))
+        assertEquals("Работает", i18n.localizePhase(ChatPhase(kind = "unknown_phase", title = "raw english")))
     }
 }

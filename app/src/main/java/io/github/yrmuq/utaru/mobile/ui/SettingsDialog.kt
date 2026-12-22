@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,8 +23,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -60,6 +64,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,6 +91,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import io.github.yrmuq.utaru.mobile.BuildConfig
 import io.github.yrmuq.utaru.mobile.data.AppNotificationSettings
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.AuthStatus
@@ -94,6 +101,7 @@ import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -132,6 +140,7 @@ fun SettingsScreen(
         SettingsTabEntry("vault", t(574), Icons.Rounded.Key),
         SettingsTabEntry("security", t(615), Icons.Rounded.Security),
         SettingsTabEntry("notifications", t(616), Icons.Rounded.Notifications),
+        SettingsTabEntry("updates", if (t.code == "ru") "Обновления" else "Updates", Icons.Rounded.SystemUpdate),
         SettingsTabEntry("dev", "Dev", Icons.Rounded.Code),
     )
 
@@ -288,10 +297,312 @@ fun SettingsScreen(
                                 onOpenSecurityJournal = { onDismiss(); onOpenSecurityJournal() },
                             )
                             "notifications" -> SettingsNotificationsTab(repo = repo)
+                            "updates" -> SettingsUpdatesTab(state = state, repo = repo)
                             "dev" -> SettingsDevTab(state = state, repo = repo)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ==================== UPDATES TAB ====================
+
+private fun isNewerSemver(current: String, latest: String): Boolean {
+    fun parts(v: String): List<Int> = v.trim().removePrefix("v").substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+    val cur = parts(current)
+    val lat = parts(latest)
+    if (cur.isEmpty() || lat.isEmpty()) return latest.trim() != current.trim()
+    val len = maxOf(cur.size, lat.size)
+    for (i in 0 until len) {
+        val c = cur.getOrElse(i) { 0 }
+        val l = lat.getOrElse(i) { 0 }
+        if (l != c) return l > c
+    }
+    return false
+}
+
+@Composable
+private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isRu = t.code == "ru"
+
+    var checking by remember { mutableStateOf(false) }
+    var mobileChecked by remember { mutableStateOf(false) }
+    var mobileLatest by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun checkAll() {
+        if (checking) return
+        scope.launch {
+            checking = true
+            try {
+                repo.refreshState()
+                mobileLatest = withContext(Dispatchers.IO) { repo.api.fetchLatestMobileRelease() }
+                mobileChecked = true
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkAll()
+    }
+
+    val anyCliUpdating = state.state.releases.any { it.updating }
+    LaunchedEffect(anyCliUpdating) {
+        while (anyCliUpdating) {
+            delay(2000)
+            repo.refreshState()
+        }
+    }
+
+    UtaruActionButton(
+        accent = true,
+        enabled = !checking,
+        onClick = { checkAll() },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(
+            text = when {
+                checking && isRu -> "Проверка обновлений…"
+                checking -> "Checking for updates…"
+                isRu -> "Проверить обновления"
+                else -> "Check for updates"
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+
+    // 1. CLI providers (Codex & Antigravity)
+    SettingsFieldset("CLI") {
+        if (state.state.releases.isEmpty()) {
+            Text(
+                text = if (isRu) "Нет данных о версиях CLI" else "No CLI version data",
+                style = MaterialTheme.typography.bodySmall,
+                color = winInk.muted,
+            )
+        } else {
+            state.state.releases.forEachIndexed { idx, rel ->
+                if (idx > 0) UtaruDivider(alpha = 0.5f)
+                val provColor = providerDefaultAccent(rel.provider)
+                val provName = if (rel.provider == "codex") "Codex" else "Antigravity"
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruStatusDot(color = provColor, size = 8.dp)
+                        Text(
+                            text = provName,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = winInk.fg,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = rel.current.ifBlank { t(58) },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = winInk.muted,
+                        )
+                    }
+
+                    when {
+                        rel.updating -> {
+                            val pct = rel.updatePercent
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (pct != null) {
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                        color = provColor,
+                                        trackColor = p.buttons,
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                        color = provColor,
+                                        trackColor = p.buttons,
+                                    )
+                                }
+                                Text(
+                                    text = if (isRu) "Установка… ${pct ?: 0}%" else "Installing… ${pct ?: 0}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = winInk.muted,
+                                )
+                            }
+                        }
+                        rel.available && rel.latest.isNotBlank() -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (isRu) "Доступна версия ${rel.latest}" else "Version ${rel.latest} available",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.success,
+                                )
+                                UtaruActionButton(
+                                    accent = true,
+                                    enabled = !rel.busy,
+                                    onClick = {
+                                        scope.launch {
+                                            repo.runAuthed { b, tok ->
+                                                repo.api.post(b, "cli/update", tok, JSONObject().put("provider", rel.provider))
+                                            }
+                                            repo.refreshState()
+                                        }
+                                    },
+                                    padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(if (isRu) "Установить" else "Install", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(
+                                text = if (isRu) "Установлена последняя версия" else "Up to date",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winInk.muted,
+                            )
+                        }
+                    }
+
+                    if (!rel.error.isNullOrBlank()) {
+                        Text(rel.error, style = MaterialTheme.typography.labelSmall, color = p.error)
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Utaru Server version
+    val appRel = state.state.appRelease
+    val serverVer = appRel?.current?.takeIf { it.isNotBlank() } ?: state.serverInfo?.version
+    SettingsFieldset(if (isRu) "Сервер Utaru" else "Utaru Server") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            UtaruStatusDot(color = p.accent, size = 8.dp)
+            Text(
+                text = "Utaru",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = winInk.fg,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = serverVer?.ifBlank { "—" } ?: "—",
+                style = MaterialTheme.typography.bodySmall,
+                color = winInk.muted,
+            )
+        }
+        if (appRel?.available == true && appRel.latest.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (isRu) "Доступна версия ${appRel.latest}" else "Version ${appRel.latest} available",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.success,
+                )
+                if (appRel.url.startsWith("https://")) {
+                    UtaruActionButton(
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, appRel.url.toUri())) }
+                        },
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(if (isRu) "Открыть" else "Open", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = if (isRu) "Установлена последняя версия" else "Up to date",
+                style = MaterialTheme.typography.labelSmall,
+                color = winInk.muted,
+            )
+        }
+    }
+
+    // 3. Mobile app version
+    val currentMobileVer = BuildConfig.VERSION_NAME
+    SettingsFieldset(if (isRu) "Мобильное приложение" else "Mobile App") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            UtaruStatusDot(color = p.link, size = 8.dp)
+            Text(
+                text = "Utaru Mobile",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = winInk.fg,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = currentMobileVer,
+                style = MaterialTheme.typography.bodySmall,
+                color = winInk.muted,
+            )
+        }
+        val latest = mobileLatest
+        when {
+            !mobileChecked -> {
+                Text(
+                    text = if (isRu) "Проверка…" else "Checking…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = winInk.muted,
+                )
+            }
+            latest == null -> {
+                Text(
+                    text = if (isRu) "Опубликованных релизов пока нет" else "No published releases yet",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = winInk.muted,
+                )
+            }
+            isNewerSemver(currentMobileVer, latest.first) -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (isRu) "Доступна версия ${latest.first}" else "Version ${latest.first} available",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.success,
+                    )
+                    if (latest.second.startsWith("https://")) {
+                        UtaruActionButton(
+                            accent = true,
+                            onClick = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, latest.second.toUri())) }
+                            },
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(if (isRu) "Скачать" else "Download", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            else -> {
+                Text(
+                    text = if (isRu) "Установлена последняя версия (${latest.first})" else "Up to date (${latest.first})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = winInk.muted,
+                )
             }
         }
     }

@@ -64,23 +64,66 @@ class I18n(
 
     fun localizePhase(phase: ChatPhase?): String {
         if (phase == null) return ""
-        if (phase.title.isNotBlank()) return phase.title
-        if (phase.label.isNotBlank()) return phase.label
-        return when (phase.kind.lowercase(Locale.ROOT)) {
+        val kind = phase.kind.lowercase(Locale.ROOT).trim()
+        val detail = phase.title.trim()
+        if (kind == "tool" || kind == "command") {
+            localizeToolDetail(detail)?.let { return it }
+            val base = invoke(if (kind == "command") 1316 else 1250)
+            if (detail.isEmpty()) return base
+            if (kind == "command") {
+                val cmd = detail.replace(Regex("""^(?:[\w./-]+/)?(?:bash|zsh|sh)\s+-[il]*c\s+["']?"""), "").trimStart()
+                val exe = Regex("""^[\w./+-]+(?=\s|$)""").find(cmd)?.value?.substringAfterLast('/')
+                localizeToolDetail(exe.orEmpty())?.let { return it }
+                return if (!exe.isNullOrBlank()) "$base · ${exe.take(28)}" else base
+            }
+            // Avoid leaking raw English camelCase/snake_case tool identifiers in Russian UI
+            val isRawAsciiIdent = detail.matches(Regex("""^[A-Za-z][A-Za-z0-9_.:/-]*$"""))
+            return if (code == "ru" && isRawAsciiIdent) base else "$base · ${detail.take(36)}"
+        }
+        val label = when (kind) {
             "thinking" -> invoke(1249)
-            "tool", "command" -> invoke(1316)
             "responding", "writing" -> invoke(1251)
-            "retrying" -> invoke(1317)
-            "subagents", "coordinating" -> invoke(1318)
-            "recovering" -> invoke(1321)
-            "stalled" -> invoke(1322)
+            "retry", "retrying" -> if (code == "ru") "Повтор запроса…" else "Retrying request…"
+            "agents", "subagents", "coordinating" -> invoke(1318)
+            "offline" -> invoke(1319)
+            "reconnecting" -> invoke(1320)
+            "recovering" -> if (code == "ru") "Восстанавливаю сессию…" else "Recovering session…"
+            "silent", "stalled" -> if (code == "ru") "Модель ещё думает…" else "Still thinking…"
             "stopping" -> invoke(1323)
+            "error" -> invoke(1324)
+            "quota" -> invoke(1325)
             "waiting", "approval" -> invoke(1326)
             "connecting" -> invoke(1327)
             "sending" -> invoke(1334)
             "working" -> invoke(378)
-            else -> phase.kind
+            else -> ""
         }
+        if (label.isEmpty()) return invoke(378)
+        return if (kind == "quota" && detail.isNotEmpty()) "$label · ${detail.take(36)}" else label
+    }
+
+    private fun localizeToolDetail(raw: String): String? {
+        val norm = raw.trim().lowercase(Locale.ROOT).replace(Regex("[\\s-]+"), "_")
+        if (norm.isEmpty()) return null
+        val id = when (norm) {
+            "read", "read_file", "view_file", "cat", "head", "tail" -> 357
+            "search", "websearch", "web_search", "search_web", "grep", "rg", "find", "grep_search", "find_by_name" -> 358
+            "list", "listfiles", "list_files", "list_dir", "ls" -> 359
+            "edit", "write", "edit_file", "write_file", "write_to_file", "apply_patch", "replace_file_content", "multi_replace_file_content" -> 360
+            "delete", "remove", "rm" -> 361
+            "move", "mv", "rename" -> 362
+            "fetch", "curl", "wget", "read_url_content" -> 363
+            "contextcompaction", "context_compaction", "compact" -> 364
+            "imageview", "image_view", "imagegeneration", "image_generation", "generate_image" -> 365
+            "git" -> 366
+            "pytest", "test", "tests" -> 367
+            "make", "build", "gradle", "gradlew" -> 368
+            "execute", "run_command", "shell", "bash", "sh", "zsh" -> 1316
+            "think", "thought", "reasoning" -> 1249
+            "other", "tool", "mcp" -> 1250
+            else -> null
+        } ?: return null
+        return invoke(id).takeIf { it.isNotBlank() }
     }
 
     companion object {

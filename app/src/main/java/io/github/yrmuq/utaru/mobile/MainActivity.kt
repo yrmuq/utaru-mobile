@@ -344,11 +344,23 @@ private fun UtaruWorkspaceShell(
             sidebarOpen = true
         }
 
+        val focusedQuotaProfileId = if (
+            workspaceView == WorkspaceView.CHAT &&
+            state.activeChat != null &&
+            !state.activeChat.isDemo &&
+            (wide || !sidebarOpen)
+        ) {
+            state.activeChat.profileId
+        } else {
+            null
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             UtaruTopBar(
                 state = state,
                 repo = repo,
                 sidebarOpen = sidebarOpen,
+                focusedProfileId = focusedQuotaProfileId,
                 onToggleSidebar = {
                     if (wide) {
                         sidebarOpen = !sidebarOpen
@@ -368,7 +380,6 @@ private fun UtaruWorkspaceShell(
                         repo = repo,
                         mode = sidebarMode,
                         wideLayout = wide,
-                        devUnlocked = true,
                         selectedBotId = if (workspaceView == WorkspaceView.BOT) selectedBotId else null,
                         selectedGithubRepo = selectedGithubRepo,
                         onModeChange = { nextMode ->
@@ -388,6 +399,11 @@ private fun UtaruWorkspaceShell(
                             workspaceView = WorkspaceView.CHAT
                             repo.openSplitChat(profId, projName, chatId)
                         },
+                        onRestartChat = { profId, projName, chatId ->
+                            workspaceView = WorkspaceView.CHAT
+                            if (!wide) sidebarOpen = false
+                            scope.launch { repo.restartChat(profId, projName, chatId) }
+                        },
                         onOpenBot = { bid ->
                             selectedBotId = bid
                             workspaceView = WorkspaceView.BOT
@@ -400,6 +416,7 @@ private fun UtaruWorkspaceShell(
                             if (!wide) sidebarOpen = false
                         },
                         onOpenSettings = { tab -> openSettings(tab) },
+                        onOpenSecurityJournal = { showSecurityJournal = true },
                         onOpenAccountLogin = { loginProfile = it },
                         onOpenAccountStorage = { storageProfile = it },
                         onOpenOrchestrator = { orchestratorProfileId = it.id },
@@ -424,7 +441,6 @@ private fun UtaruWorkspaceShell(
                                 ChatScreen(
                                     state = state,
                                     repo = repo,
-                                    onOpenSecurityJournal = { showSecurityJournal = true },
                                     onOpenDiff = { diffProjectName = it },
                                     onOpenOrchestrator = { orchestratorProfileId = it },
                                     modifier = mod,
@@ -446,7 +462,6 @@ private fun UtaruWorkspaceShell(
                                     ChatScreen(
                                         state = state,
                                         repo = repo,
-                                        onOpenSecurityJournal = { showSecurityJournal = true },
                                         onOpenDiff = { diffProjectName = it },
                                         onOpenOrchestrator = { orchestratorProfileId = it },
                                         modifier = Modifier.weight(1f - splitRatio).fillMaxHeight(),
@@ -479,7 +494,6 @@ private fun UtaruWorkspaceShell(
                                 ChatScreen(
                                     state = state,
                                     repo = repo,
-                                    onOpenSecurityJournal = { showSecurityJournal = true },
                                     onOpenDiff = { diffProjectName = it },
                                     onOpenOrchestrator = { orchestratorProfileId = it },
                                     modifier = mod,

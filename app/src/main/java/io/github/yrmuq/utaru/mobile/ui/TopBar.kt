@@ -68,6 +68,7 @@ fun UtaruTopBar(
     state: AppUiState,
     repo: UtaruRepository,
     sidebarOpen: Boolean,
+    focusedProfileId: String? = null,
     onToggleSidebar: () -> Unit,
     onBrandDevTap: () -> Unit = {},
 ) {
@@ -137,8 +138,10 @@ fun UtaruTopBar(
                 )
             }
 
-            // #usage-strip
-            val signedInProfiles = state.state.profiles.filter { it.signedIn }
+            // #usage-strip (inside an active chat, show only that chat's account limits)
+            val signedInProfiles = state.state.profiles.filter {
+                it.signedIn && (focusedProfileId == null || it.id == focusedProfileId)
+            }
             if (signedInProfiles.isNotEmpty()) {
                 Row(
                     modifier = Modifier
