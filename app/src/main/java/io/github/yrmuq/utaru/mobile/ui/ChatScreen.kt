@@ -25,19 +25,25 @@ import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -45,12 +51,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.pager.HorizontalPager
@@ -203,6 +210,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private sealed class TimelineEntry {
@@ -1480,30 +1488,42 @@ fun ChatScreen(
         }
     }
 
-    // Skills picker dialog
+    // Skills picker dialog (dismiss by tapping outside or pressing Back)
     if (showSkillsDialog) {
         val winInk = p.windowInk
-        AlertDialog(
-            onDismissRequest = { showSkillsDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(744), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    availableSkills.forEach { sk ->
-                        val picked = sk.path in selectedSkills
-                        UtaruActionButton(
-                            onClick = { if (picked) selectedSkills.remove(sk.path) else selectedSkills.add(sk.path) },
-                            selected = picked,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
+        Dialog(onDismissRequest = { showSkillsDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = t(744),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+                    Column(
+                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        availableSkills.forEach { sk ->
+                            val picked = sk.path in selectedSkills
+                            UtaruActionButton(
+                                onClick = { if (picked) selectedSkills.remove(sk.path) else selectedSkills.add(sk.path) },
+                                selected = picked,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
+                        }
                     }
                 }
-            },
-            confirmButton = { UtaruActionButton(onClick = { showSkillsDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
-        )
+            }
+        }
     }
 
     // Attachment range dialog
@@ -3020,6 +3040,7 @@ private fun WheelNumberPicker(
     val winInk = p.windowInk
     val context = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val count = range.last - range.first + 1
     if (count <= 0) return
@@ -3029,8 +3050,52 @@ private fun WheelNumberPicker(
     val centerBase = (loops / 2) * count
     val clampedInitial = (value - range.first).coerceIn(0, count - 1)
     val wheelState = rememberLazyListState(initialFirstVisibleItemIndex = centerBase + clampedInitial)
-    val flingBehavior = rememberSnapFlingBehavior(lazyListState = wheelState)
     val itemHeight = 40.dp
+    val itemHeightPx = with(density) { itemHeight.toPx() }
+    val decaySpec = rememberSplineBasedDecay<Float>()
+    val wheelEaseOut = remember { CubicBezierEasing(0.18f, 0.89f, 0.32f, 1.0f) }
+
+    val flingBehavior = remember(wheelState, itemHeightPx, decaySpec) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val currentOffsetPx = wheelState.firstVisibleItemScrollOffset.toFloat()
+                val rawDecayPx = decaySpec.calculateTargetValue(0f, initialVelocity)
+                val projectedPx = currentOffsetPx + rawDecayPx
+                val targetSlotDelta = (projectedPx / itemHeightPx).roundToInt()
+                val snappedDeltaPx = (targetSlotDelta * itemHeightPx) - currentOffsetPx
+                val distancePx = abs(snappedDeltaPx)
+                if (distancePx < 0.5f) return 0f
+
+                val isFlick = abs(initialVelocity) > 150f
+                val durationMs = if (isFlick) {
+                    ((distancePx / abs(initialVelocity).coerceAtLeast(300f)) * 1850f)
+                        .toInt()
+                        .coerceIn(240, 1150)
+                } else {
+                    160
+                }
+                val easing = if (isFlick) wheelEaseOut else FastOutSlowInEasing
+
+                var lastVal = 0f
+                AnimationState(initialValue = 0f).animateTo(
+                    targetValue = snappedDeltaPx,
+                    animationSpec = tween(durationMillis = durationMs, easing = easing),
+                ) {
+                    val delta = this.value - lastVal
+                    val consumed = scrollBy(delta)
+                    lastVal += consumed
+                }
+                return 0f
+            }
+        }
+    }
+
+    val wheelNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
+        }
+    }
 
     val centerIndex by remember {
         derivedStateOf {
@@ -3041,17 +3106,18 @@ private fun WheelNumberPicker(
         }
     }
 
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
     var lastEmitted by remember { mutableIntStateOf(value) }
     LaunchedEffect(centerIndex) {
         val nextVal = range.first + (centerIndex % count)
         if (nextVal != lastEmitted) {
             lastEmitted = nextVal
             UtaruTactileFeedback.playWheelTick(context, view)
-            onValueChange(nextVal)
+            currentOnValueChange(nextVal)
         }
     }
 
-    // Sync wheel if caller updates value programmatically (e.g., tapping Edit on a scheduled item)
+    // Sync wheel if caller updates value programmatically (e.g., tapping Edit or switching tabs)
     LaunchedEffect(value) {
         val curVal = range.first + (centerIndex % count)
         if (value != curVal && value in range) {
@@ -3065,7 +3131,9 @@ private fun WheelNumberPicker(
         flingBehavior = flingBehavior,
         contentPadding = PaddingValues(vertical = itemHeight),
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.height(itemHeight * 3),
+        modifier = modifier
+            .height(itemHeight * 3)
+            .nestedScroll(wheelNestedScroll),
     ) {
         items(totalItems) { idx ->
             val itemVal = range.first + (idx % count)
@@ -3210,25 +3278,34 @@ private fun ScheduleDialog(
                 modifier = Modifier.padding(14.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(t(715), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = t(715),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = winInk.fg,
+                        )
                         val wallTime = if (response.serverWallHour != null && response.serverWallMinute != null) {
                             "${response.serverWallHour.toString().padStart(2, '0')}:${response.serverWallMinute.toString().padStart(2, '0')} · ${response.timezone}"
                         } else response.timezone
-                        Text(wallTime, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
+                        Text(
+                            text = wallTime,
+                            style = UtaruMonoStyle.copy(fontSize = 14.sp),
+                            color = winInk.muted,
+                        )
                     }
-                    UtaruIconBtn(onClick = onDismiss, size = 28.dp) {
-                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
+                    UtaruIconBtn(onClick = onDismiss, size = 32.dp) {
+                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(18.dp))
                     }
                 }
 
-                // Kind tabs (Exact time | Timer)
+                // Kind tabs (Time | Timer)
                 Row(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.buttons).border(1.dp, p.border, RoundedCornerShape(8.dp)).padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    listOf("time" to t(716), "timer" to t(717)).forEach { (id, label) ->
+                    val timeLabel = if (t.code == "ru") "Время" else "Time"
+                    listOf("time" to timeLabel, "timer" to t(717)).forEach { (id, label) ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -3243,7 +3320,7 @@ private fun ScheduleDialog(
                     }
                 }
 
-                // iOS-style wheel pickers for Hours and Minutes
+                // iOS-style inertial wheel pickers at identical coordinates for both tabs (":" vs "/")
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3259,62 +3336,40 @@ private fun ScheduleDialog(
                             .background(p.selected.copy(alpha = 0.45f))
                             .border(1.dp, p.border.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
                     )
-                    if (kind == "time") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WheelNumberPicker(
+                            value = if (kind == "time") exactHour else timerHours,
+                            range = 0..23,
+                            onValueChange = { next ->
+                                if (kind == "time") exactHour = next else timerHours = next
+                                formError = null
+                            },
+                            padZero = true,
+                            modifier = Modifier.width(68.dp),
+                        )
+                        Box(
+                            modifier = Modifier.width(20.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            WheelNumberPicker(
-                                value = exactHour,
-                                range = 0..23,
-                                onValueChange = { exactHour = it; formError = null },
-                                padZero = true,
-                                modifier = Modifier.width(68.dp),
-                            )
                             Text(
-                                text = ":",
+                                text = if (kind == "time") ":" else "/",
                                 style = UtaruMonoStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                                 color = winInk.fg,
                             )
-                            WheelNumberPicker(
-                                value = exactMinute,
-                                range = 0..59,
-                                onValueChange = { exactMinute = it; formError = null },
-                                padZero = true,
-                                modifier = Modifier.width(68.dp),
-                            )
                         }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            WheelNumberPicker(
-                                value = timerHours,
-                                range = 0..23,
-                                onValueChange = { timerHours = it; formError = null },
-                                padZero = false,
-                                modifier = Modifier.width(56.dp),
-                            )
-                            Text(
-                                text = t(868),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = winInk.muted,
-                                modifier = Modifier.padding(end = 10.dp),
-                            )
-                            WheelNumberPicker(
-                                value = timerMinutes,
-                                range = 0..59,
-                                onValueChange = { timerMinutes = it; formError = null },
-                                padZero = true,
-                                modifier = Modifier.width(56.dp),
-                            )
-                            Text(
-                                text = t(867),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = winInk.muted,
-                            )
-                        }
+                        WheelNumberPicker(
+                            value = if (kind == "time") exactMinute else timerMinutes,
+                            range = 0..59,
+                            onValueChange = { next ->
+                                if (kind == "time") exactMinute = next else timerMinutes = next
+                                formError = null
+                            },
+                            padZero = true,
+                            modifier = Modifier.width(68.dp),
+                        )
                     }
                 }
 
@@ -3444,27 +3499,39 @@ private fun ScheduleDialog(
     }
 
     if (showScheduleSkillsDialog) {
-        AlertDialog(
-            onDismissRequest = { showScheduleSkillsDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(744), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    availableSkills.forEach { sk ->
-                        val picked = sk.path in scheduleSkills
-                        UtaruActionButton(
-                            onClick = { if (picked) scheduleSkills.remove(sk.path) else scheduleSkills.add(sk.path) },
-                            selected = picked,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
+        Dialog(onDismissRequest = { showScheduleSkillsDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = t(744),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+                    Column(
+                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        availableSkills.forEach { sk ->
+                            val picked = sk.path in scheduleSkills
+                            UtaruActionButton(
+                                onClick = { if (picked) scheduleSkills.remove(sk.path) else scheduleSkills.add(sk.path) },
+                                selected = picked,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
+                        }
                     }
                 }
-            },
-            confirmButton = { UtaruActionButton(onClick = { showScheduleSkillsDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
-        )
+            }
+        }
     }
 
     scheduleRangeIdx?.let { idx ->
@@ -3678,6 +3745,7 @@ private fun AnchoredAbovePopup(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
+    BackHandler(enabled = true, onBack = onDismissRequest)
     val p = LocalUtaruColors.current
     val density = LocalDensity.current
     val gapPx = with(density) { 2.dp.roundToPx() }
@@ -3708,7 +3776,11 @@ private fun AnchoredAbovePopup(
     Popup(
         popupPositionProvider = positionProvider,
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true),
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
     ) {
         Box(modifier = Modifier.padding(6.dp)) {
             Surface(

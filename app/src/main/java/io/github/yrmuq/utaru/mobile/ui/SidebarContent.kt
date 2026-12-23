@@ -2,6 +2,7 @@ package io.github.yrmuq.utaru.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,9 +29,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -42,6 +48,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +77,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.BotSummary
 import io.github.yrmuq.utaru.mobile.data.ChatItem
@@ -258,6 +267,38 @@ fun SidebarContent(
         repo.store.expandedProjects = expandedProjects.filterValues { it }.keys.toSet()
     }
 
+    fun reorderProjectInContainer(
+        siblings: List<ProjectItem>,
+        idx: Int,
+        moveUp: Boolean,
+        containerProfileId: String?,
+        containerListId: String?,
+    ) {
+        val proj = siblings.getOrNull(idx) ?: return
+        val beforeName = if (moveUp) {
+            if (idx <= 0) return
+            siblings[idx - 1].name
+        } else {
+            if (idx >= siblings.lastIndex) return
+            if (idx + 2 < siblings.size) siblings[idx + 2].name else null
+        }
+        scope.launch {
+            repo.runAuthed { b, tok ->
+                repo.api.post(
+                    b,
+                    "projects/reorder",
+                    tok,
+                    JSONObject()
+                        .put("name", proj.name)
+                        .put("profile", containerProfileId ?: JSONObject.NULL)
+                        .put("list", containerListId ?: JSONObject.NULL)
+                        .put("before", beforeName ?: JSONObject.NULL),
+                )
+            }
+            repo.refreshState()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -414,14 +455,32 @@ fun SidebarContent(
                                     DropdownMenu(
                                         expanded = showAccMenu,
                                         onDismissRequest = { showAccMenu = false },
-                                        modifier = Modifier.background(p.submenu),
+                                        shape = RoundedCornerShape(12.dp),
+                                        containerColor = p.submenu,
+                                        border = BorderStroke(1.dp, p.border),
                                     ) {
                                         DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                    tint = p.submenuInk.fg,
+                                                    modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                )
+                                            },
                                             text = { Text(t(275), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                             onClick = { showAccMenu = false; accountEditorTarget = false to profile },
                                         )
                                         if (idx > 0) {
                                             DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowUpward,
+                                                        contentDescription = null,
+                                                        tint = p.submenuInk.fg,
+                                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                    )
+                                                },
                                                 text = { Text(t(257), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                                 onClick = {
                                                     showAccMenu = false
@@ -436,6 +495,14 @@ fun SidebarContent(
                                         }
                                         if (idx < profiles.lastIndex) {
                                             DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowDownward,
+                                                        contentDescription = null,
+                                                        tint = p.submenuInk.fg,
+                                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                    )
+                                                },
                                                 text = { Text(t(258), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                                 onClick = {
                                                     showAccMenu = false
@@ -451,6 +518,14 @@ fun SidebarContent(
                                         }
                                         if (!profile.signedIn) {
                                             DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Rounded.Login,
+                                                        contentDescription = null,
+                                                        tint = p.submenuInk.fg,
+                                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                    )
+                                                },
                                                 text = { Text(t(37), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                                 onClick = {
                                                     showAccMenu = false
@@ -493,7 +568,7 @@ fun SidebarContent(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         )
                                     } else {
-                                        accountProjects.forEach { proj ->
+                                        accountProjects.forEachIndexed { projIdx, proj ->
                                             SidebarProjectBlock(
                                                 project = proj,
                                                 state = state,
@@ -508,6 +583,12 @@ fun SidebarContent(
                                                 onToggleProject = { toggleProject(proj.name) },
                                                 onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                                 onOpenProjectSettings = { projectSettingsTarget = proj },
+                                                onMoveUp = if (projIdx > 0) {
+                                                    { reorderProjectInContainer(accountProjects, projIdx, true, profile.id, null) }
+                                                } else null,
+                                                onMoveDown = if (projIdx < accountProjects.lastIndex) {
+                                                    { reorderProjectInContainer(accountProjects, projIdx, false, profile.id, null) }
+                                                } else null,
                                                 onOpenChat = onOpenChat,
                                                 onOpenSplitChat = onOpenSplitChat,
                                                 onRestartChat = { profId, ch -> onRestartChat(profId, proj.name, ch.id) },
@@ -531,7 +612,7 @@ fun SidebarContent(
                 }
 
                 // Custom Project Lists
-                lists.forEach { list ->
+                lists.forEachIndexed { listIdx, list ->
                     item(key = "list_${list.id}") {
                         val isCollapsed = collapsedLists[list.id] == true && query.isEmpty()
                         val listProjects = state.state.projects.filter { it.list == list.id }
@@ -588,13 +669,23 @@ fun SidebarContent(
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }, modifier = Modifier.background(p.submenu)) {
+                                    DropdownMenu(
+                                        expanded = showListMenu,
+                                        onDismissRequest = { showListMenu = false },
+                                        shape = RoundedCornerShape(12.dp),
+                                        containerColor = p.submenu,
+                                        border = BorderStroke(1.dp, p.border),
+                                    ) {
                                         DropdownMenuItem(
-                                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                            onClick = { showListMenu = false; newProjectName = ""; newProjectTarget = null to list.id },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(t(1214), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                    tint = p.submenuInk.fg,
+                                                    modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                )
+                                            },
+                                            text = { Text(t(275), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                             onClick = {
                                                 showListMenu = false
                                                 listDialogName = list.name
@@ -602,10 +693,61 @@ fun SidebarContent(
                                                 renameListTarget = list
                                             },
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text(t(1215), style = MaterialTheme.typography.bodySmall, color = p.error) },
-                                            onClick = { showListMenu = false; deleteListTarget = list },
-                                        )
+                                        if (listIdx > 0) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowUpward,
+                                                        contentDescription = null,
+                                                        tint = p.submenuInk.fg,
+                                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                    )
+                                                },
+                                                text = { Text(t(257), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = {
+                                                    showListMenu = false
+                                                    scope.launch {
+                                                        repo.runAuthed { b, tok ->
+                                                            repo.api.post(
+                                                                b,
+                                                                "project-lists/reorder",
+                                                                tok,
+                                                                JSONObject().put("id", list.id).put("before", lists[listIdx - 1].id),
+                                                            )
+                                                        }
+                                                        repo.refreshState()
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (listIdx < lists.lastIndex) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowDownward,
+                                                        contentDescription = null,
+                                                        tint = p.submenuInk.fg,
+                                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                                    )
+                                                },
+                                                text = { Text(t(258), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = {
+                                                    showListMenu = false
+                                                    val beforeId = if (listIdx + 2 < lists.size) lists[listIdx + 2].id else null
+                                                    scope.launch {
+                                                        repo.runAuthed { b, tok ->
+                                                            repo.api.post(
+                                                                b,
+                                                                "project-lists/reorder",
+                                                                tok,
+                                                                JSONObject().put("id", list.id).put("before", beforeId ?: JSONObject.NULL),
+                                                            )
+                                                        }
+                                                        repo.refreshState()
+                                                    }
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                                 UtaruIconBtn(
@@ -617,7 +759,7 @@ fun SidebarContent(
                             }
                             if (!isCollapsed) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                                    listProjects.forEach { proj ->
+                                    listProjects.forEachIndexed { projIdx, proj ->
                                         SidebarProjectBlock(
                                             project = proj,
                                             state = state,
@@ -632,6 +774,12 @@ fun SidebarContent(
                                             onToggleProject = { toggleProject(proj.name) },
                                             onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                             onOpenProjectSettings = { projectSettingsTarget = proj },
+                                            onMoveUp = if (projIdx > 0) {
+                                                { reorderProjectInContainer(listProjects, projIdx, true, null, list.id) }
+                                            } else null,
+                                            onMoveDown = if (projIdx < listProjects.lastIndex) {
+                                                { reorderProjectInContainer(listProjects, projIdx, false, null, list.id) }
+                                            } else null,
                                             onOpenChat = onOpenChat,
                                             onOpenSplitChat = onOpenSplitChat,
                                             onRestartChat = { profId, ch -> onRestartChat(profId, proj.name, ch.id) },
@@ -679,7 +827,7 @@ fun SidebarContent(
                             }
                             if (!isCollapsed) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                                    unassigned.forEach { proj ->
+                                    unassigned.forEachIndexed { projIdx, proj ->
                                         SidebarProjectBlock(
                                             project = proj,
                                             state = state,
@@ -694,6 +842,12 @@ fun SidebarContent(
                                             onToggleProject = { toggleProject(proj.name) },
                                             onToggleArchive = { expandedArchives[proj.name] = !(expandedArchives[proj.name] ?: false) },
                                             onOpenProjectSettings = { projectSettingsTarget = proj },
+                                            onMoveUp = if (projIdx > 0) {
+                                                { reorderProjectInContainer(unassigned, projIdx, true, null, null) }
+                                            } else null,
+                                            onMoveDown = if (projIdx < unassigned.lastIndex) {
+                                                { reorderProjectInContainer(unassigned, projIdx, false, null, null) }
+                                            } else null,
                                             onOpenChat = onOpenChat,
                                             onOpenSplitChat = onOpenSplitChat,
                                             onRestartChat = { profId, ch -> onRestartChat(profId, proj.name, ch.id) },
@@ -849,73 +1003,137 @@ fun SidebarContent(
         val winInk = p.windowInk
         val renaming = renameListTarget
         val isRu = t.code == "ru"
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (renaming == null) t(1212) else t(1214), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.90f),
+                shape = RoundedCornerShape(16.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (renaming == null) t(1212) else t(275),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isRu) "Список" else "List",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = winInk.muted,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .clickable { showListEmojiPicker = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!listDialogEmoji.isNullOrBlank()) {
+                                    Text(listDialogEmoji.orEmpty(), fontSize = 22.sp)
+                                } else {
+                                    Text("≡", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.inputInk.muted)
+                                }
+                            }
+                            UtaruInputField(
+                                value = listDialogName,
+                                onValueChange = { listDialogName = it },
+                                placeholder = t(1213),
+                                shape = RoundedCornerShape(8.dp),
+                                verticalPadding = 0.dp,
+                                modifier = Modifier.weight(1f).height(44.dp),
+                            )
+                        }
+                    }
+
+                    if (renaming != null) {
+                        UtaruDivider()
+                        UtaruActionButton(
+                            danger = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                showNewListDialog = false
+                                renameListTarget = null
+                                showListEmojiPicker = false
+                                deleteListTarget = renaming
+                            },
+                        ) {
+                            Text(
+                                text = if (isRu) "Удалить" else "Delete",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    UtaruDivider()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.input)
-                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
-                                .clickable { showListEmojiPicker = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (!listDialogEmoji.isNullOrBlank()) {
-                                Text(listDialogEmoji.orEmpty(), fontSize = 21.sp)
-                            } else {
-                                Text("≡", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.inputInk.muted)
-                            }
-                        }
-                        UtaruInputField(
-                            value = listDialogName,
-                            onValueChange = { listDialogName = it },
-                            placeholder = t(1213),
+                        UtaruActionButton(
+                            enabled = listDialogName.isNotBlank(),
+                            accent = true,
                             modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Text(
-                        text = if (isRu) "Нажмите на значок слева, чтобы выбрать эмодзи" else "Tap the icon on the left to pick an emoji",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = winInk.muted,
-                    )
-                }
-            },
-            confirmButton = {
-                UtaruActionButton(enabled = listDialogName.isNotBlank(), accent = true, onClick = {
-                    val name = listDialogName.trim()
-                    val emoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
-                    showNewListDialog = false
-                    renameListTarget = null
-                    showListEmojiPicker = false
-                    scope.launch {
-                        if (renaming == null) {
-                            val body = JSONObject().put("name", name).put("emoji", emoji ?: JSONObject.NULL)
-                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, body) }
-                        } else {
-                            val body = JSONObject().put("id", renaming.id).put("name", name).put("emoji", emoji ?: JSONObject.NULL)
-                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, body) }
+                            onClick = {
+                                val name = listDialogName.trim()
+                                val emoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
+                                showNewListDialog = false
+                                renameListTarget = null
+                                showListEmojiPicker = false
+                                scope.launch {
+                                    if (renaming == null) {
+                                        val body = JSONObject().put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, body) }
+                                    } else {
+                                        val body = JSONObject().put("id", renaming.id).put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, body) }
+                                    }
+                                    repo.refreshState()
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = if (renaming == null) t(299) else t(14),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        repo.refreshState()
+                        UtaruActionButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false },
+                        ) {
+                            Text(
+                                text = if (isRu) "Отменить" else t(12),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                }) { Text(if (renaming == null) t(299) else t(14), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = {
-                UtaruActionButton(onClick = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false }) {
-                    Text(t(12), style = MaterialTheme.typography.bodySmall)
                 }
-            },
-        )
+            }
+        }
     }
 
     if (showListEmojiPicker) {
@@ -1165,6 +1383,8 @@ private fun SidebarProjectBlock(
     onToggleProject: () -> Unit,
     onToggleArchive: () -> Unit,
     onOpenProjectSettings: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
     onOpenChat: (String, String, String?) -> Unit,
     onOpenSplitChat: (String, String, String?) -> Unit,
     onRestartChat: (String, ChatItem) -> Unit,
@@ -1237,17 +1457,53 @@ private fun SidebarProjectBlock(
                         )
                     }
                 }
-                DropdownMenu(expanded = showProjMenu, onDismissRequest = { showProjMenu = false }, modifier = Modifier.background(p.submenu)) {
-                    if (project.profile != null) {
-                        DropdownMenuItem(
-                            text = { Text(t(32), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showProjMenu = false; onOpenChat(project.profile, project.name, null) },
-                        )
-                    }
+                DropdownMenu(
+                    expanded = showProjMenu,
+                    onDismissRequest = { showProjMenu = false },
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = p.submenu,
+                    border = BorderStroke(1.dp, p.border),
+                ) {
                     DropdownMenuItem(
-                        text = { Text(t(293), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = p.submenuInk.fg,
+                                modifier = Modifier.size(m.sidebarRowIcon.dp),
+                            )
+                        },
+                        text = { Text(t(275), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                         onClick = { showProjMenu = false; onOpenProjectSettings() },
                     )
+                    if (onMoveUp != null) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.ArrowUpward,
+                                    contentDescription = null,
+                                    tint = p.submenuInk.fg,
+                                    modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                )
+                            },
+                            text = { Text(t(257), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showProjMenu = false; onMoveUp() },
+                        )
+                    }
+                    if (onMoveDown != null) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.ArrowDownward,
+                                    contentDescription = null,
+                                    tint = p.submenuInk.fg,
+                                    modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                )
+                            },
+                            text = { Text(t(258), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                            onClick = { showProjMenu = false; onMoveDown() },
+                        )
+                    }
                 }
             }
             if (project.profile != null) {
@@ -1435,7 +1691,9 @@ private fun SidebarChatRow(
             DropdownMenu(
                 expanded = showChatMenu,
                 onDismissRequest = { showChatMenu = false },
-                modifier = Modifier.background(p.submenu),
+                shape = RoundedCornerShape(12.dp),
+                containerColor = p.submenu,
+                border = BorderStroke(1.dp, p.border),
             ) {
                 DropdownMenuItem(
                     leadingIcon = {
