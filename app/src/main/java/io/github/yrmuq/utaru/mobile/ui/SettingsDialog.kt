@@ -11,9 +11,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Public
@@ -68,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,16 +84,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import io.github.yrmuq.utaru.mobile.BuildConfig
+import io.github.yrmuq.utaru.mobile.R
 import io.github.yrmuq.utaru.mobile.data.AppNotificationSettings
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.AuthStatus
@@ -130,23 +137,28 @@ fun SettingsScreen(
     val winInk = p.windowInk
 
     data class SettingsTabEntry(val id: String, val label: String, val icon: ImageVector)
-    val tabs = listOf(
-        SettingsTabEntry("main", t(573), Icons.Rounded.Tune),
-        SettingsTabEntry("proxy", t(1000), Icons.Rounded.Public),
-        SettingsTabEntry("skills", t(744), Icons.Rounded.Extension),
-        SettingsTabEntry("plugins", t(960), Icons.Rounded.Widgets),
-        SettingsTabEntry("vault", t(574), Icons.Rounded.Key),
-        SettingsTabEntry("security", t(615), Icons.Rounded.Security),
-        SettingsTabEntry("notifications", t(616), Icons.Rounded.Notifications),
-        SettingsTabEntry("updates", if (t.code == "ru") "Обновления" else "Updates", Icons.Rounded.SystemUpdate),
-        SettingsTabEntry("dev", "Dev", Icons.Rounded.Code),
-    )
+    val tabs = buildList {
+        add(SettingsTabEntry("main", t(573), Icons.Rounded.Tune))
+        add(SettingsTabEntry("proxy", t(1000), Icons.Rounded.Public))
+        add(SettingsTabEntry("skills", t(744), Icons.Rounded.Extension))
+        add(SettingsTabEntry("plugins", t(960), Icons.Rounded.Widgets))
+        add(SettingsTabEntry("vault", t(574), Icons.Rounded.Key))
+        add(SettingsTabEntry("security", t(615), Icons.Rounded.Security))
+        add(SettingsTabEntry("notifications", t(616), Icons.Rounded.Notifications))
+        add(SettingsTabEntry("updates", if (t.code == "ru") "Обновления" else "Updates", Icons.Rounded.SystemUpdate))
+        add(SettingsTabEntry("about", if (t.code == "ru") "О приложении" else "About", Icons.Rounded.Info))
+        if (state.devModeUnlocked) {
+            add(SettingsTabEntry("dev", "Dev", Icons.Rounded.Code))
+        }
+    }
 
     BackHandler {
         if (selectedTab != null) onSelectTab(null) else onDismiss()
     }
 
-    val currentTitle = selectedTab?.let { id -> tabs.firstOrNull { it.id == id }?.label } ?: t(295)
+    val currentTitle = selectedTab?.let { id ->
+        tabs.firstOrNull { it.id == id }?.label ?: if (id == "dev") "Dev" else null
+    } ?: t(295)
 
     Surface(
         modifier = Modifier
@@ -296,11 +308,123 @@ fun SettingsScreen(
                             )
                             "notifications" -> SettingsNotificationsTab(repo = repo)
                             "updates" -> SettingsUpdatesTab(state = state, repo = repo)
+                            "about" -> SettingsAboutTab(
+                                repo = repo,
+                                onUnlockDev = {
+                                    repo.setDevModeUnlocked(true)
+                                    onSelectTab("dev")
+                                },
+                            )
                             "dev" -> SettingsDevTab(state = state, repo = repo)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+// ==================== ABOUT TAB ====================
+
+@Composable
+private fun SettingsAboutTab(
+    repo: UtaruRepository,
+    onUnlockDev: () -> Unit,
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val context = LocalContext.current
+    val isRu = t.code == "ru"
+    var logoTapCount by remember { mutableIntStateOf(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_utaru_logo),
+            contentDescription = "Utaru",
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    logoTapCount += 1
+                    if (logoTapCount >= 5) {
+                        logoTapCount = 0
+                        onUnlockDev()
+                    }
+                },
+        )
+        Text(
+            text = "Utaru",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = winInk.fg,
+        )
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.bodySmall,
+            color = winInk.muted,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, p.border, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (isRu) "Репозиторий" else "Repository",
+                style = MaterialTheme.typography.bodyMedium,
+                color = winInk.muted,
+            )
+            Text(
+                text = "GitHub",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    textDecoration = TextDecoration.Underline,
+                ),
+                color = p.link,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/yrmuq/utaru-mobile".toUri()))
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+        UtaruDivider(alpha = 0.5f)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (isRu) "Лицензия" else "License",
+                style = MaterialTheme.typography.bodyMedium,
+                color = winInk.muted,
+            )
+            Text(
+                text = "GNU GPLv3",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = winInk.fg,
+            )
         }
     }
 }

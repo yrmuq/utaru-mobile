@@ -53,7 +53,17 @@ android {
     sourceSets["main"].assets.directories.add("../languages")
 
     packaging {
-        resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES")
+        val nonRuEmojiResources = buildSet {
+            for (dir in listOf("emoji_sources/description", "emoji_sources/keyword")) {
+                for (c in 'a'..'z') {
+                    if (c != 'r') add("$dir/${c}*.json")
+                }
+                for (c in 'a'..'z') {
+                    if (c != 'u') add("$dir/r${c}*.json")
+                }
+            }
+        }
+        resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES") + nonRuEmojiResources
     }
 }
 
@@ -78,6 +88,13 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.25.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.25.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.25.0")
+    implementation("androidx.emoji2:emoji2-bundled:1.7.0")
+    implementation("net.fellbaum:jemoji:2.1.0") {
+        exclude(group = "tools.jackson.core")
+        exclude(group = "com.fasterxml.jackson.core")
+        exclude(group = "org.jspecify")
+    }
+    implementation("net.fellbaum:jemoji-languages:2.1.0")
     implementation("com.google.firebase:firebase-messaging:25.0.1")
 
     testImplementation("junit:junit:4.13.2")

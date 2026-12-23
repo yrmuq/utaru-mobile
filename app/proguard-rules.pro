@@ -2,3 +2,7 @@
 -keep class androidx.room.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn net.fellbaum.jemoji.**
+-dontwarn tools.jackson.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn org.jspecify.**

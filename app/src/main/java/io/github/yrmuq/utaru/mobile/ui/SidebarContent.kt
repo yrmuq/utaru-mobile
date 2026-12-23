@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +51,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +62,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -79,7 +79,6 @@ import io.github.yrmuq.utaru.mobile.data.ProjectListItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import kotlin.math.hypot
 
 enum class SidebarMode { CHATS, PROJECTS }
 
@@ -115,6 +114,8 @@ fun SidebarContent(
     val sbInk = p.sidebarInk
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val baseUrl = repo.currentBaseUrl()
 
     var showSearch by remember { mutableStateOf(false) }
@@ -122,24 +123,33 @@ fun SidebarContent(
 
     val sidebarListState = rememberLazyListState()
     var pullDownAccumPx by remember { mutableFloatStateOf(0f) }
-    val pullOpenThresholdPx = with(density) { 110.dp.toPx() }
-    val pullCloseThresholdPx = with(density) { 96.dp.toPx() }
+    var toggledInGesture by remember { mutableStateOf(false) }
+    val pullToggleThresholdPx = with(density) { 195.dp.toPx() }
+    val currentFocusManager by rememberUpdatedState(focusManager)
+    val currentKeyboardController by rememberUpdatedState(keyboardController)
 
-    val pullSearchConnection = remember(mode, showSearch, pullOpenThresholdPx) {
+    val pullSearchConnection = remember(mode, pullToggleThresholdPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (
                     source == NestedScrollSource.UserInput &&
                     mode == SidebarMode.CHATS &&
-                    !showSearch &&
                     sidebarListState.firstVisibleItemIndex == 0 &&
                     sidebarListState.firstVisibleItemScrollOffset == 0
                 ) {
-                    if (available.y > 0f) {
+                    if (available.y > 0f && !toggledInGesture) {
                         pullDownAccumPx += available.y
-                        if (pullDownAccumPx >= pullOpenThresholdPx) {
-                            showSearch = true
+                        if (pullDownAccumPx >= pullToggleThresholdPx) {
+                            if (showSearch) {
+                                showSearch = false
+                                searchQuery = ""
+                                currentKeyboardController?.hide()
+                                currentFocusManager.clearFocus(force = true)
+                            } else {
+                                showSearch = true
+                            }
                             pullDownAccumPx = 0f
+                            toggledInGesture = true
                         }
                     } else if (available.y < 0f) {
                         pullDownAccumPx = 0f
@@ -148,8 +158,15 @@ fun SidebarContent(
                 return Offset.Zero
             }
 
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pullDownAccumPx = 0f
+                toggledInGesture = false
+                return Velocity.Zero
+            }
+
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 pullDownAccumPx = 0f
+                toggledInGesture = false
                 return Velocity.Zero
             }
         }
@@ -187,6 +204,8 @@ fun SidebarContent(
     var projectSettingsTarget by remember { mutableStateOf<ProjectItem?>(null) }
     var showNewListDialog by remember { mutableStateOf(false) }
     var listDialogName by remember { mutableStateOf("") }
+    var listDialogEmoji by remember { mutableStateOf<String?>(null) }
+    var showListEmojiPicker by remember { mutableStateOf(false) }
     var renameListTarget by remember { mutableStateOf<ProjectListItem?>(null) }
     var deleteListTarget by remember { mutableStateOf<ProjectListItem?>(null) }
     var renameChatTarget by remember { mutableStateOf<Triple<String, String, ChatItem>?>(null) }
@@ -206,6 +225,7 @@ fun SidebarContent(
             }
             SidebarCreateAction.LIST -> {
                 listDialogName = ""
+                listDialogEmoji = null
                 showNewListDialog = true
                 onConsumeCreateAction()
             }
@@ -242,33 +262,7 @@ fun SidebarContent(
         modifier = modifier
             .fillMaxHeight()
             .background(p.sidebar)
-            .navigationBarsPadding()
-            .pointerInput(showSearch, pullCloseThresholdPx) {
-                if (!showSearch) return@pointerInput
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val startPos = down.position
-                        var closed = false
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val dist = hypot(
-                                (change.position.x - startPos.x).toDouble(),
-                                (change.position.y - startPos.y).toDouble(),
-                            ).toFloat()
-                            if (dist >= pullCloseThresholdPx) {
-                                showSearch = false
-                                searchQuery = ""
-                                closed = true
-                                break
-                            }
-                        }
-                        if (closed) break
-                    }
-                }
-            },
+            .navigationBarsPadding(),
     ) {
         // Search bar
         AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
@@ -283,6 +277,8 @@ fun SidebarContent(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     placeholder = t(1235),
+                    shape = RoundedCornerShape(999.dp),
+                    horizontalPadding = 16.dp,
                     modifier = Modifier.weight(1f),
                     trailing = if (searchQuery.isNotEmpty()) {
                         {
@@ -580,11 +576,15 @@ fun SidebarContent(
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
                                         UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
-                                        Box(
-                                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(p.selected),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text("≡", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.selectedInk.fg)
+                                        if (!list.emoji.isNullOrBlank()) {
+                                            Text(list.emoji, fontSize = 15.sp)
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(p.selected),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("≡", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.selectedInk.fg)
+                                            }
                                         }
                                         Text(list.name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = sbInk.fg)
                                     }
@@ -594,8 +594,13 @@ fun SidebarContent(
                                             onClick = { showListMenu = false; newProjectName = ""; newProjectTarget = null to list.id },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text(t(1366), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                            onClick = { showListMenu = false; listDialogName = list.name; renameListTarget = list },
+                                            text = { Text(t(1214), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                            onClick = {
+                                                showListMenu = false
+                                                listDialogName = list.name
+                                                listDialogEmoji = list.emoji
+                                                renameListTarget = list
+                                            },
                                         )
                                         DropdownMenuItem(
                                             text = { Text(t(1215), style = MaterialTheme.typography.bodySmall, color = p.error) },
@@ -828,28 +833,85 @@ fun SidebarContent(
     if (showNewListDialog || renameListTarget != null) {
         val winInk = p.windowInk
         val renaming = renameListTarget
+        val isRu = t.code == "ru"
         AlertDialog(
-            onDismissRequest = { showNewListDialog = false; renameListTarget = null },
+            onDismissRequest = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false },
             containerColor = p.windows,
             titleContentColor = winInk.fg,
             textContentColor = winInk.fg,
-            title = { Text(if (renaming == null) t(1212) else t(1366), style = MaterialTheme.typography.titleSmall) },
-            text = { UtaruInputField(value = listDialogName, onValueChange = { listDialogName = it }, placeholder = t(1213)) },
+            title = { Text(if (renaming == null) t(1212) else t(1214), style = MaterialTheme.typography.titleSmall) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.input)
+                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                .clickable { showListEmojiPicker = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!listDialogEmoji.isNullOrBlank()) {
+                                Text(listDialogEmoji.orEmpty(), fontSize = 21.sp)
+                            } else {
+                                Text("≡", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.inputInk.muted)
+                            }
+                        }
+                        UtaruInputField(
+                            value = listDialogName,
+                            onValueChange = { listDialogName = it },
+                            placeholder = t(1213),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = if (isRu) "Нажмите на значок слева, чтобы выбрать эмодзи" else "Tap the icon on the left to pick an emoji",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = winInk.muted,
+                    )
+                }
+            },
             confirmButton = {
                 UtaruActionButton(enabled = listDialogName.isNotBlank(), accent = true, onClick = {
                     val name = listDialogName.trim()
-                    showNewListDialog = false; renameListTarget = null
+                    val emoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
+                    showNewListDialog = false
+                    renameListTarget = null
+                    showListEmojiPicker = false
                     scope.launch {
                         if (renaming == null) {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, JSONObject().put("name", name)) }
+                            val body = JSONObject().put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, body) }
                         } else {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, JSONObject().put("id", renaming.id).put("name", name)) }
+                            val body = JSONObject().put("id", renaming.id).put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, body) }
                         }
                         repo.refreshState()
                     }
                 }) { Text(if (renaming == null) t(299) else t(14), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { UtaruActionButton(onClick = { showNewListDialog = false; renameListTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+            dismissButton = {
+                UtaruActionButton(onClick = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false }) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+        )
+    }
+
+    if (showListEmojiPicker) {
+        EmojiPickerDialog(
+            currentEmoji = listDialogEmoji,
+            isRu = t.code == "ru",
+            onSelect = { picked ->
+                listDialogEmoji = picked
+                showListEmojiPicker = false
+            },
+            onDismiss = { showListEmojiPicker = false },
         )
     }
 

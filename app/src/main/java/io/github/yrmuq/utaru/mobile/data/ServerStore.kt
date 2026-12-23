@@ -179,4 +179,8 @@ class ServerStore(context: Context) {
         set(value) = prefs.edit {
             if (value == null) remove("dev_metrics_v1") else putString("dev_metrics_v1", value)
         }
+
+    var devModeUnlocked: Boolean
+        get() = prefs.getBoolean("dev_mode_unlocked", false)
+        set(value) = prefs.edit { putBoolean("dev_mode_unlocked", value) }
 }

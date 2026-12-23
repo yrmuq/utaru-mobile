@@ -350,6 +350,80 @@ private fun buildTimeline(
     return out
 }
 
+private const val RU_LIST_LETTERS = "АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ"
+private val AUTO_NUM_REGEX = Regex("^([ \\t]*)(\\d+)\\.[ \\t]+(.*)$")
+private val AUTO_RU_REGEX = Regex("^([ \\t]*)([А-ЯЁ])\\.[ \\t]+(.*)$")
+private val AUTO_EN_REGEX = Regex("^([ \\t]*)([A-Z])\\.[ \\t]+(.*)$")
+private val AUTO_BULLET_REGEX = Regex("^([ \\t]*)-[ \\t]+(.*)$")
+
+private fun nextRuListLetter(ch: Char): Char? = when (ch) {
+    'Ё' -> 'Ж'
+    'Й' -> 'К'
+    'Ъ', 'Ы', 'Ь' -> 'Э'
+    else -> {
+        val idx = RU_LIST_LETTERS.indexOf(ch)
+        if (idx >= 0 && idx + 1 < RU_LIST_LETTERS.length) RU_LIST_LETTERS[idx + 1] else null
+    }
+}
+
+internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldValue): TextFieldValue {
+    if (!incoming.selection.collapsed) return incoming
+    val selStart = minOf(previous.selection.start, previous.selection.end).coerceIn(0, previous.text.length)
+    val selEnd = maxOf(previous.selection.start, previous.selection.end).coerceIn(0, previous.text.length)
+    val prefix = previous.text.substring(0, selStart)
+    val suffix = previous.text.substring(selEnd)
+    val expectedText = "$prefix\n$suffix"
+    val cursor = incoming.selection.start
+    if (incoming.text != expectedText || cursor != prefix.length + 1) return incoming
+
+    val lineStart = prefix.lastIndexOf('\n') + 1
+    val currentLine = prefix.substring(lineStart)
+    val restOfLine = suffix.substringBefore('\n')
+
+    val nextPrefix: String?
+    val isEmptyBody: Boolean
+    val numMatch = AUTO_NUM_REGEX.matchEntire(currentLine)
+    val ruMatch = if (numMatch == null) AUTO_RU_REGEX.matchEntire(currentLine) else null
+    val enMatch = if (numMatch == null && ruMatch == null) AUTO_EN_REGEX.matchEntire(currentLine) else null
+    val bulletMatch = if (numMatch == null && ruMatch == null && enMatch == null) AUTO_BULLET_REGEX.matchEntire(currentLine) else null
+
+    when {
+        numMatch != null -> {
+            val num = numMatch.groupValues[2].toLongOrNull() ?: return incoming
+            isEmptyBody = numMatch.groupValues[3].isBlank()
+            nextPrefix = "${numMatch.groupValues[1]}${num + 1}. "
+        }
+        ruMatch != null -> {
+            val ch = ruMatch.groupValues[2][0]
+            isEmptyBody = ruMatch.groupValues[3].isBlank()
+            val next = nextRuListLetter(ch)
+            nextPrefix = next?.let { "${ruMatch.groupValues[1]}$it. " }
+        }
+        enMatch != null -> {
+            val ch = enMatch.groupValues[2][0]
+            isEmptyBody = enMatch.groupValues[3].isBlank()
+            nextPrefix = if (ch < 'Z') "${enMatch.groupValues[1]}${(ch.code + 1).toChar()}. " else null
+        }
+        bulletMatch != null -> {
+            isEmptyBody = bulletMatch.groupValues[2].isBlank()
+            nextPrefix = "${bulletMatch.groupValues[1]}- "
+        }
+        else -> return incoming
+    }
+
+    if (isEmptyBody) {
+        if (restOfLine.isNotBlank()) return incoming
+        val clearedText = previous.text.substring(0, lineStart) + suffix
+        return incoming.copy(text = clearedText, selection = TextRange(lineStart))
+    }
+    if (nextPrefix == null) return incoming
+
+    val inserted = "\n$nextPrefix"
+    val nextText = prefix + inserted + suffix
+    val nextCursor = prefix.length + inserted.length
+    return incoming.copy(text = nextText, selection = TextRange(nextCursor))
+}
+
 @Composable
 fun ChatScreen(
     state: AppUiState,
@@ -1269,8 +1343,12 @@ fun ChatScreen(
                                         val restored = savedCursorSelection?.let { clampSelection(it, incoming.text.length) }
                                         if (restored != null) incoming.copy(selection = restored) else incoming
                                     } else {
-                                        if (incoming.text != draft.text) pendingCursorRestore = false
-                                        incoming
+                                        if (incoming.text != draft.text) {
+                                            pendingCursorRestore = false
+                                            applyAutoListOnEnter(draft, incoming)
+                                        } else {
+                                            incoming
+                                        }
                                     }
                                     draft = next
                                     if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)

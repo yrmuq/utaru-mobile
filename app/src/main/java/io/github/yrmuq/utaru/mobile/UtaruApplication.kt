@@ -1,6 +1,8 @@
 package io.github.yrmuq.utaru.mobile
 
 import android.app.Application
+import androidx.emoji2.bundled.BundledEmojiCompatConfig
+import androidx.emoji2.text.EmojiCompat
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -18,6 +20,7 @@ class UtaruApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { EmojiCompat.init(BundledEmojiCompatConfig(this)) }
         NotificationHelper.ensureChannels(this)
         val store = ServerStore(this)
         val db = UtaruDatabase.get(this)

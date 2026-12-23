@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -155,6 +156,8 @@ fun UtaruInputField(
     maxLines: Int = if (singleLine) 1 else 8,
     enabled: Boolean = true,
     monospace: Boolean = false,
+    shape: Shape = RoundedCornerShape(7.dp),
+    horizontalPadding: Dp = 11.dp,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     trailing: (@Composable () -> Unit)? = null,
@@ -164,10 +167,10 @@ fun UtaruInputField(
     val textStyle = (if (monospace) UtaruMonoStyle else MaterialTheme.typography.bodyMedium).copy(color = ink.fg)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(shape)
             .background(p.input)
-            .border(1.dp, p.border, RoundedCornerShape(7.dp))
-            .padding(horizontal = 11.dp, vertical = if (singleLine) 10.dp else 9.dp),
+            .border(1.dp, p.border, shape)
+            .padding(horizontal = horizontalPadding, vertical = if (singleLine) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

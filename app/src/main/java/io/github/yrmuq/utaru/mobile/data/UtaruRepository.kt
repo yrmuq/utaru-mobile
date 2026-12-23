@@ -88,6 +88,7 @@ data class AppUiState(
     val biometricLock: Boolean = false,
     val showAllChats: Boolean = false,
     val devMetrics: DevMetrics = DevMetrics.Defaults,
+    val devModeUnlocked: Boolean = false,
     val pendingOpenChatSignal: Int = 0,
 )
 
@@ -114,6 +115,7 @@ class UtaruRepository(
             biometricLock = store.biometricLock,
             showAllChats = store.showAllChats,
             devMetrics = DevMetrics.fromStorageJson(store.devMetricsJson),
+            devModeUnlocked = store.devModeUnlocked,
             appearance = store.cachedAppearanceJson?.let { raw ->
                 runCatching { JsonParsers.parseAppearance(JSONObject(raw), store.activeServer()?.baseUrl) }.getOrNull()
             } ?: AppearanceSnapshot(),
@@ -270,6 +272,11 @@ class UtaruRepository(
         store.devMetricsJson = null
         store.chatFontSize = DevMetrics.Defaults.chatBodyText
         _ui.update { it.copy(devMetrics = DevMetrics.Defaults, chatFontSize = DevMetrics.Defaults.chatBodyText) }
+    }
+
+    fun setDevModeUnlocked(unlocked: Boolean) {
+        store.devModeUnlocked = unlocked
+        _ui.update { it.copy(devModeUnlocked = unlocked) }
     }
 
     fun updateDensity(pref: String, syncServer: Boolean = true) {

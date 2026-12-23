@@ -93,6 +93,7 @@ data class ProjectListItem(
     val id: String,
     val name: String,
     val position: Int = 0,
+    val emoji: String? = null,
 )
 
 data class SessionItem(
@@ -498,7 +499,12 @@ object JsonParsers {
             )
         }
         val lists = o.optJSONArray("projectLists").toObjectList().map {
-            ProjectListItem(it.optString("id"), it.optString("name"), it.optInt("position"))
+            ProjectListItem(
+                id = it.optString("id"),
+                name = it.optString("name"),
+                position = it.optInt("position"),
+                emoji = it.optString("emoji").trim().takeIf { s -> s.isNotEmpty() && s != "null" },
+            )
         }
         val sessions = o.optJSONArray("sessions").toObjectList().map(::parseSession)
         val bots = o.optJSONArray("bots").toObjectList().map {

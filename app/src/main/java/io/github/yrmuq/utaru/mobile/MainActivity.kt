@@ -394,7 +394,6 @@ private fun UtaruWorkspaceShell(
                         repo.closeChat()
                     }
                 },
-                onBrandDevTap = { openSettings("dev") },
             )
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

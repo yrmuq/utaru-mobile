@@ -2,7 +2,6 @@ package io.github.yrmuq.utaru.mobile.ui
 
 import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,10 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,13 +46,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import io.github.yrmuq.utaru.mobile.R
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UsageSnapshot
@@ -63,9 +60,8 @@ import java.util.UUID
 
 /**
  * Persistent Utaru #topbar:
- * - Main screen: brand logo (5-tap Dev trigger, no app title), Chats/Projects switcher (no caret),
- *   filter menu, +, security shield with badge, and settings gear.
- * - Open chat on phone: clickable account avatar + project name on the left, compact usage widget on the right.
+ * - Main screen: Chats/Projects switcher (no caret), filter menu, +, security shield with badge, and settings gear.
+ * - Open chat on phone: back arrow button + account avatar and project name on the left, compact usage widget on the right.
  * - Open chat on tablet: sidebar controls on the left, active chat header + usage widget on the right.
  */
 @Composable
@@ -88,7 +84,6 @@ fun UtaruTopBar(
     activeProjectName: String? = null,
     activeChatReadOnly: Boolean = false,
     onOpenChatHome: () -> Unit = {},
-    onBrandDevTap: () -> Unit = {},
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
@@ -96,7 +91,6 @@ fun UtaruTopBar(
     val headerInk = p.headerInk
     val baseUrl = repo.currentBaseUrl()
 
-    var brandTapCount by remember { mutableIntStateOf(0) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -122,22 +116,6 @@ fun UtaruTopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (showSidebarControls) {
-                // Brand sheep icon only (5-tap Dev trigger)
-                Image(
-                    painter = painterResource(R.drawable.ic_utaru_logo),
-                    contentDescription = "Utaru",
-                    modifier = Modifier
-                        .size(m.topBarLogo.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            brandTapCount += 1
-                            if (brandTapCount >= 5) {
-                                brandTapCount = 0
-                                onBrandDevTap()
-                            }
-                        },
-                )
-
                 // Chats / Projects mode switcher (no caret)
                 Box {
                     Text(
@@ -175,7 +153,7 @@ fun UtaruTopBar(
                             active = showArchived || state.showAllChats,
                         ) {
                             Icon(
-                                Icons.Rounded.Tune,
+                                Icons.Rounded.FilterAlt,
                                 contentDescription = t(263),
                                 tint = headerInk.fg,
                                 modifier = Modifier.size(m.sidebarHeaderIcon.dp),
@@ -295,14 +273,20 @@ fun UtaruTopBar(
                 if (wideLayout) {
                     Spacer(Modifier.width(8.dp))
                 }
-                // Active chat identity: clickable account avatar + project name returns to main screen
+                UtaruIconBtn(onClick = onOpenChatHome) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = t(27),
+                        tint = headerInk.fg,
+                        modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                    )
+                }
+                // Active chat identity: account avatar + project name
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenChatHome)
                         .padding(vertical = 3.dp, horizontal = 2.dp),
                 ) {
                     if (activeChatProfile != null) {

@@ -1,5 +1,7 @@
 package io.github.yrmuq.utaru.mobile
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.yrmuq.utaru.mobile.data.ChatPhase
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
@@ -7,8 +9,10 @@ import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 import io.github.yrmuq.utaru.mobile.ui.DevMetrics
+import io.github.yrmuq.utaru.mobile.ui.EmojiCatalog
 import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
 import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
+import io.github.yrmuq.utaru.mobile.ui.applyAutoListOnEnter
 import io.github.yrmuq.utaru.mobile.ui.preprocessChatMarkdown
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import org.json.JSONArray
@@ -252,5 +256,42 @@ class UtaruCoreTest {
         assertFalse(out.contains("\n\n\n"))
         assertTrue(out.contains("\n\nА. С. Пушкин писал стихи."))
         assertTrue(out.contains("А. Внутри кода\nБ. Не трогать"))
+    }
+
+    @Test
+    fun emojiCatalogLoadsLatestUnicodeAndSupportsRussianAndEnglishSearch() {
+        val entries = EmojiCatalog.load()
+        assertTrue(entries.size > 1500)
+        assertTrue(EmojiCatalog.search(entries, "rocket").any { it.emoji == "🚀" })
+        assertTrue(EmojiCatalog.search(entries, "огонь").any { it.emoji == "🔥" })
+        assertTrue(EmojiCatalog.search(entries, "елка").any { it.emoji == "🎄" })
+    }
+
+    @Test
+    fun applyAutoListOnEnterContinuesAndExitsLists() {
+        fun pressEnter(text: String, cursor: Int = text.length): TextFieldValue {
+            val prev = TextFieldValue(text, TextRange(cursor))
+            val nextText = text.substring(0, cursor) + "\n" + text.substring(cursor)
+            return applyAutoListOnEnter(prev, TextFieldValue(nextText, TextRange(cursor + 1)))
+        }
+
+        val num = pressEnter("1. Первый")
+        assertEquals("1. Первый\n2. ", num.text)
+        assertEquals(TextRange(num.text.length), num.selection)
+
+        val exitNum = pressEnter("1. Первый\n2. ")
+        assertEquals("1. Первый\n", exitNum.text)
+
+        val ru = pressEnter("А. Вариант")
+        assertEquals("А. Вариант\nБ. ", ru.text)
+
+        val ruSkipYo = pressEnter("Е. Шестой")
+        assertEquals("Е. Шестой\nЖ. ", ruSkipYo.text)
+
+        val en = pressEnter("A. First")
+        assertEquals("A. First\nB. ", en.text)
+
+        val bullet = pressEnter("- Пункт")
+        assertEquals("- Пункт\n- ", bullet.text)
     }
 }
