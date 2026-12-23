@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.graphics.Paint
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,18 +36,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.emoji2.text.EmojiCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,6 +87,19 @@ object EmojiCatalog {
     )
 
     private val knownCategoryIds = Categories.map { it.id }.toSet()
+    private val hiddenFelines = setOf(
+        "😺", "😸", "😹", "😻", "😼", "😽", "🙀", "😿", "😾",
+        "🐱", "🐈", "🐈\u200D⬛", "🦁", "🐯", "🐅", "🐆",
+    )
+    private val felineDescRegex = Regex(
+        "\\b(cat|cats|kitten|kitty|lion|tiger|leopard|panther|jaguar|cheetah|puma|lynx|cougar|bobcat|ocelot|feline)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun isHiddenFeline(emoji: String, group: String, enDesc: String): Boolean {
+        if (emoji in hiddenFelines) return true
+        return (group == "Smileys & Emotion" || group == "Animals & Nature") && felineDescRegex.containsMatchIn(enDesc)
+    }
 
     @Volatile
     private var cached: List<EmojiEntry>? = null
@@ -114,12 +135,13 @@ object EmojiCatalog {
                 val emoji = obj.optString("emoji")
                 if (emoji.isBlank() || !seen.add(emoji)) continue
                 val group = obj.optString("group").ifBlank { "Symbols" }
+                val enDesc = obj.optString("description")
+                if (isHiddenFeline(emoji, group, enDesc)) continue
                 val normalizedGroup = if (group in knownCategoryIds) group else "Symbols"
 
                 val sb = StringBuilder(96)
                 sb.append(emoji)
 
-                val enDesc = obj.optString("description")
                 if (enDesc.isNotBlank()) sb.append(' ').append(enDesc)
 
                 val enKw = obj.optJSONArray("keywords")
@@ -172,6 +194,17 @@ object EmojiCatalog {
     }
 }
 
+private fun filterRenderableEmojis(entries: List<EmojiEntry>): List<EmojiEntry> {
+    val paint = Paint()
+    val readyCompat = runCatching {
+        if (EmojiCompat.isConfigured()) EmojiCompat.get() else null
+    }.getOrNull()?.takeIf { it.loadState == EmojiCompat.LOAD_STATE_SUCCEEDED }
+    return entries.filter { entry ->
+        paint.hasGlyph(entry.emoji) ||
+            (readyCompat != null && readyCompat.getEmojiMatch(entry.emoji, Int.MAX_VALUE) == EmojiCompat.EMOJI_SUPPORTED)
+    }
+}
+
 @Composable
 fun EmojiPickerDialog(
     currentEmoji: String?,
@@ -181,22 +214,32 @@ fun EmojiPickerDialog(
 ) {
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val tabScrollState = rememberScrollState()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { EmojiCatalog.Categories.size })
 
     var entries by remember { mutableStateOf<List<EmojiEntry>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(EmojiCatalog.Categories.first().id) }
 
     LaunchedEffect(Unit) {
-        entries = withContext(Dispatchers.IO) { EmojiCatalog.load() }
+        entries = withContext(Dispatchers.IO) { filterRenderableEmojis(EmojiCatalog.load()) }
     }
 
-    val displayed = remember(entries, searchQuery, selectedCategory) {
+    val grouped = remember(entries) {
+        val all = entries ?: return@remember emptyMap<String, List<EmojiEntry>>()
+        all.groupBy { it.groupId }
+    }
+
+    val searchResults = remember(entries, searchQuery) {
         val all = entries ?: return@remember emptyList()
-        if (searchQuery.isNotBlank()) {
-            EmojiCatalog.search(all, searchQuery)
-        } else {
-            all.filter { it.groupId == selectedCategory }
-        }
+        if (searchQuery.isBlank()) emptyList() else EmojiCatalog.search(all, searchQuery)
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        val stepPx = with(density) { 40.dp.toPx() }
+        val target = ((pagerState.currentPage - 2).coerceAtLeast(0) * stepPx).toInt()
+        tabScrollState.animateScrollTo(target)
     }
 
     Dialog(
@@ -266,11 +309,11 @@ fun EmojiPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(tabScrollState),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        EmojiCatalog.Categories.forEach { cat ->
-                            val active = selectedCategory == cat.id
+                        EmojiCatalog.Categories.forEachIndexed { idx, cat ->
+                            val active = pagerState.currentPage == idx
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -281,14 +324,14 @@ fun EmojiPickerDialog(
                                         color = if (active) p.border else Color.Transparent,
                                         shape = RoundedCornerShape(10.dp),
                                     )
-                                    .clickable { selectedCategory = cat.id },
+                                    .clickable { scope.launch { pagerState.animateScrollToPage(idx) } },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(cat.icon, fontSize = 18.sp)
                             }
                         }
                     }
-                    val activeCat = EmojiCatalog.Categories.firstOrNull { it.id == selectedCategory }
+                    val activeCat = EmojiCatalog.Categories.getOrNull(pagerState.currentPage)
                     if (activeCat != null) {
                         Text(
                             text = if (isRu) activeCat.labelRu else activeCat.labelEn,
@@ -310,19 +353,19 @@ fun EmojiPickerDialog(
                             strokeWidth = 2.5.dp,
                             color = p.accent,
                         )
-                        displayed.isEmpty() -> Text(
+                        searchQuery.isNotBlank() && searchResults.isEmpty() -> Text(
                             text = if (isRu) "Ничего не найдено" else "No emojis found",
                             style = MaterialTheme.typography.bodySmall,
                             color = winInk.muted,
                             textAlign = TextAlign.Center,
                         )
-                        else -> LazyVerticalGrid(
+                        searchQuery.isNotBlank() -> LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 42.dp),
-                            modifier = Modifier.fillMaxWidth().height(300.dp),
+                            modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            items(displayed, key = { it.emoji }) { entry ->
+                            items(searchResults, key = { it.emoji }) { entry ->
                                 val isCurrent = entry.emoji == currentEmoji
                                 Box(
                                     modifier = Modifier
@@ -338,6 +381,38 @@ fun EmojiPickerDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(entry.emoji, fontSize = 23.sp)
+                                }
+                            }
+                        }
+                        else -> HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize(),
+                        ) { pageIdx ->
+                            val pageCat = EmojiCatalog.Categories[pageIdx]
+                            val pageItems = grouped[pageCat.id].orEmpty()
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 42.dp),
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                items(pageItems, key = { it.emoji }) { entry ->
+                                    val isCurrent = entry.emoji == currentEmoji
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(if (isCurrent) p.selected else Color.Transparent)
+                                            .border(
+                                                width = if (isCurrent) 1.dp else 0.dp,
+                                                color = if (isCurrent) p.accent else Color.Transparent,
+                                                shape = RoundedCornerShape(9.dp),
+                                            )
+                                            .clickable { onSelect(entry.emoji) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(entry.emoji, fontSize = 23.sp)
+                                    }
                                 }
                             }
                         }

@@ -265,6 +265,10 @@ class UtaruCoreTest {
         assertTrue(EmojiCatalog.search(entries, "rocket").any { it.emoji == "🚀" })
         assertTrue(EmojiCatalog.search(entries, "огонь").any { it.emoji == "🔥" })
         assertTrue(EmojiCatalog.search(entries, "елка").any { it.emoji == "🎄" })
+        // Felines are hidden while related symbols (paw prints, Leo) remain available.
+        assertFalse(entries.any { it.emoji == "🐱" || it.emoji == "😺" || it.emoji == "🦁" || it.emoji == "🐯" || it.emoji == "🐆" })
+        assertTrue(entries.any { it.emoji == "🐾" })
+        assertTrue(entries.any { it.emoji == "♌" })
     }
 
     @Test

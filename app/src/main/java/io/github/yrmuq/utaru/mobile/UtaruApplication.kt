@@ -20,7 +20,11 @@ class UtaruApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching { EmojiCompat.init(BundledEmojiCompatConfig(this)) }
+        runCatching {
+            EmojiCompat.init(
+                BundledEmojiCompatConfig(this).setUseAfterUpdatableSystemFonts(true),
+            )
+        }
         NotificationHelper.ensureChannels(this)
         val store = ServerStore(this)
         val db = UtaruDatabase.get(this)

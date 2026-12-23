@@ -89,6 +89,8 @@ fun AccountEditorDialog(
     var useDefaultColor by remember { mutableStateOf(editing?.accent.isNullOrBlank()) }
     var accent by remember { mutableStateOf(editing?.accent ?: if (provider == "codex") "#10a37f" else "#3b82f6") }
     var saving by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    val isRu = t.code == "ru"
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -124,28 +126,40 @@ fun AccountEditorDialog(
                     UtaruInputField(value = label, onValueChange = { label = it }, placeholder = "Work")
                 }
 
-                // 10-avatar grid + none
+                // Emoji avatar picker
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(t(276), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    val allChoices: List<String?> = listOf(null) + BuiltInAccountAvatars
-                    allChoices.chunked(5).forEach { row ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { choice ->
-                                val picked = avatar == choice
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (picked) p.selected else p.buttons)
-                                        .border(1.dp, if (picked) p.link else p.border, RoundedCornerShape(6.dp))
-                                        .clickable { avatar = choice },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    UtaruAccountAvatar(choice, provider, baseUrl, size = 26.dp)
-                                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.input)
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                .clickable { showEmojiPicker = true }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            UtaruAccountAvatar(avatar, provider, baseUrl, size = 26.dp)
+                            Text(
+                                text = if (isRu) "Выбрать эмодзи" else "Choose emoji",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.inputInk.fg,
+                            )
+                        }
+                        if (!avatar.isNullOrBlank()) {
+                            UtaruActionButton(
+                                onClick = { avatar = null },
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            ) {
+                                Text(if (isRu) "Убрать" else "Clear", style = MaterialTheme.typography.bodySmall)
                             }
-                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -207,6 +221,18 @@ fun AccountEditorDialog(
             UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
         },
     )
+
+    if (showEmojiPicker) {
+        EmojiPickerDialog(
+            currentEmoji = avatar,
+            isRu = isRu,
+            onSelect = { picked ->
+                avatar = picked
+                showEmojiPicker = false
+            },
+            onDismiss = { showEmojiPicker = false },
+        )
+    }
 }
 
 @Composable

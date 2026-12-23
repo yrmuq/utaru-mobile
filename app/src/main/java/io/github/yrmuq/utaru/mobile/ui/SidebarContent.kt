@@ -558,9 +558,9 @@ fun SidebarContent(
                                 .padding(vertical = 3.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -573,20 +573,33 @@ fun SidebarContent(
                                             )
                                             .padding(vertical = 4.dp, horizontal = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted)
+                                        UtaruTreeCaret(expanded = !isCollapsed, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
                                         if (!list.emoji.isNullOrBlank()) {
-                                            Text(list.emoji, fontSize = 15.sp)
-                                        } else {
                                             Box(
-                                                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(p.selected),
+                                                modifier = Modifier.size(m.sidebarAccountAvatar.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Text("≡", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.selectedInk.fg)
+                                                Text(list.emoji, fontSize = (m.sidebarAccountAvatar * 0.78f).sp)
+                                            }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.size(m.sidebarAccountAvatar.dp).clip(RoundedCornerShape(6.dp)).background(p.selected),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("≡", fontSize = (m.sidebarAccountAvatar * 0.56f).sp, fontWeight = FontWeight.Bold, color = p.selectedInk.fg)
                                             }
                                         }
-                                        Text(list.name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = sbInk.fg)
+                                        Text(
+                                            text = list.name,
+                                            fontSize = m.sidebarAccountText.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = sbInk.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
                                     DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }, modifier = Modifier.background(p.submenu)) {
                                         DropdownMenuItem(

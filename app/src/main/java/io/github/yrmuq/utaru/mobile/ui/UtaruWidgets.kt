@@ -56,7 +56,7 @@ import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 
-val BuiltInAccountAvatars = listOf(
+private val LegacyAnimalAvatars = setOf(
     "fox", "deer", "bear", "rabbit", "panda", "otter", "owl", "frog", "dog", "raccoon",
 )
 
@@ -244,27 +244,22 @@ fun UtaruAccountAvatar(
     baseUrl: String?,
     size: Dp = 22.dp,
 ) {
-    val clean = avatar?.trim()?.takeIf { it.isNotEmpty() }
-    if (clean == null) {
+    val raw = avatar?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+    if (raw == null) {
         UtaruProviderBadge(provider, size = size.coerceAtMost(20.dp))
         return
     }
-    val model: Any = when {
-        clean in BuiltInAccountAvatars -> "file:///android_asset/avatars/$clean.webp"
-        clean.endsWith(".webp") && clean.removeSuffix(".webp") in BuiltInAccountAvatars -> "file:///android_asset/avatars/$clean"
-        clean.startsWith("https://") -> clean
-        !baseUrl.isNullOrBlank() -> {
-            val file = if (clean.contains('.')) clean else "$clean.webp"
-            UtaruUrls.assetUrl(baseUrl, "avatars", file)
-        }
-        else -> "file:///android_asset/avatars/$clean.webp"
-    }
-    AsyncImage(
-        model = model,
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
+    val normalized = raw.removeSuffix(".webp")
+    val displayEmoji = if (normalized in LegacyAnimalAvatars) "🐹" else raw
+    Box(
         modifier = Modifier.size(size),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = displayEmoji,
+            fontSize = (size.value * 0.78f).sp,
+        )
+    }
 }
 
 @Composable
