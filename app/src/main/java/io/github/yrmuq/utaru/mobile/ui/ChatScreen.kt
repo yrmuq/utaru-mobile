@@ -7,16 +7,27 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.view.HapticFeedbackConstants
+import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -25,6 +36,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +50,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.pager.HorizontalPager
@@ -42,6 +59,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,15 +82,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -132,7 +151,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -181,6 +199,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
 
 private sealed class TimelineEntry {
     abstract val key: String
@@ -535,10 +557,6 @@ fun ChatScreen(
     fun clampSelection(range: TextRange, textLength: Int): TextRange =
         TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
 
-    var showAddMenu by remember { mutableStateOf(false) }
-    var showModeMenu by remember { mutableStateOf(false) }
-    var showModelMenu by remember { mutableStateOf(false) }
-    var modelSubmenu by remember { mutableStateOf("root") }
     var showSkillsDialog by remember { mutableStateOf(false) }
     var availableSkills by remember { mutableStateOf<List<SkillItem>>(emptyList()) }
     var showScheduleDialog by remember { mutableStateOf(false) }
@@ -1347,479 +1365,116 @@ fun ChatScreen(
                     }
                 }
 
-                // Floating #web-chat-input-panel (rounded 26dp pill matching web 30px!)
-                Surface(
+                // Shared floating #web-chat-input-panel (also reused by ScheduleDialog)
+                val voiceAvailable = state.voiceConfig.engine == "custom" && state.voiceConfig.url.isNotBlank()
+                UtaruComposerBar(
+                    draft = draft,
+                    onDraftChange = { incoming ->
+                        val next = if (pendingCursorRestore && incoming.text == draft.text) {
+                            val restored = savedCursorSelection?.let { clampSelection(it, incoming.text.length) }
+                            if (restored != null) incoming.copy(selection = restored) else incoming
+                        } else {
+                            if (incoming.text != draft.text) {
+                                pendingCursorRestore = false
+                                applyAutoListOnEnter(draft, incoming)
+                            } else {
+                                incoming
+                            }
+                        }
+                        draft = next
+                        if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)
+                    },
+                    attachments = attachments,
+                    onRemoveAttachment = { idx -> attachments.removeAt(idx) },
+                    onEditAttachmentRange = { idx ->
+                        rangeEditIdx = idx
+                        rangeEditText = attachments.getOrNull(idx)?.range.orEmpty()
+                    },
+                    onPreviewGallery = { items, start -> galleryImages = items to start },
+                    selectedSkills = selectedSkills,
+                    onRemoveSkill = { idx -> selectedSkills.removeAt(idx) },
+                    settings = settings,
+                    selectedMode = settings?.modeCurrent,
+                    onSelectMode = { id ->
+                        scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "mode").put("value", id)) }
+                    },
+                    selectedModel = settings?.modelCurrent,
+                    onSelectModel = { id ->
+                        scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "model").put("value", id)) }
+                    },
+                    selectedEffort = settings?.effortCurrent,
+                    onSelectEffort = { id ->
+                        scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "effort").put("value", id)) }
+                    },
+                    selectedSummary = settings?.summaryCurrent,
+                    onSelectSummary = { id ->
+                        scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "summary").put("value", id)) }
+                    },
+                    t = t,
+                    onPickFiles = { filePicker.launch(arrayOf("*/*")) },
+                    onOpenSkills = {
+                        scope.launch {
+                            availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
+                            showSkillsDialog = true
+                        }
+                    },
+                    showScheduleButton = !active.isDemo && active.chatId != null,
+                    schedulePending = state.chatScheduledPending,
+                    scheduleMissed = state.chatScheduledMissed,
+                    onOpenSchedule = {
+                        val chatId = active.chatId ?: return@UtaruComposerBar
+                        scope.launch {
+                            scheduleResponse = repo.runAuthed { b, tok ->
+                                repo.api.getSchedule(b, tok, active.profileId, active.projectName, chatId)
+                            } ?: ScheduleResponse()
+                            availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
+                            showScheduleDialog = true
+                        }
+                    },
+                    voiceAvailable = voiceAvailable,
+                    recording = recording,
+                    transcribing = transcribing,
+                    onToggleVoice = {
+                        toggleVoice { transcribed ->
+                            val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
+                            draft = TextFieldValue(merged, TextRange(merged.length))
+                            savedCursorSelection = null
+                            pendingCursorRestore = false
+                            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
+                        }
+                    },
+                    onSubmit = { submitComposer(queue = false) },
+                    focusRequester = composerFocusRequester,
+                    onComposerTap = {
+                        pendingClearFocusAfterImeHide = false
+                        composerFocusRequester.requestFocus()
+                        val window = findActivityWindow()
+                        if (window != null) {
+                            WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+                        } else {
+                            keyboardController?.show()
+                        }
+                    },
+                    onFocusChanged = { isFocused ->
+                        composerFocused = isFocused
+                        if (isFocused && pendingCursorRestore) {
+                            pendingClearFocusAfterImeHide = false
+                            savedCursorSelection?.let { saved ->
+                                draft = draft.copy(selection = clampSelection(saved, draft.text.length))
+                            }
+                            val window = findActivityWindow()
+                            if (window != null) {
+                                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+                            } else {
+                                keyboardController?.show()
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .widthIn(max = 830.dp)
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
-                    shape = RoundedCornerShape(26.dp),
-                    color = p.input,
-                    border = BorderStroke(1.dp, p.border),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        // Attachment & skill strip (#web-chat-files)
-                        if (attachments.isNotEmpty() || selectedSkills.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(start = 14.dp, end = 14.dp, top = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                attachments.forEachIndexed { idx, att ->
-                                    val isImg = att.kind == "image" && !att.dataBase64.isNullOrBlank()
-                                    val imgBytes = remember(att.dataBase64) {
-                                        if (isImg) runCatching { Base64.decode(att.dataBase64, Base64.DEFAULT) }.getOrNull() else null
-                                    }
-                                    if (isImg && imgBytes != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    val draftImgs = attachments.mapNotNull { a ->
-                                                        if (a.kind == "image" && !a.dataBase64.isNullOrBlank()) {
-                                                            val b = runCatching { Base64.decode(a.dataBase64, Base64.DEFAULT) }.getOrNull()
-                                                            if (b != null) a to GalleryItem(model = b, downloadUrl = null, label = a.name) else null
-                                                        } else null
-                                                    }
-                                                    val start = draftImgs.indexOfFirst { it.first === att }.coerceAtLeast(0)
-                                                    if (draftImgs.isNotEmpty()) {
-                                                        galleryImages = draftImgs.map { it.second } to start
-                                                    }
-                                                },
-                                        ) {
-                                            AsyncImage(
-                                                model = imgBytes,
-                                                contentDescription = att.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(3.dp)
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.Black.copy(alpha = 0.65f))
-                                                    .clickable { attachments.removeAt(idx) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.Close, t(27), tint = Color.White, modifier = Modifier.size(12.dp))
-                                            }
-                                        }
-                                    } else {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(p.buttons)
-                                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(att.name, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-                                            if (att.kind in setOf("pdf", "audio", "video", "file")) {
-                                                Text(
-                                                    text = att.range?.takeIf { it.isNotBlank() } ?: t(1312),
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                                    color = p.link,
-                                                    modifier = Modifier.clickable {
-                                                        rangeEditIdx = idx
-                                                        rangeEditText = att.range.orEmpty()
-                                                    },
-                                                )
-                                            }
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                t(27),
-                                                tint = p.error,
-                                                modifier = Modifier.size(16.dp).clickable { attachments.removeAt(idx) },
-                                            )
-                                        }
-                                    }
-                                }
-                                selectedSkills.forEachIndexed { idx, skillPath ->
-                                    val label = skillPath.substringBeforeLast("/SKILL.md").substringAfterLast('/')
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(p.link.copy(alpha = 0.12f))
-                                            .border(1.dp, p.link.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Extension, null, tint = p.link, modifier = Modifier.size(15.dp))
-                                        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.inputInk.fg)
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            t(27),
-                                            tint = p.inputInk.muted,
-                                            modifier = Modifier.size(16.dp).clickable { selectedSkills.removeAt(idx) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Text input area (#web-chat-input, JetBrains Mono)
-                        val composerTextSize = m.composerInputText.sp
-                        val composerTextStyle = chatTypo.body.copy(
-                            fontSize = composerTextSize,
-                            lineHeight = (composerTextSize.value * 1.42f).sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp, max = 168.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    pendingClearFocusAfterImeHide = false
-                                    composerFocusRequester.requestFocus()
-                                    val window = findActivityWindow()
-                                    if (window != null) {
-                                        WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
-                                    } else {
-                                        keyboardController?.show()
-                                    }
-                                }
-                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
-                        ) {
-                            if (draft.text.isEmpty()) {
-                                Text(
-                                    text = when {
-                                        recording -> t(1256)
-                                        transcribing -> t(1280)
-                                        else -> t(307)
-                                    },
-                                    style = composerTextStyle,
-                                    color = p.inputInk.muted,
-                                )
-                            }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { incoming ->
-                                    val next = if (pendingCursorRestore && incoming.text == draft.text) {
-                                        val restored = savedCursorSelection?.let { clampSelection(it, incoming.text.length) }
-                                        if (restored != null) incoming.copy(selection = restored) else incoming
-                                    } else {
-                                        if (incoming.text != draft.text) {
-                                            pendingCursorRestore = false
-                                            applyAutoListOnEnter(draft, incoming)
-                                        } else {
-                                            incoming
-                                        }
-                                    }
-                                    draft = next
-                                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)
-                                },
-                                textStyle = composerTextStyle.copy(color = p.inputInk.fg),
-                                cursorBrush = SolidColor(p.inputInk.fg),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(composerFocusRequester)
-                                    .onFocusChanged { fs ->
-                                        composerFocused = fs.isFocused
-                                        if (fs.isFocused && pendingCursorRestore) {
-                                            pendingClearFocusAfterImeHide = false
-                                            savedCursorSelection?.let { saved ->
-                                                draft = draft.copy(selection = clampSelection(saved, draft.text.length))
-                                            }
-                                            val window = findActivityWindow()
-                                            if (window != null) {
-                                                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
-                                            } else {
-                                                keyboardController?.show()
-                                            }
-                                        }
-                                    },
-                            )
-                        }
-
-                        // #web-chat-toolbar: [+] [Clock] ... [ModeShield] [Model · Effort] [Send/Mic]
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            // [+] (clean plus button without dropdown caret)
-                            val composerTouch = (m.composerIcon + 12).dp
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .size(composerTouch)
-                                        .clip(CircleShape)
-                                        .clickable { showAddMenu = true },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(m.composerIcon.dp))
-                                }
-                                AnchoredAbovePopup(
-                                    expanded = showAddMenu,
-                                    onDismissRequest = { showAddMenu = false },
-                                    horizontalAnchor = PopupHorizontalAnchor.START,
-                                ) {
-                                    AnchoredPopupRow(
-                                        label = t(743),
-                                        leading = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
-                                        onClick = { showAddMenu = false; filePicker.launch(arrayOf("*/*")) },
-                                    )
-                                    AnchoredPopupRow(
-                                        label = t(744),
-                                        leading = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
-                                        onClick = {
-                                            showAddMenu = false
-                                            scope.launch {
-                                                availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
-                                                showSkillsDialog = true
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-
-                            // Schedule clock button with centered count / ! inside circle
-                            if (!active.isDemo && active.chatId != null) {
-                                val schedPending = state.chatScheduledPending
-                                val schedMissed = state.chatScheduledMissed
-                                Box(
-                                    modifier = Modifier
-                                        .size(composerTouch)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            scope.launch {
-                                                val chatId = active.chatId
-                                                scheduleResponse = repo.runAuthed { b, tok ->
-                                                    repo.api.getSchedule(b, tok, active.profileId, active.projectName, chatId)
-                                                } ?: ScheduleResponse()
-                                                availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
-                                                showScheduleDialog = true
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (schedMissed > 0 || schedPending > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(m.composerIcon.dp)
-                                                .clip(CircleShape)
-                                                .border(1.7.dp, if (schedMissed > 0) p.error else p.inputInk.fg, CircleShape),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = if (schedMissed > 0) "!" else "$schedPending",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (schedMissed > 0) p.error else p.inputInk.fg,
-                                            )
-                                        }
-                                    } else {
-                                        Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size((m.composerIcon - 2).coerceAtLeast(16).dp))
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.weight(1f))
-
-                            // Right controls (#web-chat-send-controls)
-                            val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
-
-                            // Mode shield (#web-chat-mode) with popup anchored directly above it
-                            if (!settings?.modes.isNullOrEmpty()) {
-                                Box {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(composerTouch)
-                                            .clip(CircleShape)
-                                            .clickable { showModeMenu = true },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        UtaruModeShield(modeId = settings?.modeCurrent.orEmpty(), surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
-                                    }
-                                    AnchoredAbovePopup(
-                                        expanded = showModeMenu,
-                                        onDismissRequest = { showModeMenu = false },
-                                        horizontalAnchor = PopupHorizontalAnchor.CENTER,
-                                    ) {
-                                        settings?.modes.orEmpty().forEach { opt ->
-                                            val cur = opt.id == settings?.modeCurrent
-                                            AnchoredPopupRow(
-                                                label = opt.label,
-                                                selected = cur,
-                                                leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
-                                                onClick = {
-                                                    showModeMenu = false
-                                                    scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "mode").put("value", opt.id)) }
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Model + Effort selector (#web-chat-model) with popup anchored directly above it
-                            if (!settings?.models.isNullOrEmpty()) {
-                                val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
-                                val currentModelObj = sortedModels.firstOrNull { it.id == settings?.modelCurrent }
-                                val formattedModel = ModelLabelFormatter.format(currentModelObj?.label ?: settings?.modelCurrent)
-                                val effortShort = settings?.effortCurrent?.takeIf { it.isNotBlank() && settings.efforts.isNotEmpty() }?.let { t.localizeEffort(it) }
-                                val buttonLabel = listOfNotNull(formattedModel.takeIf { it.isNotBlank() }, effortShort).joinToString(" ")
-                                val allowedEfforts = remember(settings?.efforts, currentModelObj) {
-                                    val all = ModelLabelFormatter.sortEfforts(settings?.efforts.orEmpty())
-                                    val supported = currentModelObj?.efforts.orEmpty()
-                                    if (supported.isEmpty()) all else all.filter { it.id in supported }
-                                }
-                                Box {
-                                    Text(
-                                        text = buttonLabel,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = m.composerModelText.sp, fontWeight = FontWeight.Medium),
-                                        color = p.inputInk.fg,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .widthIn(max = 200.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { modelSubmenu = "root"; showModelMenu = true }
-                                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    )
-                                    AnchoredAbovePopup(
-                                        expanded = showModelMenu,
-                                        onDismissRequest = { showModelMenu = false },
-                                        horizontalAnchor = PopupHorizontalAnchor.CENTER,
-                                    ) {
-                                        when (modelSubmenu) {
-                                            "effort" -> {
-                                                AnchoredPopupRow(
-                                                    label = "← ${t(309)}",
-                                                    textColor = p.submenuInk.muted,
-                                                    onClick = { modelSubmenu = "root" },
-                                                )
-                                                allowedEfforts.forEach { opt ->
-                                                    val cur = opt.id == settings?.effortCurrent
-                                                    AnchoredPopupRow(
-                                                        label = (if (cur) "✓ " else "") + t.localizeEffort(opt.id),
-                                                        selected = cur,
-                                                        onClick = {
-                                                            showModelMenu = false
-                                                            scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "effort").put("value", opt.id)) }
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            "summary" -> {
-                                                AnchoredPopupRow(
-                                                    label = "← ${t(1220)}",
-                                                    textColor = p.submenuInk.muted,
-                                                    onClick = { modelSubmenu = "root" },
-                                                )
-                                                settings?.summaries.orEmpty().forEach { opt ->
-                                                    val cur = opt.id == settings?.summaryCurrent
-                                                    AnchoredPopupRow(
-                                                        label = (if (cur) "✓ " else "") + t.localizeSummary(opt.id),
-                                                        selected = cur,
-                                                        onClick = {
-                                                            showModelMenu = false
-                                                            scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "summary").put("value", opt.id)) }
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            else -> {
-                                                sortedModels.forEach { opt ->
-                                                    val cur = opt.id == settings?.modelCurrent
-                                                    AnchoredPopupRow(
-                                                        label = (if (cur) "✓ " else "") + ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
-                                                        selected = cur,
-                                                        onClick = {
-                                                            showModelMenu = false
-                                                            scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "model").put("value", opt.id)) }
-                                                        },
-                                                    )
-                                                }
-                                                if (allowedEfforts.isNotEmpty()) {
-                                                    UtaruDivider()
-                                                    AnchoredPopupRow(
-                                                        label = "${t(309)}: ${t.localizeEffort(settings?.effortCurrent.orEmpty())} ▸",
-                                                        onClick = { modelSubmenu = "effort" },
-                                                    )
-                                                }
-                                                if (!settings?.summaries.isNullOrEmpty()) {
-                                                    AnchoredPopupRow(
-                                                        label = "${t(1220)}: ${t.localizeSummary(settings?.summaryCurrent.orEmpty())} ▸",
-                                                        onClick = { modelSubmenu = "summary" },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Circular 38dp Send (Up Arrow) / Pulsing Mic button
-                            val voiceAvailable = state.voiceConfig.engine == "custom" && state.voiceConfig.url.isNotBlank()
-                            val pulseAlpha = if (recording) {
-                                val tr = rememberInfiniteTransition(label = "voicePulse")
-                                tr.animateFloat(
-                                    initialValue = 1f,
-                                    targetValue = 0.45f,
-                                    animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-                                    label = "pulse",
-                                ).value
-                            } else 1f
-                            Box(
-                                modifier = Modifier
-                                    .size(m.composerSendBtn.dp)
-                                    .alpha(pulseAlpha)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            recording -> p.error
-                                            hasPayload -> p.accent
-                                            voiceAvailable -> p.buttons
-                                            else -> p.accent.copy(alpha = 0.45f)
-                                        },
-                                    )
-                                    .clickable(enabled = recording || hasPayload || (voiceAvailable && !transcribing)) {
-                                        when {
-                                            recording -> toggleVoice { transcribed ->
-                                                val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
-                                                draft = TextFieldValue(merged, TextRange(merged.length))
-                                                savedCursorSelection = null
-                                                pendingCursorRestore = false
-                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
-                                            }
-                                            hasPayload -> submitComposer(queue = false)
-                                            voiceAvailable && !transcribing -> toggleVoice { transcribed ->
-                                                val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
-                                                draft = TextFieldValue(merged, TextRange(merged.length))
-                                                savedCursorSelection = null
-                                                pendingCursorRestore = false
-                                                if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val sendIconDp = (m.composerSendBtn * 0.58f).dp
-                                when {
-                                    transcribing -> CircularProgressIndicator(modifier = Modifier.size((m.composerSendBtn * 0.47f).dp), strokeWidth = 2.dp, color = p.accentInk.fg)
-                                    recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(sendIconDp))
-                                    hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(sendIconDp))
-                                    else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(sendIconDp))
-                                }
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -1889,6 +1544,7 @@ fun ChatScreen(
             state = state,
             initialResponse = scheduleResponse,
             availableSkills = availableSkills,
+            onPreviewGallery = { items, start -> galleryImages = items to start },
             onDismiss = { showScheduleDialog = false },
             onUpdated = { scheduleResponse = it },
         )
@@ -2730,17 +2386,743 @@ private fun ApprovalCard(
 }
 
 @Composable
+private fun UtaruComposerBar(
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    attachments: List<AttachmentDraft>,
+    onRemoveAttachment: (Int) -> Unit,
+    onEditAttachmentRange: ((Int) -> Unit)? = null,
+    onPreviewGallery: ((List<GalleryItem>, Int) -> Unit)? = null,
+    selectedSkills: List<String>,
+    onRemoveSkill: (Int) -> Unit,
+    settings: ChatSettings?,
+    selectedMode: String?,
+    onSelectMode: (String) -> Unit,
+    selectedModel: String?,
+    onSelectModel: (String) -> Unit,
+    selectedEffort: String?,
+    onSelectEffort: (String) -> Unit,
+    selectedSummary: String?,
+    onSelectSummary: (String) -> Unit,
+    t: I18n,
+    onPickFiles: () -> Unit,
+    onOpenSkills: () -> Unit,
+    showScheduleButton: Boolean = true,
+    schedulePending: Int = 0,
+    scheduleMissed: Int = 0,
+    onOpenSchedule: () -> Unit = {},
+    voiceAvailable: Boolean = false,
+    recording: Boolean = false,
+    transcribing: Boolean = false,
+    onToggleVoice: () -> Unit = {},
+    onSubmit: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    onComposerTap: (() -> Unit)? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalUtaruColors.current
+    val m = LocalUtaruMetrics.current
+    val chatTypo = LocalUtaruChatTypography.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val isRu = t.code == "ru"
+
+    var showAddMenu by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
+    var showModelMenu by remember { mutableStateOf(false) }
+    var modelSubmenu by remember { mutableStateOf("root") }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(26.dp),
+        color = p.input,
+        border = BorderStroke(1.dp, p.border),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Attachment & skill strip (#web-chat-files)
+            if (attachments.isNotEmpty() || selectedSkills.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    attachments.forEachIndexed { idx, att ->
+                        val isImg = att.kind == "image" && !att.dataBase64.isNullOrBlank()
+                        val imgBytes = remember(att.dataBase64) {
+                            if (isImg) runCatching { Base64.decode(att.dataBase64, Base64.DEFAULT) }.getOrNull() else null
+                        }
+                        if (isImg && imgBytes != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                    .clickable(enabled = onPreviewGallery != null) {
+                                        val draftImgs = attachments.mapNotNull { a ->
+                                            if (a.kind == "image" && !a.dataBase64.isNullOrBlank()) {
+                                                val b = runCatching { Base64.decode(a.dataBase64, Base64.DEFAULT) }.getOrNull()
+                                                if (b != null) a to GalleryItem(model = b, downloadUrl = null, label = a.name) else null
+                                            } else null
+                                        }
+                                        val start = draftImgs.indexOfFirst { it.first === att }.coerceAtLeast(0)
+                                        if (draftImgs.isNotEmpty()) {
+                                            onPreviewGallery?.invoke(draftImgs.map { it.second }, start)
+                                        }
+                                    },
+                            ) {
+                                AsyncImage(
+                                    model = imgBytes,
+                                    contentDescription = att.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(3.dp)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .clickable { onRemoveAttachment(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, t(27), tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.buttons)
+                                    .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(att.name, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+                                if (onEditAttachmentRange != null && att.kind in setOf("pdf", "audio", "video", "file")) {
+                                    Text(
+                                        text = att.range?.takeIf { it.isNotBlank() } ?: t(1312),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                        color = p.link,
+                                        modifier = Modifier.clickable { onEditAttachmentRange(idx) },
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    t(27),
+                                    tint = p.error,
+                                    modifier = Modifier.size(16.dp).clickable { onRemoveAttachment(idx) },
+                                )
+                            }
+                        }
+                    }
+                    selectedSkills.forEachIndexed { idx, skillPath ->
+                        val label = skillPath.substringBeforeLast("/SKILL.md").substringAfterLast('/')
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.link.copy(alpha = 0.12f))
+                                .border(1.dp, p.link.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Rounded.Extension, null, tint = p.link, modifier = Modifier.size(15.dp))
+                            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.inputInk.fg)
+                            Icon(
+                                Icons.Rounded.Close,
+                                t(27),
+                                tint = p.inputInk.muted,
+                                modifier = Modifier.size(16.dp).clickable { onRemoveSkill(idx) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Text input area (#web-chat-input, JetBrains Mono)
+            val composerTextSize = m.composerInputText.sp
+            val composerTextStyle = chatTypo.body.copy(
+                fontSize = composerTextSize,
+                lineHeight = (composerTextSize.value * 1.42f).sp,
+            )
+            val inputContainerMod = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp, max = 168.dp)
+                .let { base ->
+                    if (onComposerTap != null) {
+                        base.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onComposerTap,
+                        )
+                    } else base
+                }
+                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)
+            Box(modifier = inputContainerMod) {
+                if (draft.text.isEmpty()) {
+                    Text(
+                        text = when {
+                            recording -> t(1256)
+                            transcribing -> t(1280)
+                            else -> t(307)
+                        },
+                        style = composerTextStyle,
+                        color = p.inputInk.muted,
+                    )
+                }
+                val textFieldMod = Modifier
+                    .fillMaxWidth()
+                    .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+                    .let { if (onFocusChanged != null) it.onFocusChanged { fs -> onFocusChanged(fs.isFocused) } else it }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    textStyle = composerTextStyle.copy(color = p.inputInk.fg),
+                    cursorBrush = SolidColor(p.inputInk.fg),
+                    modifier = textFieldMod,
+                )
+            }
+
+            // #web-chat-toolbar: [+] [Clock?] ... [ModeShield] [Model · Effort] [Send/Mic]
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val composerTouch = (m.composerIcon + 12).dp
+                // [+] menu
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(composerTouch)
+                            .clip(CircleShape)
+                            .clickable { showAddMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(m.composerIcon.dp))
+                    }
+                    AnchoredAbovePopup(
+                        expanded = showAddMenu,
+                        onDismissRequest = { showAddMenu = false },
+                        horizontalAnchor = PopupHorizontalAnchor.START,
+                    ) {
+                        AnchoredPopupRow(
+                            label = if (isRu) "Файлы" else "Files",
+                            leading = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                            onClick = { showAddMenu = false; onPickFiles() },
+                        )
+                        AnchoredPopupRow(
+                            label = t(744),
+                            leading = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                            onClick = { showAddMenu = false; onOpenSkills() },
+                        )
+                    }
+                }
+
+                // Schedule clock button (hidden inside ScheduleDialog)
+                if (showScheduleButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(composerTouch)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSchedule),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (scheduleMissed > 0 || schedulePending > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(m.composerIcon.dp)
+                                    .clip(CircleShape)
+                                    .border(1.7.dp, if (scheduleMissed > 0) p.error else p.inputInk.fg, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (scheduleMissed > 0) "!" else "$schedulePending",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (scheduleMissed > 0) p.error else p.inputInk.fg,
+                                )
+                            }
+                        } else {
+                            Icon(Icons.Rounded.Schedule, t(715), tint = p.inputInk.fg, modifier = Modifier.size((m.composerIcon - 2).coerceAtLeast(16).dp))
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
+
+                // Mode shield (#web-chat-mode)
+                if (!settings?.modes.isNullOrEmpty()) {
+                    val activeMode = selectedMode ?: settings?.modeCurrent.orEmpty()
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(composerTouch)
+                                .clip(CircleShape)
+                                .clickable { showModeMenu = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            UtaruModeShield(modeId = activeMode, surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
+                        }
+                        AnchoredAbovePopup(
+                            expanded = showModeMenu,
+                            onDismissRequest = { showModeMenu = false },
+                            horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                        ) {
+                            settings?.modes.orEmpty().forEach { opt ->
+                                val cur = opt.id == activeMode
+                                AnchoredPopupRow(
+                                    label = opt.label,
+                                    selected = cur,
+                                    leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
+                                    onClick = {
+                                        showModeMenu = false
+                                        onSelectMode(opt.id)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Model + Effort selector (#web-chat-model)
+                if (!settings?.models.isNullOrEmpty()) {
+                    val activeModel = selectedModel ?: settings?.modelCurrent
+                    val activeEffort = selectedEffort ?: settings?.effortCurrent
+                    val activeSummary = selectedSummary ?: settings?.summaryCurrent
+                    val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
+                    val currentModelObj = sortedModels.firstOrNull { it.id == activeModel }
+                    val formattedModel = ModelLabelFormatter.format(currentModelObj?.label ?: activeModel)
+                    val effortShort = activeEffort?.takeIf { it.isNotBlank() && settings.efforts.isNotEmpty() }?.let { t.localizeEffort(it) }
+                    val buttonLabel = listOfNotNull(formattedModel.takeIf { it.isNotBlank() }, effortShort).joinToString(" ")
+                    val allowedEfforts = remember(settings?.efforts, currentModelObj) {
+                        val all = ModelLabelFormatter.sortEfforts(settings?.efforts.orEmpty())
+                        val supported = currentModelObj?.efforts.orEmpty()
+                        if (supported.isEmpty()) all else all.filter { it.id in supported }
+                    }
+                    Box {
+                        Text(
+                            text = buttonLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = m.composerModelText.sp, fontWeight = FontWeight.Medium),
+                            color = p.inputInk.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .widthIn(max = 200.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { modelSubmenu = "root"; showModelMenu = true }
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                        )
+                        AnchoredAbovePopup(
+                            expanded = showModelMenu,
+                            onDismissRequest = { showModelMenu = false },
+                            horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                            intrinsicWidth = false,
+                        ) {
+                            AnimatedContent(
+                                targetState = modelSubmenu,
+                                transitionSpec = {
+                                    if (targetState != "root" && initialState == "root") {
+                                        (slideInHorizontally(tween(200)) { -it } + fadeIn(tween(150)))
+                                            .togetherWith(slideOutHorizontally(tween(200)) { it } + fadeOut(tween(150)))
+                                    } else if (targetState == "root" && initialState != "root") {
+                                        (slideInHorizontally(tween(200)) { it } + fadeIn(tween(150)))
+                                            .togetherWith(slideOutHorizontally(tween(200)) { -it } + fadeOut(tween(150)))
+                                    } else {
+                                        fadeIn(tween(150)).togetherWith(fadeOut(tween(150)))
+                                    }
+                                },
+                                label = "modelSubmenuSlide",
+                            ) { currentSubmenu ->
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(min = 160.dp, max = 280.dp)
+                                        .width(IntrinsicSize.Max),
+                                ) {
+                                    when (currentSubmenu) {
+                                        "effort" -> {
+                                            allowedEfforts.forEach { opt ->
+                                                val cur = opt.id == activeEffort
+                                                AnchoredPopupRow(
+                                                    label = t.localizeEffort(opt.id),
+                                                    selected = cur,
+                                                    onClick = {
+                                                        showModelMenu = false
+                                                        onSelectEffort(opt.id)
+                                                    },
+                                                )
+                                            }
+                                            UtaruDivider()
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { modelSubmenu = "root" }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                                    contentDescription = t(27),
+                                                    tint = p.submenuInk.fg,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                        "summary" -> {
+                                            settings?.summaries.orEmpty().forEach { opt ->
+                                                val cur = opt.id == activeSummary
+                                                AnchoredPopupRow(
+                                                    label = t.localizeSummary(opt.id),
+                                                    selected = cur,
+                                                    onClick = {
+                                                        showModelMenu = false
+                                                        onSelectSummary(opt.id)
+                                                    },
+                                                )
+                                            }
+                                            UtaruDivider()
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { modelSubmenu = "root" }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                                    contentDescription = t(27),
+                                                    tint = p.submenuInk.fg,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            sortedModels.forEach { opt ->
+                                                val cur = opt.id == activeModel
+                                                AnchoredPopupRow(
+                                                    label = ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
+                                                    selected = cur,
+                                                    onClick = {
+                                                        showModelMenu = false
+                                                        onSelectModel(opt.id)
+                                                    },
+                                                )
+                                            }
+                                            if (allowedEfforts.isNotEmpty() || !settings?.summaries.isNullOrEmpty()) {
+                                                UtaruDivider()
+                                            }
+                                            if (allowedEfforts.isNotEmpty()) {
+                                                AnchoredPopupRow(
+                                                    label = if (isRu) "Мышление" else "Effort",
+                                                    trailing = {
+                                                        Icon(
+                                                            Icons.Rounded.ChevronRight,
+                                                            contentDescription = null,
+                                                            tint = p.submenuInk.muted,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    },
+                                                    onClick = { modelSubmenu = "effort" },
+                                                )
+                                            }
+                                            if (!settings?.summaries.isNullOrEmpty()) {
+                                                AnchoredPopupRow(
+                                                    label = t(1220),
+                                                    trailing = {
+                                                        Icon(
+                                                            Icons.Rounded.ChevronRight,
+                                                            contentDescription = null,
+                                                            tint = p.submenuInk.muted,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    },
+                                                    onClick = { modelSubmenu = "summary" },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Circular Send (Up Arrow) / Pulsing Mic button
+                val pulseAlpha = if (recording) {
+                    val tr = rememberInfiniteTransition(label = "voicePulse")
+                    tr.animateFloat(
+                        initialValue = 1f,
+                        targetValue = 0.45f,
+                        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                        label = "pulse",
+                    ).value
+                } else 1f
+                Box(
+                    modifier = Modifier
+                        .size(m.composerSendBtn.dp)
+                        .alpha(pulseAlpha)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                recording -> p.error
+                                hasPayload -> p.accent
+                                voiceAvailable -> p.buttons
+                                else -> p.accent.copy(alpha = 0.45f)
+                            },
+                        )
+                        .clickable(enabled = recording || hasPayload || (voiceAvailable && !transcribing)) {
+                            when {
+                                recording -> onToggleVoice()
+                                hasPayload -> {
+                                    UtaruTactileFeedback.performSendHaptic(context, view)
+                                    onSubmit()
+                                }
+                                voiceAvailable && !transcribing -> onToggleVoice()
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val sendIconDp = (m.composerSendBtn * 0.58f).dp
+                    when {
+                        transcribing -> CircularProgressIndicator(modifier = Modifier.size((m.composerSendBtn * 0.47f).dp), strokeWidth = 2.dp, color = p.accentInk.fg)
+                        recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(sendIconDp))
+                        hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(sendIconDp))
+                        else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(sendIconDp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private object UtaruTactileFeedback {
+    private const val SAMPLE_RATE = 44_100
+    private const val POOL_SIZE = 3
+    private val lock = Any()
+    private var pool: Array<AudioTrack>? = null
+    private var poolIdx = 0
+    private var lastTickMs = 0L
+
+    private fun buildClickPcm(): ShortArray {
+        val totalSamples = (SAMPLE_RATE * 0.0075).toInt() // ~7.5 ms crisp iOS-style picker tick
+        val out = ShortArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val attack = if (i < 6) i / 6.0 else 1.0
+            val env1 = exp(-t * 950.0)
+            val env2 = exp(-t * 2100.0)
+            val wave = (0.65 * sin(2.0 * PI * 1900.0 * t) * env1) +
+                (0.35 * sin(2.0 * PI * 4300.0 * t) * env2)
+            val sample = (wave * attack * 0.24 * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            out[i] = sample.toShort()
+        }
+        return out
+    }
+
+    private fun ensurePool(): Array<AudioTrack>? {
+        pool?.let { return it }
+        return runCatching {
+            val pcm = buildClickPcm()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val bufferBytes = pcm.size * 2
+            Array(POOL_SIZE) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .build()
+                    .apply { write(pcm, 0, pcm.size) }
+            }.also { pool = it }
+        }.getOrNull()
+    }
+
+    fun playWheelTick(context: Context, view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val now = SystemClock.uptimeMillis()
+        synchronized(lock) {
+            if (now - lastTickMs < 24L) return
+            lastTickMs = now
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+            val tracks = ensurePool() ?: return
+            val track = tracks[poolIdx]
+            poolIdx = (poolIdx + 1) % tracks.size
+            runCatching {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+                track.reloadStaticData()
+                track.play()
+            }
+        }
+    }
+
+    fun performSendHaptic(context: Context, view: View) {
+        val vibrated = runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() == true) {
+                val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                } else {
+                    VibrationEffect.createOneShot(24L, 190)
+                }
+                vibrator.vibrate(effect)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (!vibrated) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.LONG_PRESS
+            }
+            view.performHapticFeedback(constant)
+        }
+    }
+}
+
+@Composable
+private fun WheelNumberPicker(
+    value: Int,
+    range: IntRange,
+    onValueChange: (Int) -> Unit,
+    padZero: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val count = range.last - range.first + 1
+    if (count <= 0) return
+
+    val loops = 400
+    val totalItems = count * loops
+    val centerBase = (loops / 2) * count
+    val clampedInitial = (value - range.first).coerceIn(0, count - 1)
+    val wheelState = rememberLazyListState(initialFirstVisibleItemIndex = centerBase + clampedInitial)
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = wheelState)
+    val itemHeight = 40.dp
+
+    val centerIndex by remember {
+        derivedStateOf {
+            val layout = wheelState.layoutInfo
+            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+            layout.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }?.index
+                ?: wheelState.firstVisibleItemIndex
+        }
+    }
+
+    var lastEmitted by remember { mutableIntStateOf(value) }
+    LaunchedEffect(centerIndex) {
+        val nextVal = range.first + (centerIndex % count)
+        if (nextVal != lastEmitted) {
+            lastEmitted = nextVal
+            UtaruTactileFeedback.playWheelTick(context, view)
+            onValueChange(nextVal)
+        }
+    }
+
+    // Sync wheel if caller updates value programmatically (e.g., tapping Edit on a scheduled item)
+    LaunchedEffect(value) {
+        val curVal = range.first + (centerIndex % count)
+        if (value != curVal && value in range) {
+            lastEmitted = value
+            wheelState.scrollToItem(centerBase + (value - range.first))
+        }
+    }
+
+    LazyColumn(
+        state = wheelState,
+        flingBehavior = flingBehavior,
+        contentPadding = PaddingValues(vertical = itemHeight),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.height(itemHeight * 3),
+    ) {
+        items(totalItems) { idx ->
+            val itemVal = range.first + (idx % count)
+            val dist = abs(idx - centerIndex)
+            val rowAlpha = when (dist) {
+                0 -> 1f
+                1 -> 0.42f
+                else -> 0.16f
+            }
+            val rowScale = when (dist) {
+                0 -> 1f
+                1 -> 0.84f
+                else -> 0.72f
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (dist != 0) scope.launch { wheelState.animateScrollToItem(idx) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (padZero) itemVal.toString().padStart(2, '0') else itemVal.toString(),
+                    style = UtaruMonoStyle.copy(
+                        fontSize = 22.sp,
+                        fontWeight = if (dist == 0) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = winInk.fg,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = rowAlpha
+                        scaleX = rowScale
+                        scaleY = rowScale
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ScheduleDialog(
     repo: UtaruRepository,
     state: AppUiState,
     initialResponse: ScheduleResponse,
     availableSkills: List<SkillItem>,
+    onPreviewGallery: (List<GalleryItem>, Int) -> Unit,
     onDismiss: () -> Unit,
     onUpdated: (ScheduleResponse) -> Unit,
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val active = state.activeChat ?: return
     val chatId = active.chatId ?: return
@@ -2748,32 +3130,84 @@ private fun ScheduleDialog(
 
     var response by remember { mutableStateOf(initialResponse) }
     var editingId by remember { mutableStateOf<String?>(null) }
-    var editingFiles by remember { mutableStateOf<List<AttachmentDraft>>(emptyList()) }
-    var editingSkills by remember { mutableStateOf<List<String>>(emptyList()) }
     var kind by remember { mutableStateOf("time") } // Web defaults to Exact time!
-    var hourText by remember { mutableStateOf((initialResponse.serverWallHour ?: 12).toString().padStart(2, '0')) }
-    var minuteText by remember { mutableStateOf((initialResponse.serverWallMinute ?: 0).toString().padStart(2, '0')) }
-    var hoursDelay by remember { mutableStateOf("0") }
-    var minsDelay by remember { mutableStateOf("30") }
-    var msgText by remember { mutableStateOf("") }
+    var exactHour by remember { mutableIntStateOf((initialResponse.serverWallHour ?: 12).coerceIn(0, 23)) }
+    var exactMinute by remember { mutableIntStateOf((initialResponse.serverWallMinute ?: 0).coerceIn(0, 59)) }
+    var timerHours by remember { mutableIntStateOf(0) }
+    var timerMinutes by remember { mutableIntStateOf(30) }
+    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    val scheduleAttachments = remember { mutableStateListOf<AttachmentDraft>() }
+    val scheduleSkills = remember { mutableStateListOf<String>() }
+    var showScheduleSkillsDialog by remember { mutableStateOf(false) }
+    var scheduleRangeIdx by remember { mutableStateOf<Int?>(null) }
+    var scheduleRangeText by remember { mutableStateOf("") }
     var selMode by remember { mutableStateOf<String?>(null) }
     var selModel by remember { mutableStateOf<String?>(null) }
     var selEffort by remember { mutableStateOf<String?>(null) }
+    var selSummary by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    val scheduleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        scope.launch {
+            uris.take((8 - scheduleAttachments.size).coerceAtLeast(0)).forEach { uri ->
+                readUriAsAttachment(context, uri, settings)?.let { scheduleAttachments.add(it) }
+                    ?: repo.setError("UTM-009 · ${t(1335)}")
+            }
+        }
+    }
+
+    fun submitSchedule() {
+        formError = null
+        val trimmed = draft.text.trim()
+        if (trimmed.isEmpty() && scheduleAttachments.isEmpty()) return
+        val body = JSONObject().put("kind", kind).put("text", trimmed)
+        if (kind == "time") {
+            body.put("hour", exactHour).put("minute", exactMinute)
+        } else {
+            if (timerHours == 0 && timerMinutes == 0) {
+                formError = t(757)
+                return
+            }
+            body.put("hours", timerHours).put("minutes", timerMinutes)
+        }
+        if (selMode != null) body.put("mode", selMode)
+        if (selModel != null) body.put("model", selModel)
+        if (selEffort != null) body.put("effort", selEffort)
+        if (scheduleAttachments.isNotEmpty()) body.put("files", JSONArray().apply { scheduleAttachments.forEach { put(it.toJson()) } })
+        if (scheduleSkills.isNotEmpty()) body.put("skills", JSONArray(scheduleSkills))
+
+        scope.launch {
+            val updated = if (editingId == null) {
+                body.put("profile", active.profileId).put("project", active.projectName).put("chat", chatId)
+                repo.runAuthed { b, tok -> repo.api.createSchedule(b, tok, body) }
+            } else {
+                body.put("id", editingId)
+                repo.runAuthed { b, tok -> repo.api.updateSchedule(b, tok, body) }
+            }
+            if (updated != null) {
+                response = updated
+                onUpdated(updated)
+                editingId = null
+                draft = TextFieldValue("")
+                scheduleAttachments.clear()
+                scheduleSkills.clear()
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp),
-            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 660.dp),
+            shape = RoundedCornerShape(16.dp),
             color = p.windows,
             border = BorderStroke(1.dp, p.border),
         ) {
             Column(
                 modifier = Modifier.padding(14.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
@@ -2783,7 +3217,7 @@ private fun ScheduleDialog(
                         } else response.timezone
                         Text(wallTime, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
                     }
-                    UtaruIconBtn(onClick = onDismiss, size = 26.dp) {
+                    UtaruIconBtn(onClick = onDismiss, size = 28.dp) {
                         Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
                     }
                 }
@@ -2808,83 +3242,144 @@ private fun ScheduleDialog(
                     }
                 }
 
-                // Time / Timer inputs
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                // iOS-style wheel pickers for Hours and Minutes
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Shared center selection band across both wheels
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.selected.copy(alpha = 0.45f))
+                            .border(1.dp, p.border.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                    )
                     if (kind == "time") {
-                        UtaruInputField(value = hourText, onValueChange = { hourText = it.filter(Char::isDigit).take(2) }, placeholder = "HH", monospace = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(72.dp))
-                        Text(":", style = UtaruMonoStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = winInk.muted)
-                        UtaruInputField(value = minuteText, onValueChange = { minuteText = it.filter(Char::isDigit).take(2) }, placeholder = "MM", monospace = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(72.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WheelNumberPicker(
+                                value = exactHour,
+                                range = 0..23,
+                                onValueChange = { exactHour = it; formError = null },
+                                padZero = true,
+                                modifier = Modifier.width(68.dp),
+                            )
+                            Text(
+                                text = ":",
+                                style = UtaruMonoStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                                color = winInk.fg,
+                            )
+                            WheelNumberPicker(
+                                value = exactMinute,
+                                range = 0..59,
+                                onValueChange = { exactMinute = it; formError = null },
+                                padZero = true,
+                                modifier = Modifier.width(68.dp),
+                            )
+                        }
                     } else {
-                        UtaruInputField(value = hoursDelay, onValueChange = { hoursDelay = it.filter(Char::isDigit).take(2) }, placeholder = "0h", monospace = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(72.dp))
-                        Text(t(868), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                        UtaruInputField(value = minsDelay, onValueChange = { minsDelay = it.filter(Char::isDigit).take(3) }, placeholder = "30m", monospace = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(72.dp))
-                        Text(t(867), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WheelNumberPicker(
+                                value = timerHours,
+                                range = 0..23,
+                                onValueChange = { timerHours = it; formError = null },
+                                padZero = false,
+                                modifier = Modifier.width(56.dp),
+                            )
+                            Text(
+                                text = t(868),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = winInk.muted,
+                                modifier = Modifier.padding(end = 10.dp),
+                            )
+                            WheelNumberPicker(
+                                value = timerMinutes,
+                                range = 0..59,
+                                onValueChange = { timerMinutes = it; formError = null },
+                                padZero = true,
+                                modifier = Modifier.width(56.dp),
+                            )
+                            Text(
+                                text = t(867),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = winInk.muted,
+                            )
+                        }
                     }
                 }
 
-                UtaruInputField(value = msgText, onValueChange = { msgText = it }, placeholder = t(307), singleLine = false, minLines = 3, maxLines = 6, monospace = true)
+                if (editingId != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(t(726), style = MaterialTheme.typography.labelMedium, color = p.link)
+                        UtaruActionButton(
+                            onClick = {
+                                editingId = null
+                                draft = TextFieldValue("")
+                                scheduleAttachments.clear()
+                                scheduleSkills.clear()
+                                selMode = null
+                                selModel = null
+                                selEffort = null
+                                selSummary = null
+                                formError = null
+                            },
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        ) { Text(t(1307), style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+
+                // Shared main composer bar (with schedule clock button hidden)
+                UtaruComposerBar(
+                    draft = draft,
+                    onDraftChange = { incoming ->
+                        draft = if (incoming.text != draft.text) applyAutoListOnEnter(draft, incoming) else incoming
+                    },
+                    attachments = scheduleAttachments,
+                    onRemoveAttachment = { idx -> scheduleAttachments.removeAt(idx) },
+                    onEditAttachmentRange = { idx ->
+                        scheduleRangeIdx = idx
+                        scheduleRangeText = scheduleAttachments.getOrNull(idx)?.range.orEmpty()
+                    },
+                    onPreviewGallery = onPreviewGallery,
+                    selectedSkills = scheduleSkills,
+                    onRemoveSkill = { idx -> scheduleSkills.removeAt(idx) },
+                    settings = settings,
+                    selectedMode = selMode ?: settings?.modeCurrent,
+                    onSelectMode = { selMode = it },
+                    selectedModel = selModel ?: settings?.modelCurrent,
+                    onSelectModel = { selModel = it },
+                    selectedEffort = selEffort ?: settings?.effortCurrent,
+                    onSelectEffort = { selEffort = it },
+                    selectedSummary = selSummary ?: settings?.summaryCurrent,
+                    onSelectSummary = { selSummary = it },
+                    t = t,
+                    onPickFiles = { scheduleFilePicker.launch(arrayOf("*/*")) },
+                    onOpenSkills = { showScheduleSkillsDialog = true },
+                    showScheduleButton = false,
+                    voiceAvailable = false,
+                    onSubmit = { submitSchedule() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 if (!formError.isNullOrBlank()) {
                     Text(formError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = p.error)
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    if (editingId != null) {
-                        UtaruActionButton(onClick = {
-                            editingId = null; msgText = ""; editingFiles = emptyList(); editingSkills = emptyList(); formError = null
-                        }) { Text(t(1307), style = MaterialTheme.typography.bodySmall) }
-                    }
-                    UtaruActionButton(
-                        enabled = msgText.isNotBlank() || editingFiles.isNotEmpty(),
-                        accent = true,
-                        onClick = {
-                            formError = null
-                            val body = JSONObject().put("kind", kind).put("text", msgText.trim())
-                            if (kind == "time") {
-                                val h = hourText.toIntOrNull()
-                                val m = minuteText.toIntOrNull()
-                                if (h == null || m == null || h !in 0..23 || m !in 0..59) {
-                                    formError = t(757)
-                                    return@UtaruActionButton
-                                }
-                                body.put("hour", h).put("minute", m)
-                            } else {
-                                val h = hoursDelay.toIntOrNull() ?: 0
-                                val m = minsDelay.toIntOrNull() ?: 0
-                                if (h == 0 && m == 0) {
-                                    formError = t(757)
-                                    return@UtaruActionButton
-                                }
-                                body.put("hours", h).put("minutes", m)
-                            }
-                            if (selMode != null) body.put("mode", selMode)
-                            if (selModel != null) body.put("model", selModel)
-                            if (selEffort != null) body.put("effort", selEffort)
-                            if (editingFiles.isNotEmpty()) body.put("files", JSONArray().apply { editingFiles.forEach { put(it.toJson()) } })
-                            if (editingSkills.isNotEmpty()) body.put("skills", JSONArray(editingSkills))
-
-                            scope.launch {
-                                val updated = if (editingId == null) {
-                                    body.put("profile", active.profileId).put("project", active.projectName).put("chat", chatId)
-                                    repo.runAuthed { b, tok -> repo.api.createSchedule(b, tok, body) }
-                                } else {
-                                    body.put("id", editingId)
-                                    repo.runAuthed { b, tok -> repo.api.updateSchedule(b, tok, body) }
-                                }
-                                if (updated != null) {
-                                    response = updated
-                                    onUpdated(updated)
-                                    editingId = null; msgText = ""; editingFiles = emptyList(); editingSkills = emptyList()
-                                }
-                            }
-                        },
-                    ) { Text(if (editingId == null) t(312) else t(14), style = MaterialTheme.typography.bodySmall) }
-                }
-
-                UtaruDivider()
-                if (response.items.isEmpty()) {
-                    Text(t(724), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                } else {
+                if (response.items.isNotEmpty()) {
+                    UtaruDivider()
                     response.items.forEach { item ->
                         val isMissed = item.status == "missed"
                         Row(
@@ -2904,28 +3399,31 @@ private fun ScheduleDialog(
                                         color = winInk.fg,
                                     )
                                     if (isMissed) {
-                                        Text(t(723), style = MaterialTheme.typography.labelSmall, color = p.error)
+                                        Text(t(724), style = MaterialTheme.typography.labelSmall, color = p.error)
                                     }
                                 }
                                 Text(item.text, style = MaterialTheme.typography.bodySmall, color = winInk.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                             UtaruIconBtn(onClick = {
                                 scope.launch {
-                                    // Load full schedule item including preserved files & skills!
                                     val full = repo.runAuthed { b, tok -> repo.api.getScheduleItem(b, tok, active.profileId, active.projectName, chatId, item.id) }
                                     editingId = item.id
-                                    msgText = item.text
+                                    draft = TextFieldValue(item.text, TextRange(item.text.length))
                                     kind = "time"
                                     val cal = Calendar.getInstance().apply { timeInMillis = item.runAt }
-                                    hourText = cal.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
-                                    minuteText = cal.get(Calendar.MINUTE).toString().padStart(2, '0')
+                                    exactHour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+                                    exactMinute = cal.get(Calendar.MINUTE).coerceIn(0, 59)
                                     selMode = item.mode
                                     selModel = item.model
                                     selEffort = item.effort
-                                    editingSkills = full?.optJSONArray("skills")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
-                                    editingFiles = full?.optJSONArray("files").toObjectList().map { fo ->
-                                        AttachmentDraft(fo.optString("name"), fo.optString("kind"), fo.optString("mime"), fo.optString("text").takeIf { it.isNotEmpty() }, fo.optString("data").takeIf { it.isNotEmpty() }, fo.optString("range").takeIf { it.isNotEmpty() })
-                                    }
+                                    scheduleSkills.clear()
+                                    scheduleSkills.addAll(full?.optJSONArray("skills")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty())
+                                    scheduleAttachments.clear()
+                                    scheduleAttachments.addAll(
+                                        full?.optJSONArray("files").toObjectList().map { fo ->
+                                            AttachmentDraft(fo.optString("name"), fo.optString("kind"), fo.optString("mime"), fo.optString("text").takeIf { it.isNotEmpty() }, fo.optString("data").takeIf { it.isNotEmpty() }, fo.optString("range").takeIf { it.isNotEmpty() })
+                                        },
+                                    )
                                 }
                             }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
                             UtaruIconBtn(onClick = {
@@ -2941,6 +3439,57 @@ private fun ScheduleDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (showScheduleSkillsDialog) {
+        AlertDialog(
+            onDismissRequest = { showScheduleSkillsDialog = false },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(744), style = MaterialTheme.typography.titleSmall) },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    availableSkills.forEach { sk ->
+                        val picked = sk.path in scheduleSkills
+                        UtaruActionButton(
+                            onClick = { if (picked) scheduleSkills.remove(sk.path) else scheduleSkills.add(sk.path) },
+                            selected = picked,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            },
+            confirmButton = { UtaruActionButton(onClick = { showScheduleSkillsDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+        )
+    }
+
+    scheduleRangeIdx?.let { idx ->
+        val att = scheduleAttachments.getOrNull(idx)
+        if (att != null) {
+            AlertDialog(
+                onDismissRequest = { scheduleRangeIdx = null },
+                containerColor = p.windows,
+                titleContentColor = winInk.fg,
+                textContentColor = winInk.fg,
+                title = { Text(t(1312), style = MaterialTheme.typography.titleSmall) },
+                text = {
+                    UtaruInputField(
+                        value = scheduleRangeText,
+                        onValueChange = { scheduleRangeText = it },
+                        placeholder = if (att.kind == "pdf") t(1314) else t(1315),
+                    )
+                },
+                confirmButton = {
+                    UtaruActionButton(accent = true, onClick = {
+                        scheduleAttachments[idx] = att.copy(range = scheduleRangeText.trim().takeIf { it.isNotEmpty() })
+                        scheduleRangeIdx = null
+                    }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+                },
+                dismissButton = { UtaruActionButton(onClick = { scheduleRangeIdx = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
+            )
         }
     }
 }
@@ -3124,13 +3673,14 @@ private fun AnchoredAbovePopup(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     horizontalAnchor: PopupHorizontalAnchor = PopupHorizontalAnchor.CENTER,
+    intrinsicWidth: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
     val p = LocalUtaruColors.current
     val density = LocalDensity.current
-    val gapPx = with(density) { 8.dp.roundToPx() }
-    val marginPx = with(density) { 8.dp.roundToPx() }
+    val gapPx = with(density) { 2.dp.roundToPx() }
+    val marginPx = with(density) { 4.dp.roundToPx() }
 
     val positionProvider = remember(horizontalAnchor, gapPx, marginPx) {
         object : PopupPositionProvider {
@@ -3159,21 +3709,23 @@ private fun AnchoredAbovePopup(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true),
     ) {
-        Surface(
-            modifier = Modifier
-                .widthIn(min = 176.dp, max = 280.dp)
-                .heightIn(max = 360.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = p.submenu,
-            border = BorderStroke(1.dp, p.border),
-            shadowElevation = 10.dp,
-        ) {
-            Column(
+        Box(modifier = Modifier.padding(6.dp)) {
+            Surface(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                content = content,
-            )
+                    .widthIn(min = 128.dp, max = 280.dp)
+                    .heightIn(max = 360.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = p.submenu,
+                border = BorderStroke(1.dp, p.border),
+                shadowElevation = 3.dp,
+            ) {
+                Column(
+                    modifier = (if (intrinsicWidth) Modifier.width(IntrinsicSize.Max) else Modifier)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -3184,6 +3736,7 @@ private fun AnchoredPopupRow(
     selected: Boolean = false,
     textColor: Color? = null,
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val p = LocalUtaruColors.current
@@ -3208,5 +3761,6 @@ private fun AnchoredPopupRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        trailing?.invoke()
     }
 }
