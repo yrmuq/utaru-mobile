@@ -14,6 +14,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -21,6 +22,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -197,6 +201,7 @@ import io.github.yrmuq.utaru.mobile.data.SplitChatState
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -601,6 +606,10 @@ fun ChatScreen(
     var transcribing by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var speechStopTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var voiceLastPartial by remember { mutableStateOf("") }
+    var voiceSessionGen by remember { mutableStateOf(0) }
 
     DisposableEffect(chatScopeKey) {
         onDispose {
@@ -608,10 +617,17 @@ fun ChatScreen(
                 val sel = clampSelection(savedCursorSelection ?: draft.selection, draft.text.length)
                 repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, sel.start, sel.end)
             }
+            speechStopTimeoutJob?.cancel()
+            speechStopTimeoutJob = null
+            voiceSessionGen += 1
+            runCatching { speechRecognizer?.cancel() }
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
             runCatching { recorder?.stop() }
             runCatching { recorder?.release() }
             recorder = null
             recording = false
+            transcribing = false
         }
     }
 
@@ -855,6 +871,169 @@ fun ChatScreen(
         }
     }
 
+    fun applyVoiceText(base: String, spoken: String) {
+        val clean = spoken.trim()
+        val merged = when {
+            clean.isEmpty() -> base
+            base.isBlank() -> clean
+            base.endsWith(" ") || base.endsWith("\n") -> "$base$clean"
+            else -> "$base $clean"
+        }
+        draft = TextFieldValue(merged, TextRange(merged.length))
+        savedCursorSelection = null
+        pendingCursorRestore = false
+        if (active != null && !active.isDemo) {
+            repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
+        }
+    }
+
+    fun cleanupSystemSpeech(cancel: Boolean) {
+        speechStopTimeoutJob?.cancel()
+        speechStopTimeoutJob = null
+        val sr = speechRecognizer
+        speechRecognizer = null
+        if (sr != null) {
+            if (cancel) runCatching { sr.cancel() }
+            runCatching { sr.destroy() }
+        }
+        recording = false
+        transcribing = false
+    }
+
+    val speechIntentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                .orEmpty()
+                .trim()
+            if (spoken.isNotEmpty()) {
+                applyVoiceText(draft.text, spoken)
+            }
+        }
+    }
+
+    fun launchSpeechIntentFallback(): Boolean {
+        if (!hasSpeechActivityIntent(context)) return false
+        return runCatching {
+            speechIntentLauncher.launch(buildSpeechIntent(context, state.voiceConfig.language, state.language))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun startSystemSpeech() {
+        cleanupSystemSpeech(cancel = true)
+        val sr = runCatching { createSystemSpeechRecognizer(context) }.getOrNull()
+        if (sr == null) {
+            if (!launchSpeechIntentFallback()) repo.setError("UTM-010 · ${t(2062)}")
+            return
+        }
+        val gen = voiceSessionGen + 1
+        voiceSessionGen = gen
+        val baseText = draft.text
+        var ready = false
+        voiceLastPartial = ""
+        speechRecognizer = sr
+        recording = true
+        transcribing = false
+
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (gen != voiceSessionGen) return
+                ready = true
+                recording = true
+            }
+
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                if (gen != voiceSessionGen) return
+                recording = false
+                transcribing = true
+                speechStopTimeoutJob?.cancel()
+                speechStopTimeoutJob = scope.launch {
+                    delay(2500)
+                    if (gen == voiceSessionGen) cleanupSystemSpeech(cancel = true)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (gen != voiceSessionGen) return
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                    .trim()
+                if (partial.isNotEmpty()) {
+                    voiceLastPartial = partial
+                    applyVoiceText(baseText, partial)
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                if (gen != voiceSessionGen) return
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                    .trim()
+                if (spoken.isNotEmpty()) {
+                    applyVoiceText(baseText, spoken)
+                } else if (voiceLastPartial.isNotEmpty()) {
+                    applyVoiceText(baseText, voiceLastPartial)
+                }
+                cleanupSystemSpeech(cancel = false)
+            }
+
+            override fun onError(error: Int) {
+                if (gen != voiceSessionGen) return
+                cleanupSystemSpeech(cancel = false)
+                if (!ready && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && launchSpeechIntentFallback()) {
+                    return
+                }
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH,
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                    SpeechRecognizer.ERROR_CLIENT -> Unit
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> repo.setError("UTM-010 · ${t(2063)}")
+                    else -> repo.setError("UTM-010 · ${speechErrorMessage(error, t)}")
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = buildSpeechIntent(context, state.voiceConfig.language, state.language)
+        try {
+            sr.startListening(intent)
+        } catch (e: Exception) {
+            cleanupSystemSpeech(cancel = true)
+            if (!launchSpeechIntentFallback()) {
+                repo.setError("UTM-010 · ${e.message ?: t(2062)}")
+            }
+        }
+    }
+
+    fun stopSystemSpeech() {
+        val sr = speechRecognizer
+        if (sr == null) {
+            recording = false
+            transcribing = false
+            return
+        }
+        val gen = voiceSessionGen
+        recording = false
+        transcribing = true
+        runCatching { sr.stopListening() }
+        speechStopTimeoutJob?.cancel()
+        speechStopTimeoutJob = scope.launch {
+            delay(2500)
+            if (gen == voiceSessionGen) cleanupSystemSpeech(cancel = true)
+        }
+    }
+
     fun startRecording() {
         try {
             val out = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
@@ -871,7 +1050,7 @@ fun ChatScreen(
             recordingFile = out
             recording = true
         } catch (e: Exception) {
-            repo.setError("UTM-010 · ${e.message ?: t(1257)}")
+            repo.setError("UTM-010 · ${e.message ?: t(2062)}")
         }
     }
 
@@ -905,15 +1084,22 @@ fun ChatScreen(
         }
     }
 
+    fun startVoiceInput() {
+        if (state.voiceConfig.engine == "custom") startRecording() else startSystemSpeech()
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startRecording() else repo.setError("UTM-010 · ${t(1257)}")
+        if (granted) startVoiceInput() else repo.setError("UTM-010 · ${t(2063)}")
     }
 
     fun toggleVoice(onResult: (String) -> Unit) {
-        if (recording) stopAndTranscribe(onResult)
-        else {
+        if (recording) {
+            if (speechRecognizer != null) stopSystemSpeech() else stopAndTranscribe(onResult)
+        } else if (state.voiceConfig.engine != "custom" && !hasSystemSpeechService(context) && hasSpeechActivityIntent(context)) {
+            if (!launchSpeechIntentFallback()) repo.setError("UTM-010 · ${t(2062)}")
+        } else {
             val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (ok) startRecording() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            if (ok) startVoiceInput() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -1449,7 +1635,12 @@ fun ChatScreen(
                 }
 
                 // Shared floating #web-chat-input-panel (also reused by ScheduleDialog)
-                val voiceAvailable = state.voiceConfig.engine == "custom" && state.voiceConfig.url.isNotBlank()
+                val systemSpeechAvailable = remember(context) { isSystemSpeechAvailable(context) }
+                val voiceAvailable = if (state.voiceConfig.engine == "custom") {
+                    state.voiceConfig.url.isNotBlank()
+                } else {
+                    systemSpeechAvailable
+                }
                 UtaruComposerBar(
                     draft = draft,
                     onDraftChange = { incoming ->
@@ -2665,7 +2856,7 @@ private fun UtaruComposerBar(
                     if (draft.text.isEmpty()) {
                         Text(
                             text = when {
-                                recording -> t(1256)
+                                recording -> t(2064)
                                 transcribing -> t(1280)
                                 else -> t(307)
                             },
@@ -4025,4 +4216,67 @@ private fun AnchoredPopupRow(
         )
         trailing?.invoke()
     }
+}
+
+private fun hasSystemSpeechService(context: Context): Boolean {
+    if (SpeechRecognizer.isRecognitionAvailable(context)) return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+        return true
+    }
+    return false
+}
+
+private fun hasSpeechActivityIntent(context: Context): Boolean =
+    runCatching { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(context.packageManager) != null }
+        .getOrDefault(false)
+
+private fun isSystemSpeechAvailable(context: Context): Boolean =
+    hasSystemSpeechService(context) || hasSpeechActivityIntent(context)
+
+private fun createSystemSpeechRecognizer(context: Context): SpeechRecognizer? {
+    if (SpeechRecognizer.isRecognitionAvailable(context)) {
+        return SpeechRecognizer.createSpeechRecognizer(context)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+        return SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+    }
+    return null
+}
+
+private fun buildSpeechIntent(context: Context, configuredLang: String, appLang: String): Intent =
+    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        val langTag = resolveSpeechLanguageTag(configuredLang, appLang)
+        if (langTag.isNotBlank()) {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
+        }
+    }
+
+private fun resolveSpeechLanguageTag(configured: String, appLang: String): String {
+    val raw = configured.trim().replace('_', '-')
+    if (raw.isNotEmpty()) {
+        return when (raw.lowercase(Locale.ROOT)) {
+            "ru" -> "ru-RU"
+            "en" -> "en-US"
+            "de" -> "de-DE"
+            "fr" -> "fr-FR"
+            "es" -> "es-ES"
+            "uk" -> "uk-UA"
+            else -> raw
+        }
+    }
+    return if (appLang == "ru") "ru-RU" else Locale.getDefault().toLanguageTag()
+}
+
+private fun speechErrorMessage(error: Int, t: (Int) -> String): String = when (error) {
+    SpeechRecognizer.ERROR_NETWORK,
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "${t(2062)} (network)"
+    SpeechRecognizer.ERROR_AUDIO -> "${t(2062)} (audio)"
+    SpeechRecognizer.ERROR_SERVER -> "${t(2062)} (server)"
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "${t(2062)} (busy)"
+    else -> t(2062)
 }

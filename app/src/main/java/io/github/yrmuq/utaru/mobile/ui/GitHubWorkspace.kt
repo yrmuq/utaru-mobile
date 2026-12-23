@@ -136,6 +136,7 @@ class GitHubProjectsController(
 
     private var overviewGen = 0
     private var overviewJob: Job? = null
+    private var overviewRunningState: String? = null
     private var repoGen = 0
 
     fun displayRepoName(r: JSONObject): String {
@@ -292,60 +293,71 @@ class GitHubProjectsController(
     }
 
     fun startOverviewQueue(refresh: Boolean) {
+        val stateParam = if (overviewAllStatuses) "all" else "open"
+        if (!refresh && overviewJob?.isActive == true && overviewRunningState == stateParam) {
+            return
+        }
         val gen = ++overviewGen
         overviewJob?.cancel()
-        val stateParam = if (overviewAllStatuses) "all" else "open"
+        overviewRunningState = stateParam
         val targets = repos.map { it.optString("fullName").ifBlank { it.optString("name") } }
             .filter { full ->
-                full.contains('/') && (refresh || overviewCache["$full:$stateParam"].let { it == null || it is GitHubOverviewEntry.Error })
+                full.contains('/') && (refresh || overviewCache["$full:$stateParam"] !is GitHubOverviewEntry.Ready)
             }
         targets.forEach { full ->
             overviewCache["$full:$stateParam"] = GitHubOverviewEntry.Loading
         }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty()) {
+            overviewRunningState = null
+            return
+        }
 
         overviewJob = scope.launch {
-            val nextIdx = AtomicInteger(0)
-            val rateLimited = AtomicBoolean(false)
-            val workerCount = minOf(2, targets.size)
-            coroutineScope {
-                List(workerCount) {
-                    async {
-                        while (gen == overviewGen && !rateLimited.get()) {
-                            val idx = nextIdx.getAndIncrement()
-                            if (idx >= targets.size) break
-                            val fullName = targets[idx]
-                            val cacheKey = "$fullName:$stateParam"
-                            val res = postGitHub(
-                                JSONObject()
-                                    .put("action", "overview")
-                                    .put("repo", fullName)
-                                    .put("state", stateParam)
-                                    .put("refresh", refresh),
-                            )
-                            if (gen != overviewGen) return@async
-                            res.onSuccess { ov ->
-                                overviewCache[cacheKey] = GitHubOverviewEntry.Ready(
-                                    issues = ov.optJSONArray("issues").toObjectList(),
-                                    pulls = ov.optJSONArray("pulls").toObjectList(),
-                                    actions = ov.optJSONArray("actions").toObjectList(),
+            try {
+                val nextIdx = AtomicInteger(0)
+                val rateLimited = AtomicBoolean(false)
+                val workerCount = minOf(2, targets.size)
+                coroutineScope {
+                    List(workerCount) {
+                        async {
+                            while (gen == overviewGen && !rateLimited.get()) {
+                                val idx = nextIdx.getAndIncrement()
+                                if (idx >= targets.size) break
+                                val fullName = targets[idx]
+                                val cacheKey = "$fullName:$stateParam"
+                                val res = postGitHub(
+                                    JSONObject()
+                                        .put("action", "overview")
+                                        .put("repo", fullName)
+                                        .put("state", stateParam)
+                                        .put("refresh", refresh),
                                 )
-                                val rl = ov.optJSONObject("rateLimit")
-                                val remaining = if (rl != null && rl.has("remaining") && !rl.isNull("remaining")) rl.optInt("remaining", 999) else 999
-                                delay(if (remaining < 60) 600L else 160L)
-                            }.onFailure { err ->
-                                overviewCache[cacheKey] = GitHubOverviewEntry.Error(formatErr(err))
-                                if (err is UtaruException && (err.code == "UTR-608" || err.code == "UTR-607")) {
-                                    rateLimited.set(true)
-                                    if (err.code == "UTR-607") notConnected = true
-                                    else reposError = formatErr(err)
-                                    return@async
+                                if (gen != overviewGen) return@async
+                                res.onSuccess { ov ->
+                                    overviewCache[cacheKey] = GitHubOverviewEntry.Ready(
+                                        issues = ov.optJSONArray("issues").toObjectList(),
+                                        pulls = ov.optJSONArray("pulls").toObjectList(),
+                                        actions = ov.optJSONArray("actions").toObjectList(),
+                                    )
+                                    val rl = ov.optJSONObject("rateLimit")
+                                    val remaining = if (rl != null && rl.has("remaining") && !rl.isNull("remaining")) rl.optInt("remaining", 999) else 999
+                                    delay(if (remaining < 60) 600L else 160L)
+                                }.onFailure { err ->
+                                    overviewCache[cacheKey] = GitHubOverviewEntry.Error(formatErr(err))
+                                    if (err is UtaruException && (err.code == "UTR-608" || err.code == "UTR-607")) {
+                                        rateLimited.set(true)
+                                        if (err.code == "UTR-607") notConnected = true
+                                        else reposError = formatErr(err)
+                                        return@async
+                                    }
+                                    delay(250L)
                                 }
-                                delay(250L)
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+            } finally {
+                if (gen == overviewGen) overviewRunningState = null
             }
         }
     }

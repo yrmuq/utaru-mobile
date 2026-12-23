@@ -463,11 +463,12 @@ private fun SecurityFilterDropdown(
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(9.dp))
                 .background(bg)
                 .border(1.dp, p.border, RoundedCornerShape(9.dp))
                 .clickable { expanded = true }
-                .padding(horizontal = 11.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -683,39 +684,36 @@ fun SecurityJournalDialog(
                     }
                 }
 
-                // Compact content-sized filter pills (Accounts / Projects / Tools)
+                // Equal 1/3-width filter pills (Accounts / Projects / Tools)
                 if (showFilters) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (profileOptions.isNotEmpty() || filterProfile.isNotEmpty()) {
-                            SecurityFilterDropdown(
-                                buttonLabel = if (isRu) "Аккаунты" else "Accounts",
-                                allLabel = t(1114),
-                                selectedValue = filterProfile,
-                                options = profileOptions,
-                                onSelect = { filterProfile = it },
-                            )
-                        }
-                        if (projectOptions.isNotEmpty() || filterProject.isNotEmpty()) {
-                            SecurityFilterDropdown(
-                                buttonLabel = if (isRu) "Проекты" else "Projects",
-                                allLabel = t(1115),
-                                selectedValue = filterProject,
-                                options = projectOptions,
-                                onSelect = { filterProject = it },
-                            )
-                        }
-                        if (toolOptions.isNotEmpty() || filterTool.isNotEmpty()) {
-                            SecurityFilterDropdown(
-                                buttonLabel = if (isRu) "Инструменты" else "Tools",
-                                allLabel = t(1116),
-                                selectedValue = filterTool,
-                                options = toolOptions,
-                                onSelect = { filterTool = it },
-                            )
-                        }
+                        SecurityFilterDropdown(
+                            buttonLabel = if (isRu) "Аккаунты" else "Accounts",
+                            allLabel = t(1114),
+                            selectedValue = filterProfile,
+                            options = profileOptions,
+                            onSelect = { filterProfile = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SecurityFilterDropdown(
+                            buttonLabel = if (isRu) "Проекты" else "Projects",
+                            allLabel = t(1115),
+                            selectedValue = filterProject,
+                            options = projectOptions,
+                            onSelect = { filterProject = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SecurityFilterDropdown(
+                            buttonLabel = if (isRu) "Инструменты" else "Tools",
+                            allLabel = t(1116),
+                            selectedValue = filterTool,
+                            options = toolOptions,
+                            onSelect = { filterTool = it },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
 

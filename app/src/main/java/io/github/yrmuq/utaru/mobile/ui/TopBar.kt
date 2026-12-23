@@ -171,6 +171,7 @@ fun UtaruTopBar(
                 }
 
                 // Direct filter toggle in Chats mode, or filter popover in Projects mode
+                val filterIconSize = (m.sidebarHeaderIcon - 5).coerceAtLeast(15).dp
                 if (sidebarMode == SidebarMode.CHATS) {
                     val filterActive = showArchived || state.showAllChats
                     UtaruIconBtn(
@@ -185,7 +186,7 @@ fun UtaruTopBar(
                             Icons.Rounded.FilterAlt,
                             contentDescription = t(263),
                             tint = headerInk.fg,
-                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                            modifier = Modifier.size(filterIconSize),
                         )
                     }
                 } else {
@@ -199,7 +200,7 @@ fun UtaruTopBar(
                                 Icons.Rounded.FilterAlt,
                                 contentDescription = t(263),
                                 tint = if (ghFilterActive) p.link else headerInk.fg,
-                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                                modifier = Modifier.size(filterIconSize),
                             )
                         }
                         DropdownMenu(

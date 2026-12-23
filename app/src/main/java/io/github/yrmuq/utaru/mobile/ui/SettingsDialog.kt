@@ -2091,10 +2091,10 @@ private fun SettingsMainTab(
 
     // 3. Voice input section
     SettingsFieldset(t(1258)) {
-        val voiceOptions = listOf("browser" to t(1259), "custom" to t(1260))
+        val voiceOptions = listOf("browser" to t(2061), "custom" to t(1260))
         SettingsRow(t(1258)) {
             SettingsDropdown(
-                selectedLabel = voiceOptions.firstOrNull { it.first == voiceEngine }?.second ?: t(1259),
+                selectedLabel = voiceOptions.firstOrNull { it.first == voiceEngine }?.second ?: t(2061),
                 options = voiceOptions,
                 selectedId = voiceEngine,
                 onSelect = { next ->
