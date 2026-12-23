@@ -998,7 +998,7 @@ fun ChatScreen(
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                     SpeechRecognizer.ERROR_CLIENT -> Unit
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> repo.setError("UTM-010 · ${t(2063)}")
-                    else -> repo.setError("UTM-010 · ${speechErrorMessage(error, t)}")
+                    else -> repo.setError("UTM-010 · ${speechErrorMessage(error, t(2062))}")
                 }
             }
 
@@ -4272,11 +4272,11 @@ private fun resolveSpeechLanguageTag(configured: String, appLang: String): Strin
     return if (appLang == "ru") "ru-RU" else Locale.getDefault().toLanguageTag()
 }
 
-private fun speechErrorMessage(error: Int, t: (Int) -> String): String = when (error) {
+private fun speechErrorMessage(error: Int, baseMessage: String): String = when (error) {
     SpeechRecognizer.ERROR_NETWORK,
-    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "${t(2062)} (network)"
-    SpeechRecognizer.ERROR_AUDIO -> "${t(2062)} (audio)"
-    SpeechRecognizer.ERROR_SERVER -> "${t(2062)} (server)"
-    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "${t(2062)} (busy)"
-    else -> t(2062)
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "$baseMessage (network)"
+    SpeechRecognizer.ERROR_AUDIO -> "$baseMessage (audio)"
+    SpeechRecognizer.ERROR_SERVER -> "$baseMessage (server)"
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "$baseMessage (busy)"
+    else -> baseMessage
 }
