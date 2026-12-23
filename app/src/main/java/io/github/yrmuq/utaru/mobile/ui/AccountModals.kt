@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -241,94 +242,178 @@ fun ChatRecoveryDialog(
     val scope = rememberCoroutineScope()
 
     var data by remember { mutableStateOf<JSONObject?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var deleteConfirmTarget by remember { mutableStateOf<JSONObject?>(null) }
     val targetProjects = remember { mutableStateMapOf<String, String>() }
 
     fun reload() {
         scope.launch {
+            loading = true
             data = repo.runAuthed { b, tok -> repo.api.get(b, "recovery", tok) }
+            loading = false
         }
     }
     LaunchedEffect(Unit) { reload() }
 
-    // Server returns { issues, projects } — NOT items!
     val issues = remember(data) { data?.optJSONArray("issues").toObjectList() }
     val projects = remember(data) { data?.optJSONArray("projects").toStringList() }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = p.windows,
-        titleContentColor = winInk.fg,
-        textContentColor = winInk.fg,
-        title = { Text(t(701), style = MaterialTheme.typography.titleSmall) },
-        text = {
-            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (issues.isEmpty()) {
-                    Text(t(702), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                } else {
-                    issues.forEach { issue ->
-                        val prof = issue.optString("profile")
-                        val id = issue.optString("id")
-                        val kind = issue.optString("kind")
-                        val key = "$prof/$id"
-                        val chosenProj = targetProjects[key] ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
+    fun localizedReason(issue: JSONObject): String {
+        val code = issue.optString("reason", issue.optString("kind"))
+        return when (code) {
+            "missing-index" -> t(708)
+            "missing-file" -> t(709)
+            "wrong-project" -> t(710)
+            "corrupt-ui-json" -> t(711)
+            else -> code.ifBlank { "—" }
+        }
+    }
 
-                        UtaruPanelCard(cornerRadius = 7.dp, contentPadding = PaddingValues(9.dp)) {
-                            Text(issue.optString("title", id), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                            Text(issue.optString("reason", kind), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            if (projects.isNotEmpty()) {
-                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    projects.forEach { pr ->
-                                        UtaruActionButton(onClick = { targetProjects[key] = pr }, selected = chosenProj == pr, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) {
-                                            Text(pr, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
+    UtaruModalDialog(
+        title = t(701),
+        onDismiss = onDismiss,
+        closeContentDescription = t(27),
+        maxHeight = 560.dp,
+        headerActions = {
+            UtaruIconBtn(onClick = { if (!loading) reload() }, size = 38.dp) {
+                Icon(Icons.Rounded.Refresh, t(707), tint = winInk.fg, modifier = Modifier.size(19.dp))
+            }
+        },
+        footer = {
+            UtaruActionButton(
+                onClick = onDismiss,
+                modifier = if (issues.isNotEmpty()) Modifier.weight(1f) else Modifier,
+            ) {
+                Text(t(27), style = MaterialTheme.typography.bodySmall)
+            }
+            if (issues.isNotEmpty()) {
+                UtaruActionButton(
+                    accent = true,
+                    onClick = {
+                        val arr = JSONArray()
+                        issues.forEach { issue ->
+                            val prof = issue.optString("profile")
+                            val id = issue.optString("id")
+                            val kind = issue.optString("kind")
+                            val chosenProj = targetProjects["$prof/$id"]
+                                ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
+                            val entry = JSONObject().put("profile", prof).put("id", id)
+                            if (kind.isNotBlank()) entry.put("kind", kind)
+                            if (kind != "corrupt-ui-json" && chosenProj.isNotBlank()) entry.put("project", chosenProj)
+                            arr.put(entry)
+                        }
+                        scope.launch {
+                            data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix-all", tok, JSONObject().put("items", arr)) }
+                            repo.refreshState()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(t(706), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        },
+    ) {
+        Text(t(703), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+        if (loading && data == null) {
+            Text(t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+        } else if (issues.isEmpty()) {
+            UtaruPanelCard(
+                backgroundColor = p.buttons.copy(alpha = 0.4f),
+                cornerRadius = 10.dp,
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                Text(t(704), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+            }
+        } else {
+            issues.forEach { issue ->
+                val prof = issue.optString("profile")
+                val id = issue.optString("id")
+                val kind = issue.optString("kind")
+                val isCorruptUi = kind == "corrupt-ui-json" || issue.optString("reason") == "corrupt-ui-json"
+                val key = "$prof/$id"
+                val chosenProj = targetProjects[key] ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
+                val updatedAt = issue.optLong("updated", 0L).takeIf { it > 0L }?.let { formatSecurityTimestamp(it) }.orEmpty()
+
+                UtaruPanelCard(
+                    backgroundColor = p.buttons.copy(alpha = 0.45f),
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(12.dp),
+                ) {
+                    Text(
+                        issue.optString("title").ifBlank { id },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+                    val meta = listOfNotNull(
+                        localizedReason(issue),
+                        issue.optString("profileLabel").ifBlank { prof }.takeIf { it.isNotBlank() },
+                        updatedAt.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    Text(meta, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    if (!isCorruptUi && projects.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            projects.forEach { pr ->
+                                UtaruActionButton(
+                                    onClick = { targetProjects[key] = pr },
+                                    selected = chosenProj == pr,
+                                    padding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+                                ) {
+                                    Text(pr, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                UtaruActionButton(accent = true, onClick = {
-                                    scope.launch {
-                                        val body = JSONObject().put("profile", prof).put("id", id)
-                                        if (kind.isNotBlank()) body.put("kind", kind)
-                                        if (chosenProj.isNotBlank()) body.put("project", chosenProj)
-                                        data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix", tok, body) }
-                                        repo.refreshState()
-                                    }
-                                }) { Text(t(705), style = MaterialTheme.typography.labelSmall) }
-                                UtaruActionButton(danger = true, onClick = {
-                                    scope.launch {
-                                        data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/delete", tok, JSONObject().put("profile", prof).put("id", id)) }
-                                        repo.refreshState()
-                                    }
-                                }) { Text(t(29), style = MaterialTheme.typography.labelSmall) }
-                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UtaruActionButton(
+                            accent = true,
+                            onClick = {
+                                scope.launch {
+                                    val body = JSONObject().put("profile", prof).put("id", id)
+                                    if (kind.isNotBlank()) body.put("kind", kind)
+                                    if (!isCorruptUi && chosenProj.isNotBlank()) body.put("project", chosenProj)
+                                    data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix", tok, body) }
+                                    repo.refreshState()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(t(705), style = MaterialTheme.typography.labelMedium) }
+                        if (!isCorruptUi) {
+                            UtaruActionButton(
+                                danger = true,
+                                onClick = { deleteConfirmTarget = issue },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(t(29), style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (issues.isNotEmpty()) {
-                UtaruActionButton(accent = true, onClick = {
-                    val arr = JSONArray()
-                    issues.forEach { issue ->
-                        val prof = issue.optString("profile")
-                        val id = issue.optString("id")
-                        val kind = issue.optString("kind")
-                        val chosenProj = targetProjects["$prof/$id"] ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
-                        val entry = JSONObject().put("profile", prof).put("id", id)
-                        if (kind.isNotBlank()) entry.put("kind", kind)
-                        if (chosenProj.isNotBlank()) entry.put("project", chosenProj)
-                        arr.put(entry)
-                    }
-                    scope.launch {
-                        data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix-all", tok, JSONObject().put("items", arr)) }
-                        repo.refreshState()
-                    }
-                }) { Text(t(706), style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        dismissButton = { UtaruActionButton(onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
-    )
+        }
+    }
+
+    deleteConfirmTarget?.let { target ->
+        val title = target.optString("title").ifBlank { target.optString("id") }
+        UtaruConfirmDialog(
+            title = t(29),
+            message = t(713, "title" to title).ifBlank { "Delete \"$title\"?" },
+            confirmLabel = t(29),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                val prof = target.optString("profile")
+                val id = target.optString("id")
+                deleteConfirmTarget = null
+                scope.launch {
+                    data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/delete", tok, JSONObject().put("profile", prof).put("id", id)) }
+                    repo.refreshState()
+                }
+            },
+            onDismiss = { deleteConfirmTarget = null },
+        )
+    }
 }
 
 private data class SecurityEventGroup(

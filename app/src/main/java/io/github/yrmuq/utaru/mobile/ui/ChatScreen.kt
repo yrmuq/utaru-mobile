@@ -540,12 +540,31 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     val active = state.activeChat
-    val chatScopeKey = "${active?.profileId}/${active?.projectName}/${active?.chatId}/${active?.sessionId}"
+    // Keyed by profile/project/chatId (excluding sessionId) so session attachment never resets composer state
+    val chatScopeKey = "${active?.profileId}/${active?.projectName}/${active?.chatId ?: "new"}"
     val settings = state.chatSettings
 
+    fun clampSelection(range: TextRange, textLength: Int): TextRange =
+        TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
+
+    // Seed draft text & cursor synchronously from memory cache so re-entering a chat never flickers
+    val initialCachedDraft = remember(chatScopeKey) {
+        if (active != null && !active.isDemo) repo.peekDraft(active.profileId, active.projectName, active.chatId) else ""
+    }
+    val initialSelection = remember(chatScopeKey) {
+        val text = initialCachedDraft.orEmpty()
+        if (active != null && !active.isDemo) {
+            repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
+                ?.let { clampSelection(TextRange(it.first, it.second), text.length) }
+                ?: TextRange(text.length)
+        } else {
+            TextRange.Zero
+        }
+    }
+
     // Scoped per active chat so nothing leaks across chats
-    var draft by remember(chatScopeKey) { mutableStateOf(TextFieldValue("")) }
-    var savedCursorSelection by remember(chatScopeKey) { mutableStateOf<TextRange?>(null) }
+    var draft by remember(chatScopeKey) { mutableStateOf(TextFieldValue(initialCachedDraft.orEmpty(), initialSelection)) }
+    var savedCursorSelection by remember(chatScopeKey) { mutableStateOf<TextRange?>(initialSelection) }
     var pendingCursorRestore by remember(chatScopeKey) { mutableStateOf(false) }
     var composerFocused by remember(chatScopeKey) { mutableStateOf(false) }
     val composerFocusRequester = remember(chatScopeKey) { FocusRequester() }
@@ -563,9 +582,6 @@ fun ChatScreen(
     var stopArmed by remember(chatScopeKey) { mutableStateOf(false) }
     val seenKeys = remember(chatScopeKey) { mutableSetOf<String>() }
     val animatingKeys = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
-
-    fun clampSelection(range: TextRange, textLength: Int): TextRange =
-        TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
 
     var availableSkills by remember { mutableStateOf<List<SkillItem>>(emptyList()) }
     var skillsLoading by remember { mutableStateOf(false) }
@@ -628,13 +644,15 @@ fun ChatScreen(
     }
 
     LaunchedEffect(chatScopeKey) {
-        if (active != null && !active.isDemo) {
+        if (active != null && !active.isDemo && initialCachedDraft == null) {
             val loaded = repo.loadDraft(active.profileId, active.projectName, active.chatId)
-            val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
-            val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.length) }
-                ?: TextRange(loaded.length)
-            draft = TextFieldValue(loaded, initialSel)
-            savedCursorSelection = initialSel
+            if (loaded != draft.text && draft.text.isEmpty()) {
+                val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
+                val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.length) }
+                    ?: TextRange(loaded.length)
+                draft = TextFieldValue(loaded, initialSel)
+                savedCursorSelection = initialSel
+            }
         }
     }
 
@@ -940,6 +958,7 @@ fun ChatScreen(
                     draft = TextFieldValue("")
                     savedCursorSelection = null
                     pendingCursorRestore = false
+                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, "")
                     btwCard = Triple(cmdArg, null, true)
                     scope.launch {
                         val res = repo.chatCommand("btw", JSONObject().put("question", cmdArg))

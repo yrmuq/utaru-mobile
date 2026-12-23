@@ -1,6 +1,8 @@
 package io.github.yrmuq.utaru.mobile.data
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import io.github.yrmuq.utaru.mobile.ui.DevMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +82,17 @@ data class AppUiState(
     val language: String = "auto",
     val theme: String = "dark",
     val syncDeviceTheme: Boolean = false,
+    val themeLight: String = "light",
+    val themeDark: String = "dark",
     val materialYou: Boolean = false,
+    val subagentDays: Int = 2,
+    val soundNotificationsEnabled: Boolean = true,
+    val soundWorkDone: String = "notifications/done/chime.wav",
+    val soundWorkDoneVolume: Int = 70,
+    val soundNeedsInput: String = "notifications/attention/bell.wav",
+    val soundNeedsInputVolume: Int = 70,
+    val soundTaskError: String = "notifications/error/error.wav",
+    val soundTaskErrorVolume: Int = 70,
     val chatFont: String = "JetBrains Mono",
     val chatFontSize: Int = 15,
     val density: String = "compact",
@@ -108,7 +120,17 @@ class UtaruRepository(
             language = store.language,
             theme = if (store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true)) "auto" else store.theme,
             syncDeviceTheme = store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true),
+            themeLight = store.themeLight,
+            themeDark = store.themeDark,
             materialYou = store.materialYou,
+            subagentDays = store.subagentDays,
+            soundNotificationsEnabled = store.soundNotificationsEnabled,
+            soundWorkDone = store.soundWorkDone,
+            soundWorkDoneVolume = store.soundWorkDoneVolume,
+            soundNeedsInput = store.soundNeedsInput,
+            soundNeedsInputVolume = store.soundNeedsInputVolume,
+            soundTaskError = store.soundTaskError,
+            soundTaskErrorVolume = store.soundTaskErrorVolume,
             chatFont = store.chatFont,
             chatFontSize = store.chatFontSize,
             density = store.chatDensity,
@@ -133,6 +155,13 @@ class UtaruRepository(
     private var splitSocket: WebSocket? = null
     private var eventsReconnectJob: Job? = null
     private var chatReconnectJob: Job? = null
+    private var chatHeartbeatJob: Job? = null
+    private var chatPongTimeoutJob: Job? = null
+    private var chatSyncTimeoutJob: Job? = null
+    private var chatDbSaveJob: Job? = null
+    @Volatile private var chatSocketGen: Long = 0L
+    @Volatile private var chatLastMessageAtMs: Long = 0L
+    @Volatile private var chatLastPacketAtMs: Long = 0L
     private var splitReconnectJob: Job? = null
     private var openChatJob: Job? = null
     private var openSplitJob: Job? = null
@@ -154,6 +183,11 @@ class UtaruRepository(
 
     private val draftCursorsLock = Any()
     private val draftCursors = mutableMapOf<String, Pair<Int, Int>>()
+    private val draftTexts = mutableMapOf<String, String>()
+    private val soundLock = Any()
+    private var activeSoundPlayer: MediaPlayer? = null
+    private var soundsPrimed = false
+    private val seenSoundEvents = mutableMapOf<String, Long>()
     private val chatCacheLock = Any()
     private val chatSettingsCache = mutableMapOf<String, ChatSettings>()
     private val runningChatCache = mutableMapOf<String, CachedRunningChat>()
@@ -312,6 +346,167 @@ class UtaruRepository(
         _ui.update { it.copy(materialYou = enabled) }
     }
 
+    fun updateThemeLight(pref: String, syncServer: Boolean = true) {
+        store.themeLight = pref
+        _ui.update { it.copy(themeLight = pref) }
+        if (syncServer && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatThemeLight", pref)) }
+            }
+        }
+    }
+
+    fun updateThemeDark(pref: String, syncServer: Boolean = true) {
+        store.themeDark = pref
+        _ui.update { it.copy(themeDark = pref) }
+        if (syncServer && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatThemeDark", pref)) }
+            }
+        }
+    }
+
+    fun updateSubagentDays(days: Int, syncServer: Boolean = true) {
+        val valid = if (days in setOf(0, 1, 2, 3, 7, 14, 30)) days else 2
+        store.subagentDays = valid
+        _ui.update { it.copy(subagentDays = valid) }
+        if (syncServer && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("subagentDays", valid)) }
+            }
+        }
+    }
+
+    fun updateSoundNotificationsEnabled(enabled: Boolean) {
+        store.soundNotificationsEnabled = enabled
+        _ui.update { it.copy(soundNotificationsEnabled = enabled) }
+    }
+
+    fun updateSoundSetting(kind: String, sound: String? = null, volume: Int? = null, preview: Boolean = false) {
+        val patch = JSONObject()
+        when (kind) {
+            "done" -> {
+                if (sound != null) { store.soundWorkDone = sound; patch.put("soundWorkDone", sound) }
+                if (volume != null) { val v = volume.coerceIn(0, 100); store.soundWorkDoneVolume = v; patch.put("soundWorkDoneVolume", v) }
+            }
+            "waiting" -> {
+                if (sound != null) { store.soundNeedsInput = sound; patch.put("soundNeedsInput", sound) }
+                if (volume != null) { val v = volume.coerceIn(0, 100); store.soundNeedsInputVolume = v; patch.put("soundNeedsInputVolume", v) }
+            }
+            "error" -> {
+                if (sound != null) { store.soundTaskError = sound; patch.put("soundTaskError", sound) }
+                if (volume != null) { val v = volume.coerceIn(0, 100); store.soundTaskErrorVolume = v; patch.put("soundTaskErrorVolume", v) }
+            }
+        }
+        _ui.update {
+            it.copy(
+                soundWorkDone = store.soundWorkDone,
+                soundWorkDoneVolume = store.soundWorkDoneVolume,
+                soundNeedsInput = store.soundNeedsInput,
+                soundNeedsInputVolume = store.soundNeedsInputVolume,
+                soundTaskError = store.soundTaskError,
+                soundTaskErrorVolume = store.soundTaskErrorVolume,
+            )
+        }
+        if (patch.length() > 0 && _ui.value.authenticated) {
+            scope.launch {
+                runAuthed { base, tok -> api.post(base, "preferences", tok, patch) }
+            }
+        }
+        if (preview) {
+            val (file, vol) = when (kind) {
+                "done" -> store.soundWorkDone to store.soundWorkDoneVolume
+                "waiting" -> store.soundNeedsInput to store.soundNeedsInputVolume
+                else -> store.soundTaskError to store.soundTaskErrorVolume
+            }
+            playSound(file, vol)
+        }
+    }
+
+    fun playSound(file: String, volumePercent: Int) {
+        if (file.isBlank() || file == "none" || volumePercent <= 0) return
+        val base = currentBaseUrl() ?: return
+        val tok = currentToken() ?: return
+        scope.launch {
+            runCatching {
+                val safeName = file.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val dir = File(context.cacheDir, "sounds").apply { mkdirs() }
+                val cached = File(dir, safeName)
+                if (!cached.exists() || cached.length() == 0L) {
+                    val url = UtaruUrls.assetUrl(base, "sounds", file)
+                    val (bytes, _) = api.downloadBytes(url, tok, base)
+                    cached.writeBytes(bytes)
+                }
+                val vol = (volumePercent / 100f).coerceIn(0f, 1f)
+                synchronized(soundLock) {
+                    runCatching { activeSoundPlayer?.stop() }
+                    runCatching { activeSoundPlayer?.release() }
+                    val player = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build(),
+                        )
+                        setDataSource(cached.absolutePath)
+                        setVolume(vol, vol)
+                        setOnCompletionListener { mp ->
+                            synchronized(soundLock) {
+                                if (activeSoundPlayer === mp) activeSoundPlayer = null
+                            }
+                            runCatching { mp.release() }
+                        }
+                        setOnErrorListener { mp, _, _ ->
+                            synchronized(soundLock) {
+                                if (activeSoundPlayer === mp) activeSoundPlayer = null
+                            }
+                            runCatching { mp.release() }
+                            true
+                        }
+                        prepare()
+                        start()
+                    }
+                    activeSoundPlayer = player
+                }
+            }
+        }
+    }
+
+    private fun observeSessionSounds(sessions: List<SessionItem>) {
+        if (!soundsPrimed) {
+            soundsPrimed = true
+            synchronized(soundLock) {
+                sessions.forEach { s ->
+                    if (s.id.isNotBlank() && s.soundEventSeq > 0L) seenSoundEvents[s.id] = s.soundEventSeq
+                }
+            }
+            return
+        }
+        val toPlay = mutableListOf<String>()
+        synchronized(soundLock) {
+            sessions.forEach { s ->
+                val seq = s.soundEventSeq
+                val kind = s.soundEventKind
+                if (s.id.isNotBlank() && seq > 0L && !kind.isNullOrBlank()) {
+                    val prev = seenSoundEvents[s.id] ?: 0L
+                    if (seq > prev) {
+                        seenSoundEvents[s.id] = seq
+                        toPlay.add(kind)
+                    }
+                }
+            }
+        }
+        if (!store.soundNotificationsEnabled || toPlay.isEmpty()) return
+        val kind = toPlay.last()
+        val (file, vol) = when (kind) {
+            "done" -> store.soundWorkDone to store.soundWorkDoneVolume
+            "waiting" -> store.soundNeedsInput to store.soundNeedsInputVolume
+            "error" -> store.soundTaskError to store.soundTaskErrorVolume
+            else -> return
+        }
+        playSound(file, vol)
+    }
+
     fun updateChatFont(font: String) {
         store.chatFont = font
         _ui.update { it.copy(chatFont = font) }
@@ -404,7 +599,7 @@ class UtaruRepository(
             refreshState()
             _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
             val active = _ui.value.activeChat
-            if (chatViewing && active != null && !active.isDemo && active.sessionId != null) {
+            if (active != null && !active.isDemo && active.sessionId != null) {
                 syncChat()
             }
         }
@@ -503,7 +698,10 @@ class UtaruRepository(
         val hasToken = !store.loadToken(serverId).isNullOrBlank()
         synchronized(messagesLock) { liveMessages.clear() }
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
-        synchronized(draftCursorsLock) { draftCursors.clear() }
+        synchronized(draftCursorsLock) {
+            draftCursors.clear()
+            draftTexts.clear()
+        }
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
@@ -578,7 +776,10 @@ class UtaruRepository(
         store.updateCursor(serverId, "")
         synchronized(messagesLock) { liveMessages.clear() }
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
-        synchronized(draftCursorsLock) { draftCursors.clear() }
+        synchronized(draftCursorsLock) {
+            draftCursors.clear()
+            draftTexts.clear()
+        }
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
@@ -684,7 +885,16 @@ class UtaruRepository(
         val serverShowAll = snap.preferences["showAllChats"] as? Boolean
         val serverDensity = (snap.preferences["chatDensity"] as? String)?.takeIf { it in setOf("full", "compact", "minimal") }
         val serverTheme = (snap.preferences["chatTheme"] as? String)?.takeIf { it.isNotBlank() }
+        val serverThemeLight = (snap.preferences["chatThemeLight"] as? String)?.takeIf { it.isNotBlank() }
+        val serverThemeDark = (snap.preferences["chatThemeDark"] as? String)?.takeIf { it.isNotBlank() }
         val serverBotLayout = (snap.preferences["botLayout"] as? String)?.takeIf { it in setOf("horizontal", "vertical") }
+        val serverSubagentDays = (snap.preferences["subagentDays"] as? Number)?.toInt()?.takeIf { it in setOf(0, 1, 2, 3, 7, 14, 30) }
+        val serverSoundDone = (snap.preferences["soundWorkDone"] as? String)?.takeIf { it.isNotBlank() }
+        val serverSoundDoneVol = (snap.preferences["soundWorkDoneVolume"] as? Number)?.toInt()?.coerceIn(0, 100)
+        val serverSoundWait = (snap.preferences["soundNeedsInput"] as? String)?.takeIf { it.isNotBlank() }
+        val serverSoundWaitVol = (snap.preferences["soundNeedsInputVolume"] as? Number)?.toInt()?.coerceIn(0, 100)
+        val serverSoundErr = (snap.preferences["soundTaskError"] as? String)?.takeIf { it.isNotBlank() }
+        val serverSoundErrVol = (snap.preferences["soundTaskErrorVolume"] as? Number)?.toInt()?.coerceIn(0, 100)
 
         val followDeviceTheme = store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true)
         if (serverShowAll != null) store.showAllChats = serverShowAll
@@ -692,7 +902,18 @@ class UtaruRepository(
         if (!followDeviceTheme && serverTheme != null && !serverTheme.equals("auto", ignoreCase = true)) {
             store.theme = serverTheme
         }
+        if (serverThemeLight != null) store.themeLight = serverThemeLight
+        if (serverThemeDark != null) store.themeDark = serverThemeDark
         if (serverBotLayout != null) store.botLayout = serverBotLayout
+        if (serverSubagentDays != null) store.subagentDays = serverSubagentDays
+        if (serverSoundDone != null) store.soundWorkDone = serverSoundDone
+        if (serverSoundDoneVol != null) store.soundWorkDoneVolume = serverSoundDoneVol
+        if (serverSoundWait != null) store.soundNeedsInput = serverSoundWait
+        if (serverSoundWaitVol != null) store.soundNeedsInputVolume = serverSoundWaitVol
+        if (serverSoundErr != null) store.soundTaskError = serverSoundErr
+        if (serverSoundErrVol != null) store.soundTaskErrorVolume = serverSoundErrVol
+
+        observeSessionSounds(snap.sessions)
 
         val activeBusyKeys = snap.sessions
             .filter { isRunningSessionStatus(it.status) && !it.project.isNullOrBlank() && !it.chat.isNullOrBlank() }
@@ -717,10 +938,27 @@ class UtaruRepository(
                 density = serverDensity ?: it.density,
                 theme = if (followDeviceTheme) "auto" else (serverTheme ?: it.theme),
                 syncDeviceTheme = followDeviceTheme,
+                themeLight = serverThemeLight ?: it.themeLight,
+                themeDark = serverThemeDark ?: it.themeDark,
                 botLayout = serverBotLayout ?: it.botLayout,
+                subagentDays = serverSubagentDays ?: it.subagentDays,
+                soundWorkDone = serverSoundDone ?: it.soundWorkDone,
+                soundWorkDoneVolume = serverSoundDoneVol ?: it.soundWorkDoneVolume,
+                soundNeedsInput = serverSoundWait ?: it.soundNeedsInput,
+                soundNeedsInputVolume = serverSoundWaitVol ?: it.soundNeedsInputVolume,
+                soundTaskError = serverSoundErr ?: it.soundTaskError,
+                soundTaskErrorVolume = serverSoundErrVol ?: it.soundTaskErrorVolume,
             )
         }
         db.dao().saveSnapshot(CachedSnapshotEntity(server.id, snap.raw.toString(), System.currentTimeMillis()))
+        val curActive = _ui.value.activeChat
+        val curInfo = _ui.value.chatInfo
+        if (curActive != null && !curActive.isDemo && curActive.sessionId != null && isRunningSessionStatus(curInfo?.status)) {
+            val serverSess = snap.sessions.firstOrNull { it.id == curActive.sessionId }
+            if (serverSess == null || !isRunningSessionStatus(serverSess.status)) {
+                launch { syncChatOrSnapshot(curActive.sessionId) }
+            }
+        }
         snap
     }
 
@@ -732,9 +970,7 @@ class UtaruRepository(
     fun openChat(profileId: String, projectName: String, chatId: String?, fromNotification: Boolean = false) {
         openChatJob?.cancel()
         demoTimerJob?.cancel()
-        chatReconnectJob?.cancel()
-        chatSocket?.close(1000, "Switching chat")
-        chatSocket = null
+        closeChatSocketQuietly("Switching chat")
         val serverId = _ui.value.activeServer?.id
         val liveBusySession = if (chatId != null) {
             _ui.value.state.sessions.firstOrNull {
@@ -887,9 +1123,7 @@ class UtaruRepository(
     fun openThemeDemo() {
         openChatJob?.cancel()
         demoTimerJob?.cancel()
-        chatReconnectJob?.cancel()
-        chatSocket?.close(1000, "Demo")
-        chatSocket = null
+        closeChatSocketQuietly("Demo")
         val t = i18n
         val started = System.currentTimeMillis() - 13 * 60_000L
         fun txt(id: Int) = t(id).replace("\\n", "\n")
@@ -965,22 +1199,18 @@ class UtaruRepository(
 
     fun detachChatSocket() {
         openChatJob?.cancel()
-        chatReconnectJob?.cancel()
         chatViewing = false
         chatSocket?.send(JSONObject().put("viewing", false).toString())
-        chatSocket?.close(1000, "Detached")
-        chatSocket = null
+        closeChatSocketQuietly("Detached")
         _ui.update { it.copy(chatConnection = "idle") }
     }
 
     fun closeChat() {
         openChatJob?.cancel()
         demoTimerJob?.cancel()
-        chatReconnectJob?.cancel()
         chatViewing = false
         chatSocket?.send(JSONObject().put("viewing", false).toString())
-        chatSocket?.close(1000, "Closed")
-        chatSocket = null
+        closeChatSocketQuietly("Closed")
         synchronized(messagesLock) { liveMessages.clear() }
         _ui.update {
             it.copy(
@@ -1000,9 +1230,11 @@ class UtaruRepository(
     fun setChatViewing(viewing: Boolean) {
         val changed = chatViewing != viewing
         chatViewing = viewing
-        chatSocket?.send(JSONObject().put("viewing", viewing).toString())
+        val ws = chatSocket
+        val sentViewing = ws?.send(JSONObject().put("viewing", viewing).toString()) == true
         if (changed && viewing) {
-            chatSocket?.send(JSONObject().put("sync", true).toString())
+            if (sentViewing) syncChat()
+            else _ui.value.activeChat?.takeIf { !it.isDemo }?.sessionId?.let { forceReconnectChat(it) }
         }
     }
 
@@ -1012,12 +1244,32 @@ class UtaruRepository(
     }
 
     fun syncChat() {
-        chatSocket?.send(JSONObject().put("sync", true).toString())
+        val active = _ui.value.activeChat?.takeIf { !it.isDemo } ?: return
+        val sessionId = active.sessionId ?: return
+        val ws = chatSocket
+        val gen = chatSocketGen
+        val sent = ws?.send(JSONObject().put("sync", true).toString()) == true
+        if (!sent) {
+            forceReconnectChat(sessionId)
+            return
+        }
+        armChatSyncTimeout(sessionId, gen)
+    }
+
+    fun peekDraft(profileId: String, projectName: String, chatId: String?): String? {
+        val serverId = _ui.value.activeServer?.id ?: return null
+        val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+        return synchronized(draftCursorsLock) { draftTexts[fullKey] }
     }
 
     suspend fun loadDraft(profileId: String, projectName: String, chatId: String?): String = withContext(Dispatchers.IO) {
         val serverId = _ui.value.activeServer?.id ?: return@withContext ""
-        db.dao().loadDraft(serverId, "$profileId/$projectName/${chatId ?: "new"}").orEmpty()
+        val key = "$profileId/$projectName/${chatId ?: "new"}"
+        val fullKey = "$serverId|$key"
+        synchronized(draftCursorsLock) { draftTexts[fullKey] }?.let { return@withContext it }
+        val loaded = db.dao().loadDraft(serverId, key).orEmpty()
+        synchronized(draftCursorsLock) { draftTexts.putIfAbsent(fullKey, loaded) }
+        loaded
     }
 
     fun loadDraftCursor(profileId: String, projectName: String, chatId: String?): Pair<Int, Int>? {
@@ -1041,7 +1293,11 @@ class UtaruRepository(
     fun saveDraft(profileId: String, projectName: String, chatId: String?, text: String) {
         val serverId = _ui.value.activeServer?.id ?: return
         val key = "$profileId/$projectName/${chatId ?: "new"}"
-        if (text.isEmpty()) clearDraftCursor(profileId, projectName, chatId)
+        val fullKey = "$serverId|$key"
+        synchronized(draftCursorsLock) {
+            draftTexts[fullKey] = text
+            if (text.isEmpty()) draftCursors.remove(fullKey)
+        }
         scope.launch {
             if (text.isEmpty()) db.dao().deleteDraft(serverId, key)
             else db.dao().saveDraft(DraftEntity(serverId, key, text, System.currentTimeMillis()))
@@ -1348,50 +1604,176 @@ class UtaruRepository(
         }
     }
 
-    private fun connectChatSocket(sessionId: String) {
+    private fun clearChatWatchdogs() {
+        chatHeartbeatJob?.cancel()
+        chatHeartbeatJob = null
+        chatPongTimeoutJob?.cancel()
+        chatPongTimeoutJob = null
+        chatSyncTimeoutJob?.cancel()
+        chatSyncTimeoutJob = null
+    }
+
+    private fun closeChatSocketQuietly(reason: String) {
+        chatSocketGen++
         chatReconnectJob?.cancel()
-        chatSocket?.close(1000, "Reconnect")
+        chatReconnectJob = null
+        clearChatWatchdogs()
+        val old = chatSocket
+        chatSocket = null
+        old?.close(1000, reason)
+    }
+
+    private fun armChatSyncTimeout(sessionId: String, gen: Long) {
+        chatSyncTimeoutJob?.cancel()
+        chatSyncTimeoutJob = scope.launch {
+            delay(5_000)
+            if (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
+                forceReconnectChat(sessionId)
+            }
+        }
+    }
+
+    private fun startChatHeartbeat(sessionId: String, ws: WebSocket, gen: Long) {
+        chatHeartbeatJob?.cancel()
+        chatHeartbeatJob = scope.launch {
+            while (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
+                val busy = isRunningSessionStatus(_ui.value.chatInfo?.status)
+                delay(if (busy) 8_000L else 18_000L)
+                if (chatSocketGen != gen || _ui.value.activeChat?.sessionId != sessionId) break
+                val now = System.currentTimeMillis()
+                // While busy, if no web-chat update arrived for 10s, request a full sync to catch any dropped frame
+                if (busy && now - chatLastPacketAtMs >= 10_000L) {
+                    val sentSync = ws.send(JSONObject().put("sync", true).toString())
+                    if (!sentSync) {
+                        forceReconnectChat(sessionId)
+                        break
+                    }
+                    armChatSyncTimeout(sessionId, gen)
+                    continue
+                }
+                if (now - chatLastMessageAtMs < 7_000L) continue
+                val sentPing = ws.send(JSONObject().put("ping", true).toString())
+                if (!sentPing) {
+                    forceReconnectChat(sessionId)
+                    break
+                }
+                chatPongTimeoutJob?.cancel()
+                chatPongTimeoutJob = scope.launch {
+                    delay(6_000)
+                    if (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
+                        forceReconnectChat(sessionId)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncChatOrSnapshot(sessionId: String) {
+        val active = _ui.value.activeChat?.takeIf { !it.isDemo && it.sessionId == sessionId } ?: return
+        val snap = runAuthed { base, tok -> api.chatSnapshot(base, tok, sessionId) }
+        if (snap != null && _ui.value.activeChat?.sessionId == sessionId) {
+            applyChatPacket(snap)
+            return
+        }
+        // Session may have been closed or rotated on the server — seamlessly re-attach
+        if (_ui.value.activeChat?.sessionId == sessionId) {
+            reattachActiveChat(active)
+        }
+    }
+
+    private suspend fun reattachActiveChat(active: ActiveChatScope) {
+        val session = runAuthed { base, tok ->
+            api.startSession(base, tok, active.profileId, active.projectName, active.chatId)
+        } ?: return
+        val current = _ui.value.activeChat ?: return
+        if (current.profileId != active.profileId || current.projectName != active.projectName || current.chatId != active.chatId) return
+        val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
+        _ui.update { it.copy(activeChat = updated, chatInfo = session) }
+        connectChatSocket(session.id)
+    }
+
+    private fun forceReconnectChat(sessionId: String) {
+        val active = _ui.value.activeChat?.takeIf { !it.isDemo && it.sessionId == sessionId } ?: return
+        if (!_ui.value.authenticated) return
+        closeChatSocketQuietly("Force reconnect")
+        _ui.update { it.copy(chatConnection = "reconnecting") }
+        chatReconnectJob = scope.launch {
+            val snap = runAuthed { base, tok -> api.chatSnapshot(base, tok, sessionId) }
+            if (_ui.value.activeChat?.sessionId != sessionId) return@launch
+            if (snap != null) {
+                applyChatPacket(snap)
+                connectChatSocket(sessionId)
+            } else {
+                reattachActiveChat(active)
+            }
+        }
+    }
+
+    private fun connectChatSocket(sessionId: String) {
+        closeChatSocketQuietly("Reconnect")
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
-        chatSocket = api.openChatSocket(
-            server.baseUrl,
-            token,
-            sessionId,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    _ui.update { it.copy(chatConnection = "open") }
-                    webSocket.send(JSONObject().put("viewing", chatViewing).toString())
-                }
+        val gen = ++chatSocketGen
+        val now = System.currentTimeMillis()
+        chatLastMessageAtMs = now
+        chatLastPacketAtMs = now
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (chatSocketGen != gen) return
+                val openedAt = System.currentTimeMillis()
+                chatLastMessageAtMs = openedAt
+                chatLastPacketAtMs = openedAt
+                _ui.update { it.copy(chatConnection = "open") }
+                webSocket.send(JSONObject().put("viewing", chatViewing).toString())
+                startChatHeartbeat(sessionId, webSocket, gen)
+            }
 
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val o = runCatching { JSONObject(text) }.getOrNull() ?: return
-                    when (o.optString("type")) {
-                        "web-chat" -> applyChatPacket(JsonParsers.parseChatPacket(o))
-                        "web-chat-closed" -> {
-                            val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
-                            _ui.update { it.copy(chatConnection = "closed", error = err ?: it.error) }
-                            scope.launch { refreshState() }
-                        }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (chatSocketGen != gen) return
+                chatLastMessageAtMs = System.currentTimeMillis()
+                chatPongTimeoutJob?.cancel()
+                val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (o.optString("type")) {
+                    "pong" -> Unit
+                    "web-chat" -> {
+                        chatLastPacketAtMs = System.currentTimeMillis()
+                        chatSyncTimeoutJob?.cancel()
+                        applyChatPacket(JsonParsers.parseChatPacket(o))
+                    }
+                    "web-chat-closed" -> {
+                        clearChatWatchdogs()
+                        val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                        _ui.update { it.copy(chatConnection = "closed", error = err ?: it.error) }
+                        scope.launch { refreshState() }
                     }
                 }
+            }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (code == 4001) {
-                        scope.launch { wipeServerCredentials(server.id) }
-                    } else if (_ui.value.activeChat?.sessionId == sessionId && code != 1000) {
-                        _ui.update { it.copy(chatConnection = "reconnecting") }
-                        scheduleChatReconnect(sessionId)
-                    }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (chatSocketGen != gen) return
+                chatSocket = null
+                clearChatWatchdogs()
+                if (code == 4001) {
+                    scope.launch { wipeServerCredentials(server.id) }
+                } else if (_ui.value.activeChat?.sessionId == sessionId) {
+                    _ui.update { it.copy(chatConnection = "reconnecting") }
+                    scheduleChatReconnect(sessionId)
                 }
+            }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (_ui.value.activeChat?.sessionId == sessionId) {
-                        _ui.update { it.copy(chatConnection = "reconnecting") }
-                        scheduleChatReconnect(sessionId)
-                    }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (chatSocketGen != gen) return
+                chatSocket = null
+                clearChatWatchdogs()
+                if (response?.code == 401) {
+                    scope.launch { wipeServerCredentials(server.id) }
+                } else if (_ui.value.activeChat?.sessionId == sessionId) {
+                    _ui.update { it.copy(chatConnection = "reconnecting") }
+                    scheduleChatReconnect(sessionId, missingSession = response?.code == 404)
                 }
-            },
-        )
+            }
+        }
+        chatSocket = api.openChatSocket(server.baseUrl, token, sessionId, listener)
     }
 
     private fun connectSplitSocket(sessionId: String) {
@@ -1504,7 +1886,10 @@ class UtaruRepository(
         if (server != null && active != null && !active.isDemo && chatId != null && packet.info?.connecting != true && list.isNotEmpty()) {
             val chatKey = chatCacheKey(server.id, active.profileId, active.projectName, chatId)
             synchronized(chatCacheLock) { chatMessagesCache[chatKey] = list }
-            scope.launch {
+            val immediate = packet.full || !isRunningSessionStatus(packet.info?.status ?: _ui.value.chatInfo?.status)
+            chatDbSaveJob?.cancel()
+            chatDbSaveJob = scope.launch {
+                if (!immediate) delay(650)
                 val entities = list.mapIndexed { idx, m ->
                     CachedMessageEntity(server.id, active.profileId, active.projectName, chatId, m.id, idx, m.role, m.text, m.sentAt, m.durationMs)
                 }
@@ -1535,12 +1920,17 @@ class UtaruRepository(
         }
     }
 
-    private fun scheduleChatReconnect(sessionId: String) {
+    private fun scheduleChatReconnect(sessionId: String, missingSession: Boolean = false) {
         chatReconnectJob?.cancel()
         chatReconnectJob = scope.launch {
-            delay(3_000)
-            if (_ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
-                connectChatSocket(sessionId)
+            delay(1_400)
+            val active = _ui.value.activeChat
+            if (active != null && !active.isDemo && active.sessionId == sessionId && _ui.value.authenticated) {
+                if (missingSession) {
+                    reattachActiveChat(active)
+                } else {
+                    connectChatSocket(sessionId)
+                }
             }
         }
     }
@@ -1549,16 +1939,15 @@ class UtaruRepository(
         appEventsActive = false
         eventsReconnectJob?.cancel()
         chatReconnectJob?.cancel()
+        clearChatWatchdogs()
+        chatDbSaveJob?.cancel()
         splitReconnectJob?.cancel()
         openChatJob?.cancel()
         openSplitJob?.cancel()
         demoTimerJob?.cancel()
-        eventsSocket?.close(1000, "Disconnect")
-        chatSocket?.close(1000, "Disconnect")
-        splitSocket?.close(1000, "Disconnect")
-        eventsSocket = null
-        chatSocket = null
-        splitSocket = null
+        val ev = eventsSocket; eventsSocket = null; ev?.close(1000, "Disconnect")
+        val ch = chatSocket; chatSocket = null; ch?.close(1000, "Disconnect")
+        val sp = splitSocket; splitSocket = null; sp?.close(1000, "Disconnect")
     }
 
     private fun formatError(e: Exception): String = when (e) {

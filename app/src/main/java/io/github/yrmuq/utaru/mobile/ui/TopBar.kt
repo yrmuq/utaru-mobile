@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,8 +27,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartToy
@@ -91,18 +94,32 @@ fun UtaruTopBar(
     activeProjectName: String? = null,
     activeChatReadOnly: Boolean = false,
     onOpenChatHome: () -> Unit = {},
+    githubIncludeArchived: Boolean = false,
+    githubIncludeShared: Boolean = false,
+    onSetGithubArchived: (Boolean) -> Unit = {},
+    onSetGithubShared: (Boolean) -> Unit = {},
+    onRefreshGithub: () -> Unit = {},
+    inOpenGithub: Boolean = false,
+    activeGithubTitle: String? = null,
+    activeGithubRepoFull: String? = null,
+    githubOverviewAllStatuses: Boolean = false,
+    onToggleGithubOverviewStatuses: () -> Unit = {},
+    onGithubBack: () -> Unit = {},
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
     val headerInk = p.headerInk
     val baseUrl = repo.currentBaseUrl()
+    val context = LocalContext.current
 
     var showModeMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
+    var showGithubFilterMenu by remember { mutableStateOf(false) }
 
     val inOpenChat = !activeProjectName.isNullOrBlank()
-    val showSidebarControls = !inOpenChat || wideLayout
+    val inPhoneGithubDetail = inOpenGithub && !wideLayout
+    val showSidebarControls = (!inOpenChat && !inPhoneGithubDetail) || wideLayout
     val focusedProfile = if (inOpenChat && focusedProfileId != null) {
         state.state.profiles.firstOrNull { it.id == focusedProfileId && it.signedIn }
     } else null
@@ -153,7 +170,7 @@ fun UtaruTopBar(
                     }
                 }
 
-                // Direct filter toggle: show/hide both all chats and archived chats at once
+                // Direct filter toggle in Chats mode, or filter popover in Projects mode
                 if (sidebarMode == SidebarMode.CHATS) {
                     val filterActive = showArchived || state.showAllChats
                     UtaruIconBtn(
@@ -171,9 +188,61 @@ fun UtaruTopBar(
                             modifier = Modifier.size(m.sidebarHeaderIcon.dp),
                         )
                     }
+                } else {
+                    val ghFilterActive = githubIncludeArchived || githubIncludeShared
+                    Box {
+                        UtaruIconBtn(
+                            onClick = { showGithubFilterMenu = true },
+                            active = ghFilterActive || showGithubFilterMenu,
+                        ) {
+                            Icon(
+                                Icons.Rounded.FilterAlt,
+                                contentDescription = t(263),
+                                tint = if (ghFilterActive) p.link else headerInk.fg,
+                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showGithubFilterMenu,
+                            onDismissRequest = { showGithubFilterMenu = false },
+                            shape = RoundedCornerShape(12.dp),
+                            containerColor = p.submenu,
+                            border = BorderStroke(1.dp, p.border),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .width(230.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                UtaruSwitchRow(
+                                    label = t(1207),
+                                    checked = githubIncludeArchived,
+                                    onCheckedChange = onSetGithubArchived,
+                                    labelColor = p.submenuInk.fg,
+                                    mutedColor = p.submenuInk.muted,
+                                )
+                                UtaruSwitchRow(
+                                    label = t(1182),
+                                    checked = githubIncludeShared,
+                                    onCheckedChange = onSetGithubShared,
+                                    labelColor = p.submenuInk.fg,
+                                    mutedColor = p.submenuInk.muted,
+                                )
+                            }
+                        }
+                    }
+                    UtaruIconBtn(onClick = onRefreshGithub) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = t(1061),
+                            tint = headerInk.fg,
+                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                        )
+                    }
                 }
 
-                if (!inOpenChat) {
+                if (!inOpenChat && !inPhoneGithubDetail) {
                     Spacer(Modifier.weight(1f))
                 }
 
@@ -338,6 +407,59 @@ fun UtaruTopBar(
                         profile = focusedProfile,
                         usage = state.usages[focusedProfile.id],
                         repo = repo,
+                    )
+                }
+            } else if (inPhoneGithubDetail) {
+                UtaruIconBtn(onClick = onGithubBack) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = t(27),
+                        tint = headerInk.fg,
+                        modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                    )
+                }
+                Text(
+                    text = activeGithubTitle.orEmpty().ifBlank { t(1179) },
+                    fontSize = m.topBarBrandText.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = headerInk.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (activeGithubRepoFull == null) {
+                    UtaruActionButton(
+                        onClick = onToggleGithubOverviewStatuses,
+                        selected = githubOverviewAllStatuses,
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (githubOverviewAllStatuses) t(1189) else t(1184),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                } else {
+                    UtaruIconBtn(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/$activeGithubRepoFull".toUri()))
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.OpenInBrowser,
+                            contentDescription = t(1185),
+                            tint = p.link,
+                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                        )
+                    }
+                }
+                UtaruIconBtn(onClick = onRefreshGithub) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = t(1061),
+                        tint = headerInk.fg,
+                        modifier = Modifier.size(m.sidebarHeaderIcon.dp),
                     )
                 }
             }

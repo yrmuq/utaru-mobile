@@ -594,6 +594,8 @@ fun UtaruTheme(
     customThemes: List<UtaruThemeSpec> = emptyList(),
     builtInThemes: List<UtaruThemeSpec> = emptyList(),
     syncDeviceTheme: Boolean = false,
+    lightThemePreference: String = "light",
+    darkThemePreference: String = "dark",
     materialYou: Boolean = false,
     chatFont: String = "JetBrains Mono",
     chatFontSizeSp: Int = 15,
@@ -603,7 +605,11 @@ fun UtaruTheme(
     val systemDark = isSystemInDarkTheme()
     val context = LocalContext.current
     val followDevice = syncDeviceTheme || themePreference.equals("auto", ignoreCase = true)
-    val effectiveTheme = if (followDevice) (if (systemDark) "dark" else "light") else themePreference
+    val effectiveTheme = if (followDevice) {
+        if (systemDark) darkThemePreference.ifBlank { "dark" } else lightThemePreference.ifBlank { "light" }
+    } else {
+        themePreference
+    }
     val basePalette = IniThemeEngine.resolvePalette(effectiveTheme, systemDark, customThemes, builtInThemes)
     val isDarkResolved = if (followDevice) systemDark else basePalette.isDark
     val useDynamic = materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

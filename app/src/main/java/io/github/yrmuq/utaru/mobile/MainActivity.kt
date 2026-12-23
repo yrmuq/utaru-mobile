@@ -70,6 +70,7 @@ import io.github.yrmuq.utaru.mobile.ui.BotSettingsDialog
 import io.github.yrmuq.utaru.mobile.ui.ChatRecoveryDialog
 import io.github.yrmuq.utaru.mobile.ui.ChatScreen
 import io.github.yrmuq.utaru.mobile.ui.GitHubProjectsView
+import io.github.yrmuq.utaru.mobile.ui.rememberGitHubProjectsController
 import io.github.yrmuq.utaru.mobile.ui.LocalUtaruColors
 import io.github.yrmuq.utaru.mobile.ui.ProjectDiffDialog
 import io.github.yrmuq.utaru.mobile.ui.SecurityJournalDialog
@@ -112,6 +113,8 @@ class MainActivity : FragmentActivity() {
                 customThemes = state.appearance.themes,
                 builtInThemes = state.appearance.builtInThemes,
                 syncDeviceTheme = state.syncDeviceTheme,
+                lightThemePreference = state.themeLight,
+                darkThemePreference = state.themeDark,
                 materialYou = state.materialYou,
                 chatFont = state.chatFont,
                 chatFontSizeSp = state.chatFontSize,
@@ -300,6 +303,8 @@ private fun UtaruWorkspaceShell(
     var workspaceView by remember { mutableStateOf(WorkspaceView.CHAT) }
     var selectedBotId by remember { mutableStateOf<String?>(null) }
     var selectedGithubRepo by remember { mutableStateOf<String?>(null) }
+    var githubOpenedFromAll by remember { mutableStateOf(false) }
+    val githubController = rememberGitHubProjectsController(repo)
 
     // Full-screen Settings & Modals
     var settingsOpen by remember { mutableStateOf(false) }
@@ -351,9 +356,14 @@ private fun UtaruWorkspaceShell(
             sidebarMode = SidebarMode.CHATS
             if (workspaceView == WorkspaceView.GITHUB) workspaceView = WorkspaceView.CHAT
         }
-        // 2) Inside chat/bot/GitHub workspace -> slide back to primary sidebar
+        // 2) Inside chat/bot/GitHub workspace -> step back cleanly
         BackHandler(enabled = !wide && !sidebarOpen) {
-            sidebarOpen = true
+            if (workspaceView == WorkspaceView.GITHUB && selectedGithubRepo != null && githubOpenedFromAll) {
+                selectedGithubRepo = null
+                githubOpenedFromAll = false
+            } else {
+                sidebarOpen = true
+            }
         }
 
         val inOpenChat = workspaceView == WorkspaceView.CHAT &&
@@ -407,6 +417,7 @@ private fun UtaruWorkspaceShell(
                     sidebarMode = nextMode
                     if (nextMode == SidebarMode.PROJECTS) {
                         workspaceView = WorkspaceView.GITHUB
+                        if (!wide) sidebarOpen = true
                     } else {
                         if (workspaceView == WorkspaceView.GITHUB) workspaceView = WorkspaceView.CHAT
                         if (!wide) sidebarOpen = true
@@ -431,6 +442,39 @@ private fun UtaruWorkspaceShell(
                         repo.closeChat()
                     }
                 },
+                githubIncludeArchived = githubController.includeArchived,
+                githubIncludeShared = githubController.includeShared,
+                onSetGithubArchived = { enabled ->
+                    githubController.setIncludeArchived(enabled, selectedGithubRepo) {
+                        selectedGithubRepo = null
+                        githubOpenedFromAll = false
+                    }
+                },
+                onSetGithubShared = { enabled ->
+                    githubController.setIncludeShared(enabled, selectedGithubRepo) {
+                        selectedGithubRepo = null
+                        githubOpenedFromAll = false
+                    }
+                },
+                onRefreshGithub = {
+                    githubController.refreshCurrent(selectedGithubRepo) {
+                        selectedGithubRepo = null
+                        githubOpenedFromAll = false
+                    }
+                },
+                inOpenGithub = workspaceView == WorkspaceView.GITHUB && !sidebarOpen,
+                activeGithubTitle = selectedGithubRepo?.let { githubController.displayRepoName(it) } ?: repo.i18n(1179),
+                activeGithubRepoFull = selectedGithubRepo,
+                githubOverviewAllStatuses = githubController.overviewAllStatuses,
+                onToggleGithubOverviewStatuses = { githubController.toggleOverviewStatuses() },
+                onGithubBack = {
+                    if (selectedGithubRepo != null && githubOpenedFromAll) {
+                        selectedGithubRepo = null
+                        githubOpenedFromAll = false
+                    } else {
+                        sidebarOpen = true
+                    }
+                },
             )
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -445,6 +489,7 @@ private fun UtaruWorkspaceShell(
                         onConsumeCreateAction = { pendingCreateAction = null },
                         selectedBotId = if (workspaceView == WorkspaceView.BOT) selectedBotId else null,
                         selectedGithubRepo = selectedGithubRepo,
+                        githubController = githubController,
                         onOpenChat = { profId, projName, chatId ->
                             workspaceView = WorkspaceView.CHAT
                             repo.openChat(profId, projName, chatId)
@@ -467,6 +512,7 @@ private fun UtaruWorkspaceShell(
                         onCreateBot = { showCreateBot = true },
                         onSelectGithubRepo = { r ->
                             selectedGithubRepo = r
+                            githubOpenedFromAll = false
                             workspaceView = WorkspaceView.GITHUB
                             if (!wide) sidebarOpen = false
                         },
@@ -501,8 +547,14 @@ private fun UtaruWorkspaceShell(
                         WorkspaceView.GITHUB -> {
                             GitHubProjectsView(
                                 repo = repo,
+                                controller = githubController,
                                 selectedRepo = selectedGithubRepo,
-                                onSelectRepo = { selectedGithubRepo = it },
+                                wideLayout = wide,
+                                onSelectRepo = { r ->
+                                    if (selectedGithubRepo == null && r != null) githubOpenedFromAll = true
+                                    else if (r == null) githubOpenedFromAll = false
+                                    selectedGithubRepo = r
+                                },
                                 onOpenVault = { openSettings("vault") },
                                 modifier = mod,
                             )

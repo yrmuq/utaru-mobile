@@ -20,16 +20,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -580,5 +589,168 @@ object ModelLabelFormatter {
             val cmp = b.second.compareTo(a.second)
             if (cmp != 0) cmp else a.third.compareTo(b.third)
         }.map { it.first }
+    }
+}
+
+/**
+ * Unified wide themed modal dialog for mobile settings, confirmations, and detail views.
+ */
+@Composable
+fun UtaruModalDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    closeContentDescription: String = "",
+    maxHeight: Dp = 620.dp,
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
+    footer: (@Composable RowScope.() -> Unit)? = null,
+    scrollable: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = maxHeight),
+            shape = RoundedCornerShape(16.dp),
+            color = p.windows,
+            border = BorderStroke(1.dp, p.border),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    headerLeading?.invoke()
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = winInk.fg,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    headerActions?.invoke()
+                    UtaruIconBtn(onClick = onDismiss, size = 38.dp) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = closeContentDescription,
+                            tint = winInk.fg,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                UtaruDivider()
+                val bodyMod = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .let { if (scrollable) it.verticalScroll(rememberScrollState()) else it }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                Column(
+                    modifier = bodyMod,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    content = content,
+                )
+                if (footer != null) {
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        content = footer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UtaruConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    danger: Boolean = true,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val winInk = LocalUtaruColors.current.windowInk
+    UtaruModalDialog(
+        title = title,
+        onDismiss = onDismiss,
+        closeContentDescription = cancelLabel,
+        maxHeight = 320.dp,
+        footer = {
+            UtaruActionButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(cancelLabel, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            UtaruActionButton(
+                onClick = onConfirm,
+                danger = danger,
+                accent = !danger,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(confirmLabel, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+    ) {
+        Text(message, style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+    }
+}
+
+@Composable
+fun UtaruSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    labelColor: Color = LocalUtaruColors.current.windowInk.fg,
+    mutedColor: Color = LocalUtaruColors.current.windowInk.muted,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = labelColor,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = mutedColor,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled,
+        )
     }
 }

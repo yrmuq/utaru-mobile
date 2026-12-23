@@ -1,7 +1,6 @@
 package io.github.yrmuq.utaru.mobile.ui
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,32 +8,36 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -51,17 +54,399 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
+import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
+sealed class GitHubOverviewEntry {
+    data object Loading : GitHubOverviewEntry()
+    data class Ready(
+        val issues: List<JSONObject>,
+        val pulls: List<JSONObject>,
+        val actions: List<JSONObject>,
+    ) : GitHubOverviewEntry()
+    data class Error(val message: String) : GitHubOverviewEntry()
+}
+
+data class GitHubColumnState(
+    val items: List<JSONObject> = emptyList(),
+    val page: Int = 0,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String? = null,
+    val statusFilter: String = "all",
+    val sortBy: String = "date", // "date" | "status"
+)
+
+data class GitHubDetailTarget(
+    val repoName: String,
+    val singularKind: String, // "issue" | "pull" | "action"
+    val summary: JSONObject,
+)
+
+@Stable
+class GitHubProjectsController(
+    private val repo: UtaruRepository,
+    private val scope: CoroutineScope,
+) {
+    var includeArchived by mutableStateOf(false)
+        private set
+    var includeShared by mutableStateOf(false)
+        private set
+    var overviewAllStatuses by mutableStateOf(false)
+        private set
+
+    var login by mutableStateOf("")
+        private set
+    var repos by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+    var reposLoaded by mutableStateOf(false)
+        private set
+    var reposLoading by mutableStateOf(false)
+        private set
+    var notConnected by mutableStateOf(false)
+        private set
+    var reposError by mutableStateOf<String?>(null)
+        private set
+
+    val overviewCache = mutableStateMapOf<String, GitHubOverviewEntry>()
+    val expandedOverviewSections = mutableStateMapOf<String, Boolean>()
+    val repoColumns = mutableStateMapOf<String, Map<String, GitHubColumnState>>()
+
+    private var overviewGen = 0
+    private var overviewJob: Job? = null
+    private var repoGen = 0
+
+    fun displayRepoName(r: JSONObject): String {
+        val full = r.optString("fullName").ifBlank { r.optString("name") }
+        val name = r.optString("name").ifBlank { full.substringAfter('/') }
+        val owner = r.optString("owner").ifBlank { full.substringBefore('/', "") }
+        return if (includeShared && login.isNotBlank() && owner.isNotBlank() && !owner.equals(login, ignoreCase = true)) {
+            full
+        } else {
+            name
+        }
+    }
+
+    fun displayRepoName(fullName: String): String {
+        val found = repos.firstOrNull { it.optString("fullName") == fullName }
+        if (found != null) return displayRepoName(found)
+        val owner = fullName.substringBefore('/', "")
+        val name = fullName.substringAfter('/', fullName)
+        return if (includeShared && login.isNotBlank() && owner.isNotBlank() && !owner.equals(login, ignoreCase = true)) {
+            fullName
+        } else {
+            name
+        }
+    }
+
+    fun overviewKey(fullName: String): String =
+        "$fullName:${if (overviewAllStatuses) "all" else "open"}"
+
+    fun isSectionOpen(fullName: String, kind: String): Boolean =
+        expandedOverviewSections["$fullName:$kind"] == true
+
+    fun toggleSection(fullName: String, kind: String) {
+        val key = "$fullName:$kind"
+        expandedOverviewSections[key] = expandedOverviewSections[key] != true
+    }
+
+    fun getColumn(fullName: String, kind: String): GitHubColumnState =
+        repoColumns[fullName]?.get(kind) ?: GitHubColumnState()
+
+    private fun updateColumn(fullName: String, kind: String, transform: (GitHubColumnState) -> GitHubColumnState) {
+        val existing = repoColumns[fullName].orEmpty().toMutableMap()
+        existing[kind] = transform(existing[kind] ?: GitHubColumnState())
+        repoColumns[fullName] = existing
+    }
+
+    fun setColumnFilter(fullName: String, kind: String, status: String) {
+        updateColumn(fullName, kind) { it.copy(statusFilter = status) }
+    }
+
+    fun toggleColumnSort(fullName: String, kind: String) {
+        updateColumn(fullName, kind) {
+            it.copy(sortBy = if (it.sortBy == "status") "date" else "status")
+        }
+    }
+
+    fun setIncludeArchived(value: Boolean, selectedRepo: String?, onResetSelection: () -> Unit) {
+        if (includeArchived == value) return
+        includeArchived = value
+        loadRepos(refresh = false, selectedRepo = selectedRepo, onResetSelection = onResetSelection)
+    }
+
+    fun setIncludeShared(value: Boolean, selectedRepo: String?, onResetSelection: () -> Unit) {
+        if (includeShared == value) return
+        includeShared = value
+        loadRepos(refresh = false, selectedRepo = selectedRepo, onResetSelection = onResetSelection)
+    }
+
+    fun toggleOverviewStatuses() {
+        overviewAllStatuses = !overviewAllStatuses
+        startOverviewQueue(refresh = false)
+    }
+
+    private suspend fun postGitHub(body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val base = repo.currentBaseUrl()
+        val tok = repo.currentToken()
+        if (base.isNullOrBlank() || tok.isNullOrBlank()) {
+            return@withContext Result.failure(UtaruException("UTM-005", "Not signed in."))
+        }
+        try {
+            Result.success(repo.api.post(base, "github/projects", tok, body))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun formatErr(err: Throwable): String = when (err) {
+        is UtaruException -> err.detail?.takeIf { it.isNotBlank() } ?: err.message
+        else -> err.message ?: "Error"
+    }
+
+    fun ensureLoaded(selectedRepo: String?, onResetSelection: () -> Unit) {
+        if (!reposLoaded || notConnected || reposError != null) {
+            loadRepos(refresh = false, selectedRepo = selectedRepo, onResetSelection = onResetSelection)
+        } else if (selectedRepo != null) {
+            loadSingleRepo(selectedRepo, refresh = false)
+        } else {
+            startOverviewQueue(refresh = false)
+        }
+    }
+
+    fun refreshCurrent(selectedRepo: String?, onResetSelection: () -> Unit) {
+        if (!reposLoaded || reposError != null || notConnected || selectedRepo == null) {
+            loadRepos(refresh = true, selectedRepo = selectedRepo, onResetSelection = onResetSelection)
+        } else {
+            loadSingleRepo(selectedRepo, refresh = true)
+        }
+    }
+
+    fun loadRepos(refresh: Boolean, selectedRepo: String?, onResetSelection: () -> Unit) {
+        overviewGen++
+        overviewJob?.cancel()
+        scope.launch {
+            reposLoading = true
+            reposError = null
+            notConnected = false
+            if (refresh) {
+                overviewCache.clear()
+                repoColumns.clear()
+            }
+            val body = JSONObject()
+                .put("action", "repos")
+                .put("archived", includeArchived)
+                .put("shared", includeShared)
+                .put("refresh", refresh)
+            val result = postGitHub(body)
+            result.onSuccess { res ->
+                login = res.optString("login")
+                repos = res.optJSONArray("repos").toObjectList()
+                reposLoaded = true
+                if (selectedRepo != null && repos.none { it.optString("fullName") == selectedRepo }) {
+                    onResetSelection()
+                }
+            }.onFailure { err ->
+                if (err is UtaruException && err.code == "UTR-607") {
+                    notConnected = true
+                    repos = emptyList()
+                } else {
+                    reposError = formatErr(err)
+                }
+            }
+            reposLoading = false
+
+            if (!notConnected && reposError == null) {
+                val activeSel = if (selectedRepo != null && repos.any { it.optString("fullName") == selectedRepo }) selectedRepo else null
+                if (activeSel != null) {
+                    loadSingleRepo(activeSel, refresh)
+                } else {
+                    startOverviewQueue(refresh)
+                }
+            }
+        }
+    }
+
+    fun startOverviewQueue(refresh: Boolean) {
+        val gen = ++overviewGen
+        overviewJob?.cancel()
+        val stateParam = if (overviewAllStatuses) "all" else "open"
+        val targets = repos.map { it.optString("fullName").ifBlank { it.optString("name") } }
+            .filter { full ->
+                full.contains('/') && (refresh || overviewCache["$full:$stateParam"].let { it == null || it is GitHubOverviewEntry.Error })
+            }
+        targets.forEach { full ->
+            overviewCache["$full:$stateParam"] = GitHubOverviewEntry.Loading
+        }
+        if (targets.isEmpty()) return
+
+        overviewJob = scope.launch {
+            val nextIdx = AtomicInteger(0)
+            val rateLimited = AtomicBoolean(false)
+            val workerCount = minOf(2, targets.size)
+            coroutineScope {
+                List(workerCount) {
+                    async {
+                        while (gen == overviewGen && !rateLimited.get()) {
+                            val idx = nextIdx.getAndIncrement()
+                            if (idx >= targets.size) break
+                            val fullName = targets[idx]
+                            val cacheKey = "$fullName:$stateParam"
+                            val res = postGitHub(
+                                JSONObject()
+                                    .put("action", "overview")
+                                    .put("repo", fullName)
+                                    .put("state", stateParam)
+                                    .put("refresh", refresh),
+                            )
+                            if (gen != overviewGen) return@async
+                            res.onSuccess { ov ->
+                                overviewCache[cacheKey] = GitHubOverviewEntry.Ready(
+                                    issues = ov.optJSONArray("issues").toObjectList(),
+                                    pulls = ov.optJSONArray("pulls").toObjectList(),
+                                    actions = ov.optJSONArray("actions").toObjectList(),
+                                )
+                                val rl = ov.optJSONObject("rateLimit")
+                                val remaining = if (rl != null && rl.has("remaining") && !rl.isNull("remaining")) rl.optInt("remaining", 999) else 999
+                                delay(if (remaining < 60) 600L else 160L)
+                            }.onFailure { err ->
+                                overviewCache[cacheKey] = GitHubOverviewEntry.Error(formatErr(err))
+                                if (err is UtaruException && (err.code == "UTR-608" || err.code == "UTR-607")) {
+                                    rateLimited.set(true)
+                                    if (err.code == "UTR-607") notConnected = true
+                                    else reposError = formatErr(err)
+                                    return@async
+                                }
+                                delay(250L)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    fun loadSingleRepo(fullName: String, refresh: Boolean) {
+        val gen = ++repoGen
+        listOf("issues", "pulls", "actions").forEach { kind ->
+            val col = getColumn(fullName, kind)
+            if (refresh || !col.loaded) {
+                loadColumnPage(fullName, kind, page = 1, refresh = refresh, expectedGen = gen)
+            }
+        }
+    }
+
+    fun loadColumnPage(
+        fullName: String,
+        kind: String,
+        page: Int = 1,
+        refresh: Boolean = false,
+        expectedGen: Int = repoGen,
+    ) {
+        val cur = getColumn(fullName, kind)
+        if (cur.loading) return
+        updateColumn(fullName, kind) {
+            it.copy(
+                loading = true,
+                error = null,
+                items = if (page == 1 && !refresh) emptyList() else it.items,
+                hasMore = if (page == 1) false else it.hasMore,
+            )
+        }
+        scope.launch {
+            val res = postGitHub(
+                JSONObject()
+                    .put("action", "items")
+                    .put("repo", fullName)
+                    .put("kind", kind)
+                    .put("page", page)
+                    .put("refresh", refresh),
+            )
+            if (expectedGen != repoGen) return@launch
+            res.onSuccess { obj ->
+                val incoming = obj.optJSONArray("items").toObjectList()
+                updateColumn(fullName, kind) { col ->
+                    val base = if (page == 1) emptyList() else col.items
+                    val seen = LinkedHashSet<String>()
+                    val merged = ArrayList<JSONObject>(base.size + incoming.size)
+                    for (item in base) {
+                        val key = ghItemUniqueKey(kind, item)
+                        if (seen.add(key)) merged.add(item)
+                    }
+                    for (item in incoming) {
+                        val key = ghItemUniqueKey(kind, item)
+                        if (seen.add(key)) merged.add(item)
+                    }
+                    col.copy(
+                        items = merged,
+                        page = obj.optInt("page", page),
+                        hasMore = obj.optBoolean("hasMore"),
+                        loaded = true,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            }.onFailure { err ->
+                updateColumn(fullName, kind) {
+                    it.copy(loading = false, error = formatErr(err))
+                }
+            }
+        }
+    }
+
+    suspend fun loadDetail(repoName: String, singularKind: String, summary: JSONObject): Result<JSONObject> {
+        val idVal: Any = if (singularKind == "action") {
+            summary.optLong("id")
+        } else {
+            summary.optLong("number", summary.optLong("id"))
+        }
+        return postGitHub(
+            JSONObject()
+                .put("action", "detail")
+                .put("repo", repoName)
+                .put("kind", singularKind)
+                .put("id", idVal),
+        ).map { res -> res.optJSONObject("item") ?: res }
+    }
+}
+
+@Composable
+fun rememberGitHubProjectsController(repo: UtaruRepository): GitHubProjectsController {
+    val scope = rememberCoroutineScope()
+    return remember(repo) { GitHubProjectsController(repo, scope) }
+}
+
+// ==================== SIDEBAR REPO LIST ====================
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GitHubSidebarList(
     repo: UtaruRepository,
+    controller: GitHubProjectsController,
     selectedRepo: String?,
     onSelectRepo: (String?) -> Unit,
     onOpenVault: () -> Unit,
@@ -70,123 +455,129 @@ fun GitHubSidebarList(
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val sbInk = p.sidebarInk
-    val scope = rememberCoroutineScope()
 
-    var includeArchived by remember { mutableStateOf(false) }
-    var includeShared by remember { mutableStateOf(false) }
-    var repos by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var notConnected by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-
-    fun load(refresh: Boolean = false) {
-        scope.launch {
-            loading = true
-            notConnected = false
-            val res = repo.runAuthed { b, tok ->
-                repo.api.post(
-                    b,
-                    "github/projects",
-                    tok,
-                    JSONObject().put("action", "repos").put("refresh", refresh).put("archived", includeArchived).put("shared", includeShared),
-                )
-            }
-            if (res == null && repo.ui.value.error?.contains("UTR-607") == true) {
-                notConnected = true
-                repos = emptyList()
-            } else {
-                repos = res?.optJSONArray("repos").toObjectList()
-            }
-            loading = false
-        }
+    LaunchedEffect(Unit) {
+        controller.ensureLoaded(selectedRepo) { onSelectRepo(null) }
     }
 
-    LaunchedEffect(includeArchived, includeShared) { load() }
+    PullToRefreshBox(
+        isRefreshing = controller.reposLoading && controller.reposLoaded,
+        onRefresh = { controller.loadRepos(refresh = true, selectedRepo = selectedRepo) { onSelectRepo(null) } },
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (controller.notConnected) {
+                UtaruPanelCard(
+                    backgroundColor = p.windows,
+                    cornerRadius = 12.dp,
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    Text(t(1187), style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
+                    UtaruActionButton(onClick = onOpenVault, accent = true) {
+                        Text(t(1188), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                return@Column
+            }
 
-    Column(modifier = modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // "All projects" row
             Row(
-                modifier = Modifier.weight(1f).clickable { includeArchived = !includeArchived },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selectedRepo == null) p.selected else p.windows.copy(alpha = 0.55f))
+                    .border(
+                        1.dp,
+                        if (selectedRepo == null) p.link.copy(alpha = 0.65f) else p.border,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .clickable { onSelectRepo(null) }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Checkbox(checked = includeArchived, onCheckedChange = { includeArchived = it })
-                Text(t(1207), style = MaterialTheme.typography.labelSmall, color = sbInk.fg)
-            }
-            Row(
-                modifier = Modifier.weight(1f).clickable { includeShared = !includeShared },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = includeShared, onCheckedChange = { includeShared = it })
-                Text(t(1182), style = MaterialTheme.typography.labelSmall, color = sbInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            UtaruIconBtn(onClick = { load(refresh = true) }, size = 24.dp) {
-                Icon(Icons.Rounded.Refresh, t(1247), tint = sbInk.muted, modifier = Modifier.size(14.dp))
-            }
-        }
-
-        if (notConnected) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(t(1187), style = MaterialTheme.typography.bodySmall, color = sbInk.muted)
-                UtaruActionButton(onClick = onOpenVault, accent = true) {
-                    Text(t(1188), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    t(1179),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (selectedRepo == null) p.selectedInk.fg else sbInk.fg,
+                )
+                if (controller.repos.isNotEmpty()) {
+                    Text(
+                        "${controller.repos.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (selectedRepo == null) p.selectedInk.muted else sbInk.muted,
+                    )
                 }
             }
-            return
-        }
 
-        // "All projects" entry
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (selectedRepo == null) p.selected else Color.Transparent)
-                .border(1.dp, if (selectedRepo == null) p.border else Color.Transparent, RoundedCornerShape(6.dp))
-                .clickable { onSelectRepo(null) }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                t(1179),
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (selectedRepo == null) p.selectedInk.fg else sbInk.fg,
-            )
-        }
-
-        if (loading && repos.isEmpty()) {
-            Text(t(1206), style = MaterialTheme.typography.bodySmall, color = sbInk.muted, modifier = Modifier.padding(8.dp))
-        } else if (repos.isEmpty()) {
-            Text(t(1186), style = MaterialTheme.typography.bodySmall, color = sbInk.muted, modifier = Modifier.padding(8.dp))
-        } else {
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(repos, key = { it.optString("fullName").ifBlank { it.optString("name") } }) { r ->
-                    // Server returns fullName ("owner/repo")!
-                    val full = r.optString("fullName").ifBlank { r.optString("name") }
-                    val isPriv = r.optBoolean("private")
-                    val isArch = r.optBoolean("archived")
-                    val isSel = selectedRepo == full
+            if (controller.reposLoading && !controller.reposLoaded) {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) p.selected else Color.Transparent)
-                            .border(1.dp, if (isSel) p.border else Color.Transparent, RoundedCornerShape(6.dp))
-                            .clickable { onSelectRepo(full) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            full,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isSel) p.selectedInk.fg else sbInk.fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isPriv) Text(t(1208), style = MaterialTheme.typography.labelSmall, color = sbInk.muted)
-                        if (isArch) Text(t(1207), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
+                        Text(t(1206), style = MaterialTheme.typography.bodySmall, color = sbInk.muted)
+                    }
+                }
+            } else if (controller.repos.isEmpty()) {
+                UtaruPanelCard(cornerRadius = 10.dp, contentPadding = PaddingValues(14.dp)) {
+                    Text(
+                        controller.reposError ?: t(1186),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.reposError != null) p.error else p.windowInk.muted,
+                    )
+                    UtaruActionButton(
+                        onClick = { controller.loadRepos(refresh = true, selectedRepo = selectedRepo) { onSelectRepo(null) } },
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                        Text(t(1061), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(controller.repos, key = { it.optString("fullName").ifBlank { it.optString("name") } }) { r ->
+                        val full = r.optString("fullName").ifBlank { r.optString("name") }
+                        val label = controller.displayRepoName(r)
+                        val isPriv = r.optBoolean("private")
+                        val isArch = r.optBoolean("archived")
+                        val isSel = selectedRepo == full
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) p.selected else Color.Transparent)
+                                .border(1.dp, if (isSel) p.border else Color.Transparent, RoundedCornerShape(10.dp))
+                                .clickable { onSelectRepo(full) }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (isSel) p.selectedInk.fg else sbInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isArch) {
+                                GhTagPill(t(1207), p.warning.copy(alpha = 0.14f), p.warning)
+                            } else if (isPriv) {
+                                GhTagPill(t(1208), p.buttons, p.buttonsInk.muted)
+                            }
+                        }
                     }
                 }
             }
@@ -194,398 +585,910 @@ fun GitHubSidebarList(
     }
 }
 
+// ==================== MAIN WORKSPACE VIEW ====================
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GitHubProjectsView(
     repo: UtaruRepository,
+    controller: GitHubProjectsController,
     selectedRepo: String?,
+    wideLayout: Boolean,
     onSelectRepo: (String?) -> Unit,
     onOpenVault: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var repos by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    val overviews = remember { mutableStateMapOf<String, JSONObject>() }
-    var overviewOpenOnly by remember { mutableStateOf(true) }
-    var notConnected by remember { mutableStateOf(false) }
+    var activeKind by remember(selectedRepo) { mutableStateOf("issues") }
+    var detailTarget by remember { mutableStateOf<GitHubDetailTarget?>(null) }
 
-    // Per-repo 3-column/tab state
-    var kind by remember(selectedRepo) { mutableStateOf("issues") }
-    var statusFilter by remember(selectedRepo, kind) { mutableStateOf("all") }
-    var sortByStatus by remember(selectedRepo) { mutableStateOf(false) }
-    var page by remember(selectedRepo, kind) { mutableIntStateOf(1) }
-    var hasMore by remember(selectedRepo, kind) { mutableStateOf(false) }
-    var items by remember(selectedRepo, kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var loadingItems by remember(selectedRepo, kind) { mutableStateOf(false) }
-    var detailPair by remember { mutableStateOf<Pair<String, JSONObject>?>(null) } // (singularKind, unwrapped item)
-
-    LaunchedEffect(selectedRepo, overviewOpenOnly) {
-        if (selectedRepo == null) {
-            val res = repo.runAuthed { b, tok ->
-                repo.api.post(b, "github/projects", tok, JSONObject().put("action", "repos"))
-            }
-            if (res == null && repo.ui.value.error?.contains("UTR-607") == true) {
-                notConnected = true
-                return@LaunchedEffect
-            }
-            val list = res?.optJSONArray("repos").toObjectList()
-            repos = list
-            list.take(12).forEach { r ->
-                val full = r.optString("fullName").ifBlank { r.optString("name") }
-                if (full.contains('/')) {
-                    launch {
-                        val ov = repo.runAuthed { b, tok ->
-                            repo.api.post(
-                                b,
-                                "github/projects",
-                                tok,
-                                JSONObject().put("action", "overview").put("repo", full).put("state", if (overviewOpenOnly) "open" else "all"),
-                            )
-                        }
-                        if (ov != null) overviews[full] = ov
-                    }
-                }
-            }
-        }
-    }
-
-    fun loadRepoItems(repoFull: String, k: String, nextPage: Int, append: Boolean) {
-        scope.launch {
-            loadingItems = true
-            val res = repo.runAuthed { b, tok ->
-                repo.api.post(b, "github/projects", tok, JSONObject().put("action", "items").put("repo", repoFull).put("kind", k).put("page", nextPage))
-            }
-            val loaded = res?.optJSONArray("items").toObjectList()
-            items = if (append) items + loaded else loaded
-            hasMore = res?.optBoolean("hasMore") == true
-            page = nextPage
-            loadingItems = false
-        }
-    }
-
-    LaunchedEffect(selectedRepo, kind) {
-        if (selectedRepo != null) {
-            loadRepoItems(selectedRepo, kind, 1, append = false)
+    LaunchedEffect(selectedRepo) {
+        if (!controller.reposLoaded) {
+            controller.ensureLoaded(selectedRepo) { onSelectRepo(null) }
+        } else if (selectedRepo != null) {
+            controller.loadSingleRepo(selectedRepo, refresh = false)
+        } else {
+            controller.startOverviewQueue(refresh = false)
         }
     }
 
     UtaruBackgroundBox(modifier = modifier.fillMaxSize().navigationBarsPadding()) {
-        if (notConnected) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                UtaruPanelCard(modifier = Modifier.padding(24.dp), cornerRadius = 12.dp) {
-                    Text(t(1187), style = MaterialTheme.typography.bodySmall, color = p.windowInk.fg)
-                    UtaruActionButton(onClick = onOpenVault, accent = true) { Text(t(1188), style = MaterialTheme.typography.bodySmall) }
+        if (controller.notConnected) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                UtaruPanelCard(cornerRadius = 14.dp, contentPadding = PaddingValues(16.dp)) {
+                    Text(t(1187), style = MaterialTheme.typography.bodyMedium, color = p.windowInk.fg)
+                    UtaruActionButton(onClick = onOpenVault, accent = true) {
+                        Text(t(1188), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             return@UtaruBackgroundBox
         }
 
         if (selectedRepo == null) {
-            // "All projects" overview grid
-            Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            // ==================== ALL PROJECTS OVERVIEW ====================
+            val isRefreshing = controller.reposLoading && controller.reposLoaded
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { controller.refreshCurrent(null) { onSelectRepo(null) } },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(t(1179), style = MaterialTheme.typography.titleMedium, color = p.bgInk.fg)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruActionButton(onClick = { overviewOpenOnly = true }, selected = overviewOpenOnly) { Text(t(1184), style = MaterialTheme.typography.labelMedium) }
-                        UtaruActionButton(onClick = { overviewOpenOnly = false }, selected = !overviewOpenOnly) { Text(t(1183), style = MaterialTheme.typography.labelMedium) }
-                    }
-                }
-                if (repos.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(t(1186), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(repos, key = { it.optString("fullName").ifBlank { it.optString("name") } }) { r ->
-                            val full = r.optString("fullName").ifBlank { r.optString("name") }
-                            val ov = overviews[full]
-                            val issCount = ov?.optJSONObject("issues")?.optInt("total", ov.optJSONObject("issues")?.optJSONArray("items")?.length() ?: 0)
-                            val prCount = ov?.optJSONObject("pulls")?.optInt("total", ov.optJSONObject("pulls")?.optJSONArray("items")?.length() ?: 0)
-                            val actList = ov?.optJSONObject("actions")?.optJSONArray("items").toObjectList()
-                            val failedRuns = actList.count { it.optString("status") == "failed" || it.optString("conclusion") == "failure" }
-
-                            UtaruPanelCard(
-                                modifier = Modifier.clickable { onSelectRepo(full) },
-                                cornerRadius = 8.dp,
+                    if (wideLayout) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                t(1179),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = p.bgInk.fg,
+                                modifier = Modifier.weight(1f),
+                            )
+                            UtaruActionButton(
+                                onClick = { controller.toggleOverviewStatuses() },
+                                selected = controller.overviewAllStatuses,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(full, style = MaterialTheme.typography.titleSmall, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    if (r.optBoolean("private")) {
-                                        Text(t(1208), style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted)
-                                    }
+                                Text(
+                                    if (controller.overviewAllStatuses) t(1189) else t(1184),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            UtaruIconBtn(
+                                onClick = { controller.refreshCurrent(null) { onSelectRepo(null) } },
+                                size = 38.dp,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, t(1061), tint = p.bgInk.fg, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+
+                    controller.reposError?.let { errMsg ->
+                        UtaruPanelCard(
+                            backgroundColor = p.error.copy(alpha = 0.14f),
+                            borderColor = p.error.copy(alpha = 0.55f),
+                            cornerRadius = 10.dp,
+                            contentPadding = PaddingValues(10.dp),
+                        ) {
+                            Text(errMsg, style = MaterialTheme.typography.bodySmall, color = p.error)
+                        }
+                    }
+
+                    if (controller.reposLoading && !controller.reposLoaded) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = p.link)
+                                Text(t(1206), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
+                            }
+                        }
+                    } else if (controller.repos.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            UtaruPanelCard(cornerRadius = 12.dp, contentPadding = PaddingValues(16.dp)) {
+                                Text(t(1186), style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
+                                UtaruActionButton(onClick = { controller.refreshCurrent(null) { onSelectRepo(null) } }) {
+                                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                    Text(t(1061), style = MaterialTheme.typography.bodySmall)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CountPill("Issues", issCount?.toString() ?: "…", p.buttons, p.buttonsInk.fg)
-                                    CountPill("PRs", prCount?.toString() ?: "…", p.buttons, p.buttonsInk.fg)
-                                    CountPill(
-                                        "Actions",
-                                        if (ov == null) "…" else if (failedRuns > 0) "$failedRuns !" else "${actList.size}",
-                                        if (failedRuns > 0) p.error.copy(alpha = 0.2f) else p.buttons,
-                                        if (failedRuns > 0) p.error else p.buttonsInk.fg,
-                                    )
-                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 20.dp),
+                        ) {
+                            items(
+                                controller.repos,
+                                key = { it.optString("fullName").ifBlank { it.optString("name") } },
+                            ) { r ->
+                                val full = r.optString("fullName").ifBlank { r.optString("name") }
+                                val displayName = controller.displayRepoName(r)
+                                val entry = controller.overviewCache[controller.overviewKey(full)]
+                                    ?: GitHubOverviewEntry.Loading
+                                GitHubOverviewRepoCard(
+                                    repoFullName = full,
+                                    displayName = displayName,
+                                    isPrivate = r.optBoolean("private"),
+                                    isArchived = r.optBoolean("archived"),
+                                    entry = entry,
+                                    controller = controller,
+                                    t = t,
+                                    onOpenRepo = { onSelectRepo(full) },
+                                    onOpenDetail = { singular, item ->
+                                        detailTarget = GitHubDetailTarget(full, singular, item)
+                                    },
+                                )
                             }
                         }
                     }
                 }
             }
         } else {
-            // Single repository view: Issues | Pull Requests | Actions
-            val filtered = remember(items, statusFilter, sortByStatus) {
-                val base = if (statusFilter == "all") items else items.filter {
-                    val st = it.optString("status", it.optString("state")).lowercase()
-                    st == statusFilter
-                }
-                if (sortByStatus) base.sortedBy { it.optString("status", it.optString("state")) } else base
+            // ==================== SINGLE REPOSITORY VIEW ====================
+            val issuesCol = controller.getColumn(selectedRepo, "issues")
+            val pullsCol = controller.getColumn(selectedRepo, "pulls")
+            val actionsCol = controller.getColumn(selectedRepo, "actions")
+            val currentCol = when (activeKind) {
+                "pulls" -> pullsCol
+                "actions" -> actionsCol
+                else -> issuesCol
+            }
+            val singularKind = when (activeKind) {
+                "pulls" -> "pull"
+                "actions" -> "action"
+                else -> "issue"
             }
 
-            Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            val visibleItems = remember(currentCol.items, activeKind, currentCol.statusFilter, currentCol.sortBy) {
+                filterAndSortGitHubItems(currentCol.items, activeKind, currentCol.statusFilter, currentCol.sortBy)
+            }
+
+            PullToRefreshBox(
+                isRefreshing = currentCol.loading && currentCol.items.isNotEmpty(),
+                onRefresh = { controller.loadSingleRepo(selectedRepo, refresh = true) },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(selectedRepo, style = MaterialTheme.typography.titleSmall, color = p.bgInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    UtaruActionButton(onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/$selectedRepo".toUri())) }
-                    }) {
-                        Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(14.dp))
-                        Text(t(1185), style = MaterialTheme.typography.labelMedium)
-                    }
-                    UtaruIconBtn(onClick = { loadRepoItems(selectedRepo, kind, 1, append = false) }) {
-                        Icon(Icons.Rounded.Refresh, t(1247), tint = p.bgInk.fg, modifier = Modifier.size(16.dp))
-                    }
-                }
-
-                // Kind tabs
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("issues" to "Issues", "pulls" to "Pull Requests", "actions" to "Actions").forEach { (id, label) ->
-                        UtaruActionButton(onClick = { kind = id; statusFilter = "all" }, selected = kind == id) {
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-
-                // Status filters + sort
-                val statusChoices = when (kind) {
-                    "issues" -> listOf("all" to t(1189), "open" to t(1190), "closed" to t(1191))
-                    "pulls" -> listOf("all" to t(1189), "open" to t(1190), "draft" to t(1193), "merged" to t(1192), "closed" to t(1191))
-                    else -> listOf("all" to t(1189), "success" to t(1194), "failed" to t(1195), "in_progress" to t(1196), "queued" to t(1198), "cancelled" to t(1197))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    statusChoices.forEach { (st, label) ->
-                        UtaruActionButton(
-                            onClick = { statusFilter = st },
-                            selected = statusFilter == st,
-                            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) { Text(label, style = MaterialTheme.typography.labelSmall) }
-                    }
-                    UtaruActionButton(
-                        onClick = { sortByStatus = !sortByStatus },
-                        selected = sortByStatus,
-                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) { Text(if (sortByStatus) t(1199) else t(1200), style = MaterialTheme.typography.labelSmall) }
-                }
-
-                if (loadingItems && items.isEmpty()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(t(1206), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
-                    }
-                } else if (filtered.isEmpty()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(t(1205), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(filtered, key = { it.optLong("id", it.optInt("number").toLong()).toString() + "_" + it.optString("title") }) { item ->
-                            val numOrId = item.optLong("number", item.optLong("id"))
-                            val status = item.optString("status", item.optString("state")).lowercase()
-                            val dotColor = ghStatusColor(status, p)
-                            val title = item.optString("title", item.optString("name"))
-                            val author = item.optString("author")
-                            val headRef = item.optString("headRef")
-                            val baseRef = item.optString("baseRef")
-                            val labels = item.optJSONArray("labels").toObjectList()
-
-                            UtaruPanelCard(
-                                modifier = Modifier.clickable {
-                                    val singular = when (kind) {
-                                        "pulls" -> "pull"
-                                        "actions" -> "action"
-                                        else -> "issue"
-                                    }
-                                    scope.launch {
-                                        val res = repo.runAuthed { b, tok ->
-                                            repo.api.post(
-                                                b,
-                                                "github/projects",
-                                                tok,
-                                                JSONObject().put("action", "detail").put("repo", selectedRepo).put("kind", singular).put("id", numOrId),
-                                            )
-                                        }
-                                        val unwrapped = res?.optJSONObject("item") ?: res
-                                        if (unwrapped != null) detailPair = singular to unwrapped
+                    if (wideLayout) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                selectedRepo,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = p.bgInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            UtaruIconBtn(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/$selectedRepo".toUri()))
                                     }
                                 },
-                                cornerRadius = 7.dp,
-                                contentPadding = PaddingValues(10.dp),
+                                size = 38.dp,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    UtaruStatusDot(color = dotColor, size = 8.dp)
-                                    Text(
-                                        text = if (kind == "actions") title else "#$numOrId $title",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = p.windowInk.fg,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                Icon(Icons.Rounded.OpenInBrowser, t(1185), tint = p.link, modifier = Modifier.size(19.dp))
+                            }
+                            UtaruIconBtn(
+                                onClick = { controller.loadSingleRepo(selectedRepo, refresh = true) },
+                                size = 38.dp,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, t(1061), tint = p.bgInk.fg, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+
+                    // Equal-width segmented kind tabs with count badges
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val tabs = listOf(
+                            Triple("issues", "Issues", issuesCol),
+                            Triple("pulls", "PRs", pullsCol),
+                            Triple("actions", "Actions", actionsCol),
+                        )
+                        tabs.forEach { (id, label, col) ->
+                            val selected = activeKind == id
+                            val tone = ghCountTone(id, col.items, col.loaded)
+                            val countText = if (col.loaded) "${col.items.size}" else "…"
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) p.selected else p.buttons)
+                                    .border(
+                                        1.dp,
+                                        if (selected) p.link.copy(alpha = 0.7f) else p.border,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { activeKind = id }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) p.selectedInk.fg else p.buttonsInk.fg,
+                                    maxLines = 1,
+                                )
+                                GhCountBadge(countText, tone)
+                            }
+                        }
+                    }
+
+                    // Status filter chips + Sort toggle
+                    val statusChoices = when (activeKind) {
+                        "issues" -> listOf("all" to t(1189), "open" to t(1190), "closed" to t(1191))
+                        "pulls" -> listOf(
+                            "all" to t(1189),
+                            "open" to t(1190),
+                            "draft" to t(1193),
+                            "merged" to t(1192),
+                            "closed" to t(1191),
+                        )
+                        else -> listOf(
+                            "all" to t(1189),
+                            "in_progress" to t(1196),
+                            "queued" to t(1198),
+                            "success" to t(1194),
+                            "failure" to t(1195),
+                            "cancelled" to t(1197),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        UtaruActionButton(
+                            onClick = { controller.toggleColumnSort(selectedRepo, activeKind) },
+                            selected = currentCol.sortBy == "status",
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        ) {
+                            Icon(Icons.Rounded.SwapVert, null, modifier = Modifier.size(15.dp))
+                            Text(
+                                if (currentCol.sortBy == "status") t(1199) else t(1200),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        statusChoices.forEach { (st, label) ->
+                            UtaruActionButton(
+                                onClick = { controller.setColumnFilter(selectedRepo, activeKind, st) },
+                                selected = currentCol.statusFilter == st,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    // Items list
+                    when {
+                        currentCol.error != null && currentCol.items.isEmpty() -> {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                UtaruPanelCard(cornerRadius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                                    Text(currentCol.error, style = MaterialTheme.typography.bodySmall, color = p.error)
+                                    UtaruActionButton(
+                                        onClick = { controller.loadColumnPage(selectedRepo, activeKind, page = 1, refresh = true) },
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                        Text(t(1061), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        currentCol.loading && currentCol.items.isEmpty() -> {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
+                                    Text(t(1206), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
+                                }
+                            }
+                        }
+                        visibleItems.isEmpty() -> {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(t(1205), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted)
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 20.dp),
+                            ) {
+                                items(visibleItems, key = { ghItemUniqueKey(activeKind, it) }) { item ->
+                                    GitHubItemCard(
+                                        item = item,
+                                        kind = activeKind,
+                                        t = t,
+                                        onClick = { detailTarget = GitHubDetailTarget(selectedRepo, singularKind, item) },
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (author.isNotBlank()) Text(author, style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted)
-                                    if (headRef.isNotBlank() && baseRef.isNotBlank()) {
-                                        Text("$headRef → $baseRef", style = UtaruMonoStyle.copy(fontSize = 10.sp), color = p.link)
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Text(status, style = MaterialTheme.typography.labelSmall, color = dotColor)
-                                }
-                                if (labels.isNotEmpty()) {
-                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        labels.forEach { lb ->
-                                            val lbName = lb.optString("name")
-                                            if (lbName.isNotBlank()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .background(p.buttons)
-                                                        .border(1.dp, p.border, RoundedCornerShape(999.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                                                ) {
-                                                    Text(lbName, style = MaterialTheme.typography.labelSmall, color = p.buttonsInk.fg)
-                                                }
+                                if (currentCol.hasMore) {
+                                    item(key = "load-more-$activeKind") {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            UtaruActionButton(
+                                                enabled = !currentCol.loading,
+                                                onClick = {
+                                                    controller.loadColumnPage(
+                                                        selectedRepo,
+                                                        activeKind,
+                                                        page = currentCol.page + 1,
+                                                        refresh = false,
+                                                    )
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    if (currentCol.loading) t(1206) else t(1201),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-
-                        if (hasMore) {
-                            item(key = "load-more") {
-                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                                    UtaruActionButton(enabled = !loadingItems, onClick = { loadRepoItems(selectedRepo, kind, page + 1, append = true) }) {
-                                        Text(t(1201), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
     }
 
-    // Detail dialog (properly unwrapped `res.item`, including Markdown comments AND Actions jobs/steps!)
-    detailPair?.let { (singularKind, d) ->
-        val winInk = p.windowInk
-        val url = d.optString("url", d.optString("htmlUrl"))
-        val body = d.optString("body")
-        val comments = d.optJSONArray("comments").toObjectList()
-        val jobs = d.optJSONArray("jobs").toObjectList()
+    detailTarget?.let { target ->
+        GitHubDetailModal(
+            target = target,
+            controller = controller,
+            t = t,
+            onDismiss = { detailTarget = null },
+        )
+    }
+}
 
-        Dialog(onDismissRequest = { detailPair = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = p.windows,
-                border = BorderStroke(1.dp, p.border),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+// ==================== OVERVIEW REPO CARD ====================
+
+@Composable
+private fun GitHubOverviewRepoCard(
+    repoFullName: String,
+    displayName: String,
+    isPrivate: Boolean,
+    isArchived: Boolean,
+    entry: GitHubOverviewEntry,
+    controller: GitHubProjectsController,
+    t: I18n,
+    onOpenRepo: () -> Unit,
+    onOpenDetail: (singularKind: String, item: JSONObject) -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+
+    UtaruPanelCard(
+        cornerRadius = 12.dp,
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        // Card header — tap to open repository view
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenRepo)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                displayName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = p.link,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (isArchived) {
+                GhTagPill(t(1207), p.warning.copy(alpha = 0.14f), p.warning)
+            } else if (isPrivate) {
+                GhTagPill(t(1208), p.buttons, p.buttonsInk.muted)
+            }
+            Icon(
+                Icons.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = winInk.muted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        val ready = entry as? GitHubOverviewEntry.Ready
+        val err = entry as? GitHubOverviewEntry.Error
+        val sections = listOf(
+            Triple("issues", "Issues", "issue" to (ready?.issues ?: emptyList())),
+            Triple("pulls", "Pull Requests", "pull" to (ready?.pulls ?: emptyList())),
+            Triple("actions", "Actions", "action" to (ready?.actions ?: emptyList())),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            sections.forEach { (kind, heading, pair) ->
+                val (detailKind, items) = pair
+                val expanded = controller.isSectionOpen(repoFullName, kind)
+                val badgeText = when (entry) {
+                    is GitHubOverviewEntry.Loading -> "…"
+                    is GitHubOverviewEntry.Error -> "!"
+                    is GitHubOverviewEntry.Ready -> "${items.size}"
+                }
+                val tone = when (entry) {
+                    is GitHubOverviewEntry.Error -> GhBadgeTone.DANGER
+                    is GitHubOverviewEntry.Ready -> ghCountTone(kind, items, ready = true)
+                    else -> GhBadgeTone.NEUTRAL
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.buttons.copy(alpha = 0.5f))
+                        .border(1.dp, p.border.copy(alpha = 0.6f), RoundedCornerShape(8.dp)),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { controller.toggleSection(repoFullName, kind) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        UtaruStatusDot(ghStatusColor(d.optString("status", d.optString("state")), p), size = 9.dp)
+                        Icon(
+                            if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = winInk.muted,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Text(
-                            d.optString("title", d.optString("name")),
-                            style = MaterialTheme.typography.titleSmall,
+                            heading,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = winInk.fg,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (url.startsWith("https://")) {
-                            UtaruIconBtn(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }) {
-                                Icon(Icons.Rounded.OpenInBrowser, t(1185), tint = p.link, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        UtaruIconBtn(onClick = { detailPair = null }) {
-                            Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
-                        }
+                        GhCountBadge(badgeText, tone)
                     }
-                    UtaruDivider()
-                    Column(
-                        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val meta = listOfNotNull(
-                            d.optString("author").takeIf { it.isNotBlank() },
-                            d.optString("status", d.optString("state")).takeIf { it.isNotBlank() },
-                            d.optString("headRef").takeIf { it.isNotBlank() }?.let { "$it → ${d.optString("baseRef")}" },
-                        ).joinToString(" · ")
-                        if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
 
-                        if (singularKind == "action" && jobs.isNotEmpty()) {
-                            Text(t(1203), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                            jobs.forEach { job ->
-                                val jStatus = job.optString("status", job.optString("conclusion")).lowercase()
-                                val steps = job.optJSONArray("steps").toObjectList()
-                                UtaruPanelCard(cornerRadius = 7.dp, contentPadding = PaddingValues(8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        UtaruStatusDot(ghStatusColor(jStatus, p), size = 8.dp)
-                                        Text(job.optString("name"), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                                    }
-                                    steps.forEach { st ->
-                                        val sStat = st.optString("status", st.optString("conclusion")).lowercase()
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 10.dp)) {
-                                            UtaruStatusDot(ghStatusColor(sStat, p), size = 6.dp)
-                                            Text(st.optString("name"), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    if (expanded) {
+                        UtaruDivider(alpha = 0.55f)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            when {
+                                entry is GitHubOverviewEntry.Loading -> {
+                                    Text(t(1206), style = MaterialTheme.typography.labelSmall, color = winInk.muted, modifier = Modifier.padding(4.dp))
+                                }
+                                err != null -> {
+                                    Text(err.message, style = MaterialTheme.typography.labelSmall, color = p.error, modifier = Modifier.padding(4.dp))
+                                }
+                                items.isEmpty() -> {
+                                    Text(t(1205), style = MaterialTheme.typography.labelSmall, color = winInk.muted, modifier = Modifier.padding(4.dp))
+                                }
+                                else -> {
+                                    items.forEach { item ->
+                                        val st = item.optString("status", item.optString("state")).lowercase()
+                                        val title = item.optString("title").ifBlank { item.optString("name") }
+                                        val num = item.optLong("number", 0L)
+                                        val display = if (detailKind == "action" || num <= 0L) title else "#$num $title"
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onOpenDetail(detailKind, item) }
+                                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            UtaruStatusDot(ghStatusColor(st, p), size = 8.dp)
+                                            Text(
+                                                display,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = winInk.fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (detailKind == "action" && item.optString("branch").isNotBlank()) {
+                                                Text(
+                                                    item.optString("branch"),
+                                                    style = UtaruMonoStyle.copy(fontSize = 10.sp),
+                                                    color = winInk.muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            } else if (detailKind != "action" && st != "open") {
+                                                GhStatusBadge(st, t)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        } else {
-                            if (body.isNotBlank()) {
-                                MarkdownContent(
-                                    markdown = body,
-                                    textColor = winInk.fg,
-                                    onLinkClick = { link, _ -> if (link.startsWith("https://")) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) } },
-                                    copiedLabel = t(43),
-                                )
-                            } else {
-                                Text(t(1204), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                            }
-                            if (comments.isNotEmpty()) {
-                                UtaruDivider()
-                                Text("${t(1202)} (${comments.size})", style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                                comments.forEach { c ->
-                                    UtaruPanelCard(cornerRadius = 7.dp, contentPadding = PaddingValues(9.dp)) {
-                                        Text(c.optString("author"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = p.link)
-                                        MarkdownContent(markdown = c.optString("body"), textColor = winInk.fg, copiedLabel = t(43))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== SINGLE REPO ITEM CARD ====================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GitHubItemCard(
+    item: JSONObject,
+    kind: String,
+    t: I18n,
+    onClick: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val status = item.optString("status", item.optString("state")).lowercase()
+    val number = item.optLong("number", 0L)
+    val title = item.optString("title").ifBlank { item.optString("name") }
+    val name = item.optString("name")
+    val timeText = formatGitHubWhen(item.optString("updatedAt").ifBlank { item.optString("createdAt") })
+    val labels = item.optJSONArray("labels").toObjectList().take(4)
+
+    val subParts = buildList {
+        if (kind == "actions") {
+            if (name.isNotBlank() && name != title) add(name)
+            item.optString("branch").takeIf { it.isNotBlank() }?.let(::add)
+            item.optString("actor").takeIf { it.isNotBlank() }?.let(::add)
+        } else {
+            item.optString("author").takeIf { it.isNotBlank() }?.let(::add)
+            if (kind == "pulls") {
+                val head = item.optString("headRef")
+                val base = item.optString("baseRef")
+                if (head.isNotBlank() && base.isNotBlank()) add("$head → $base")
+            }
+        }
+    }
+
+    UtaruPanelCard(
+        modifier = Modifier.clickable(onClick = onClick),
+        cornerRadius = 11.dp,
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        // Top row: status badge + #number + timestamp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            GhStatusBadge(status, t)
+            if (number > 0L) {
+                Text(
+                    "#$number",
+                    style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                    color = winInk.muted,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (timeText.isNotBlank()) {
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = winInk.muted,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Title
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = winInk.fg,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        // Sub metadata
+        if (subParts.isNotEmpty()) {
+            Text(
+                subParts.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = winInk.muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Labels (wrapped cleanly with FlowRow)
+        if (labels.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                labels.forEach { lb ->
+                    val lbName = lb.optString("name")
+                    if (lbName.isNotBlank()) {
+                        GhTagPill(lbName, p.buttons, p.buttonsInk.fg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== INSTANT-OPEN DETAIL MODAL ====================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GitHubDetailModal(
+    target: GitHubDetailTarget,
+    controller: GitHubProjectsController,
+    t: I18n,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val context = LocalContext.current
+
+    var loading by remember(target) { mutableStateOf(true) }
+    var detail by remember(target) { mutableStateOf<JSONObject?>(null) }
+    var errorMsg by remember(target) { mutableStateOf<String?>(null) }
+    val expandedJobs = remember(target) { mutableStateMapOf<Int, Boolean>() }
+
+    LaunchedEffect(target) {
+        loading = true
+        errorMsg = null
+        val res = controller.loadDetail(target.repoName, target.singularKind, target.summary)
+        res.onSuccess { item ->
+            detail = item
+            if (target.singularKind == "action") {
+                val jobs = item.optJSONArray("jobs").toObjectList()
+                jobs.forEachIndexed { idx, job ->
+                    val js = job.optString("status", job.optString("conclusion")).lowercase()
+                    expandedJobs[idx] = js == "failure" || js == "in_progress"
+                }
+            }
+        }.onFailure { err ->
+            errorMsg = err.message ?: "Error"
+        }
+        loading = false
+    }
+
+    val activeObj = detail ?: target.summary
+    val status = activeObj.optString("status", activeObj.optString("state")).lowercase()
+    val number = activeObj.optLong("number", 0L)
+    val rawTitle = activeObj.optString("title").ifBlank { activeObj.optString("name") }
+    val dialogTitle = if (number > 0L) "#$number $rawTitle" else rawTitle.ifBlank { target.repoName }
+    val url = activeObj.optString("url").ifBlank { activeObj.optString("htmlUrl") }
+
+    UtaruModalDialog(
+        title = dialogTitle,
+        onDismiss = onDismiss,
+        closeContentDescription = t(918),
+        maxHeight = 660.dp,
+        headerLeading = { GhStatusBadge(status, t) },
+        footer = {
+            if (url.startsWith("https://github.com/")) {
+                UtaruActionButton(
+                    accent = true,
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                    Text(t(1185), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            UtaruActionButton(
+                onClick = onDismiss,
+                modifier = if (url.startsWith("https://github.com/")) Modifier.weight(1f) else Modifier,
+            ) {
+                Text(t(918), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+    ) {
+        when {
+            loading -> {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
+                        Text(t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    }
+                }
+            }
+            errorMsg != null -> {
+                Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = p.error)
+            }
+            detail != null -> {
+                val d = detail!!
+                val metaParts = buildList {
+                    add(target.repoName)
+                    if (target.singularKind == "action") {
+                        d.optString("name").takeIf { it.isNotBlank() }?.let(::add)
+                        d.optString("branch").takeIf { it.isNotBlank() }?.let(::add)
+                        d.optString("sha").takeIf { it.isNotBlank() }?.let(::add)
+                        d.optString("event").takeIf { it.isNotBlank() }?.let(::add)
+                        d.optString("actor").takeIf { it.isNotBlank() }?.let(::add)
+                    } else {
+                        d.optString("author").takeIf { it.isNotBlank() }?.let(::add)
+                        if (target.singularKind == "pull") {
+                            val head = d.optString("headRef")
+                            val base = d.optString("baseRef")
+                            if (head.isNotBlank() && base.isNotBlank()) add("$head → $base")
+                            val adds = d.optInt("additions", 0)
+                            val dels = d.optInt("deletions", 0)
+                            val files = d.optInt("changedFiles", 0)
+                            if (adds > 0 || dels > 0 || files > 0) add("+$adds / -$dels ($files)")
+                        }
+                    }
+                    formatGitHubWhen(d.optString("createdAt")).takeIf { it.isNotBlank() }?.let(::add)
+                }
+                if (metaParts.isNotEmpty()) {
+                    Text(metaParts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                }
+
+                val labels = d.optJSONArray("labels").toObjectList()
+                if (labels.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        labels.forEach { lb ->
+                            val lbName = lb.optString("name")
+                            if (lbName.isNotBlank()) GhTagPill(lbName, p.buttons, p.buttonsInk.fg)
+                        }
+                    }
+                }
+
+                if (target.singularKind == "action") {
+                    val jobs = d.optJSONArray("jobs").toObjectList()
+                    Text("${t(1203)} (${jobs.size})", style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                    if (jobs.isEmpty()) {
+                        Text(t(1205), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    } else {
+                        jobs.forEachIndexed { idx, job ->
+                            val jStatus = job.optString("status", job.optString("conclusion")).lowercase()
+                            val steps = job.optJSONArray("steps").toObjectList()
+                            val isOpen = expandedJobs[idx] == true
+                            UtaruPanelCard(
+                                backgroundColor = p.buttons.copy(alpha = 0.45f),
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(0.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expandedJobs[idx] = !isOpen }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(
+                                        if (isOpen) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = winInk.muted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    UtaruStatusDot(ghStatusColor(jStatus, p), size = 8.dp)
+                                    Text(
+                                        job.optString("name"),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = winInk.fg,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    GhStatusBadge(jStatus, t)
+                                }
+                                if (isOpen && steps.isNotEmpty()) {
+                                    UtaruDivider(alpha = 0.55f)
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        steps.forEach { st ->
+                                            val sStat = st.optString("status", st.optString("conclusion")).lowercase()
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            ) {
+                                                UtaruStatusDot(ghStatusColor(sStat, p), size = 6.dp)
+                                                Text(
+                                                    st.optString("name"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = winInk.muted,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    }
+                } else {
+                    val body = d.optString("body").trim()
+                    val openUrl: (String, String) -> Unit = { link, _ ->
+                        if (link.startsWith("https://") || link.startsWith("http://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
+                        }
+                    }
+                    UtaruPanelCard(
+                        backgroundColor = p.buttons.copy(alpha = 0.4f),
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(11.dp),
+                    ) {
+                        if (body.isNotEmpty()) {
+                            MarkdownContent(
+                                markdown = body,
+                                textColor = winInk.fg,
+                                onLinkClick = openUrl,
+                                copiedLabel = t(43),
+                            )
+                        } else {
+                            Text(t(1204), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        }
+                    }
+
+                    val comments = d.optJSONArray("comments").toObjectList()
+                    if (comments.isNotEmpty()) {
+                        Text("${t(1202)} (${comments.size})", style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                        comments.forEach { c ->
+                            UtaruPanelCard(
+                                backgroundColor = p.buttons.copy(alpha = 0.4f),
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(11.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        c.optString("author"),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = p.link,
+                                    )
+                                    val ct = formatGitHubWhen(c.optString("createdAt"))
+                                    if (ct.isNotBlank()) {
+                                        Text(ct, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                    }
+                                }
+                                MarkdownContent(
+                                    markdown = c.optString("body"),
+                                    textColor = winInk.fg,
+                                    onLinkClick = openUrl,
+                                    copiedLabel = t(43),
+                                )
                             }
                         }
                     }
@@ -595,21 +1498,142 @@ fun GitHubProjectsView(
     }
 }
 
-@Composable
-private fun CountPill(label: String, value: String, bg: Color, fg: Color) {
-    Row(
-        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.78f))
-        Text(value, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = fg)
+// ==================== HELPERS & BADGES ====================
+
+private enum class GhBadgeTone { NEUTRAL, WARN, DANGER }
+
+private fun ghCountTone(kind: String, items: List<JSONObject>, ready: Boolean): GhBadgeTone {
+    if (!ready) return GhBadgeTone.NEUTRAL
+    return when (kind) {
+        "actions" -> {
+            val latest = items.maxByOrNull { parseIsoMillis(it.optString("createdAt").ifBlank { it.optString("updatedAt") }) }
+            val st = latest?.optString("status", latest.optString("conclusion")).orEmpty().lowercase()
+            if (st == "failure" || st == "failed") GhBadgeTone.DANGER else GhBadgeTone.NEUTRAL
+        }
+        "issues", "pulls" -> if (items.isNotEmpty()) GhBadgeTone.WARN else GhBadgeTone.NEUTRAL
+        else -> GhBadgeTone.NEUTRAL
     }
+}
+
+@Composable
+private fun GhCountBadge(text: String, tone: GhBadgeTone) {
+    val p = LocalUtaruColors.current
+    val (bg, fg) = when (tone) {
+        GhBadgeTone.DANGER -> p.error.copy(alpha = 0.18f) to p.error
+        GhBadgeTone.WARN -> p.warning.copy(alpha = 0.18f) to p.warning
+        GhBadgeTone.NEUTRAL -> p.buttons to p.buttonsInk.fg
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = fg)
+    }
+}
+
+@Composable
+private fun GhTagPill(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, LocalUtaruColors.current.border.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+private fun GhStatusBadge(status: String, t: I18n) {
+    val p = LocalUtaruColors.current
+    val color = ghStatusColor(status, p)
+    val label = ghStatusLabel(status, t)
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        UtaruStatusDot(color, size = 6.dp)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
+    }
+}
+
+private fun ghStatusLabel(status: String, t: I18n): String = when (status.lowercase()) {
+    "open" -> t(1190)
+    "closed" -> t(1191)
+    "merged" -> t(1192)
+    "draft" -> t(1193)
+    "success", "completed" -> t(1194)
+    "failure", "failed" -> t(1195)
+    "in_progress" -> t(1196)
+    "cancelled" -> t(1197)
+    "queued" -> t(1198)
+    else -> status.ifBlank { "—" }
 }
 
 private fun ghStatusColor(status: String, p: UtaruPalette): Color = when (status.lowercase()) {
     "open", "success", "completed" -> p.success
-    "merged" -> p.link
+    "merged" -> if (p.isDark) Color(0xFFC084FC) else Color(0xFF9333EA)
     "failed", "failure", "error" -> p.error
-    "in_progress", "queued", "pending", "draft" -> p.warning
+    "in_progress", "queued", "pending" -> p.warning
+    "draft", "closed", "cancelled" -> p.windowInk.muted
     else -> p.windowInk.muted
+}
+
+private fun ghItemUniqueKey(kind: String, item: JSONObject): String {
+    val id = item.optLong("id", 0L)
+    if (id > 0L) return "$kind:$id"
+    val num = item.optLong("number", 0L)
+    if (num > 0L) return "$kind:#$num"
+    return "$kind:${item.optString("title")}:${item.optString("createdAt")}"
+}
+
+private fun parseIsoMillis(iso: String?): Long {
+    if (iso.isNullOrBlank()) return 0L
+    return runCatching { Instant.parse(iso).toEpochMilli() }.getOrElse {
+        runCatching {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).parse(iso)?.time ?: 0L
+        }.getOrDefault(0L)
+    }
+}
+
+private fun formatGitHubWhen(iso: String?): String {
+    val ms = parseIsoMillis(iso)
+    if (ms <= 0L) return ""
+    return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(ms))
+}
+
+private val ghStatusOrder = mapOf(
+    "issues" to mapOf("open" to 0, "closed" to 1),
+    "pulls" to mapOf("open" to 0, "draft" to 1, "merged" to 2, "closed" to 3),
+    "actions" to mapOf("in_progress" to 0, "queued" to 1, "failure" to 2, "success" to 3, "cancelled" to 4, "other" to 5),
+)
+
+private fun filterAndSortGitHubItems(
+    items: List<JSONObject>,
+    kind: String,
+    statusFilter: String,
+    sortBy: String,
+): List<JSONObject> {
+    val filtered = if (statusFilter == "all") {
+        items
+    } else {
+        items.filter { it.optString("status", it.optString("state")).lowercase() == statusFilter }
+    }
+    return if (sortBy == "status") {
+        val order = ghStatusOrder[kind].orEmpty()
+        filtered.sortedWith(
+            compareBy<JSONObject> { order[it.optString("status", it.optString("state")).lowercase()] ?: 99 }
+                .thenByDescending { parseIsoMillis(it.optString("updatedAt").ifBlank { it.optString("createdAt") }) },
+        )
+    } else {
+        filtered.sortedByDescending { parseIsoMillis(it.optString("updatedAt").ifBlank { it.optString("createdAt") }) }
+    }
 }

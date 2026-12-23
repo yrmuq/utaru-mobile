@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -632,10 +631,17 @@ fun BotSettingsDialog(
                             Text(t(843), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                             state.state.profiles.forEach { prof ->
                                 val picked = prof.id in accounts
-                                Row(modifier = Modifier.fillMaxWidth().clickable { if (picked) accounts.remove(prof.id) else accounts.add(prof.id) }, verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = picked, onCheckedChange = { if (it) { if (prof.id !in accounts) accounts.add(prof.id) } else accounts.remove(prof.id) })
-                                    Text(prof.label, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                                }
+                                UtaruSwitchRow(
+                                    label = prof.label,
+                                    checked = picked,
+                                    onCheckedChange = {
+                                        if (it) {
+                                            if (prof.id !in accounts) accounts.add(prof.id)
+                                        } else {
+                                            accounts.remove(prof.id)
+                                        }
+                                    },
+                                )
                             }
                             Text(t(841), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             UtaruInputField(value = weeklyMin, onValueChange = { weeklyMin = it.filter(Char::isDigit) })

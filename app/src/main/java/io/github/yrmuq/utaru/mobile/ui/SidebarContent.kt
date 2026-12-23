@@ -105,6 +105,7 @@ fun SidebarContent(
     onConsumeCreateAction: () -> Unit,
     selectedBotId: String?,
     selectedGithubRepo: String?,
+    githubController: GitHubProjectsController,
     onOpenChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
     onOpenSplitChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
     onRestartChat: (profileId: String, projectName: String, chatId: String) -> Unit,
@@ -336,6 +337,7 @@ fun SidebarContent(
         if (mode == SidebarMode.PROJECTS) {
             GitHubSidebarList(
                 repo = repo,
+                controller = githubController,
                 selectedRepo = selectedGithubRepo,
                 onSelectRepo = onSelectGithubRepo,
                 onOpenVault = { onOpenSettings("vault") },
@@ -1409,8 +1411,12 @@ private fun SidebarProjectBlock(
 
     val matchingChats = project.chats.filter { ch ->
         val matchesAccount = state.showAllChats || project.profile == null || ch.profile == project.profile
-        val matchesSub = !ch.subagent
-        val matchesQuery = query.isEmpty() || ch.title.lowercase().contains(query) || project.name.lowercase().contains(query)
+        val matchesSub = state.showAllChats || query.isNotEmpty() || !ch.subagent
+        val matchesQuery = query.isEmpty() ||
+            ch.title.lowercase().contains(query) ||
+            ch.agentRole?.lowercase()?.contains(query) == true ||
+            ch.nickname?.lowercase()?.contains(query) == true ||
+            project.name.lowercase().contains(query)
         matchesAccount && matchesSub && matchesQuery
     }
     if (query.isNotEmpty() && !project.name.lowercase().contains(query) && matchingChats.isEmpty()) return
@@ -1688,13 +1694,25 @@ private fun SidebarChatRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                if (chat.subagent) {
+                    Text(
+                        text = "↳",
+                        fontSize = m.sidebarChatText.sp,
+                        color = muted,
+                    )
+                }
                 if (isForeign && ownerProfile != null) {
                     UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = (m.sidebarAccountAvatar - 6).coerceAtLeast(16).dp)
                 }
+                val displayTitle = chat.title.ifBlank {
+                    chat.agentRole?.takeIf { it.isNotBlank() }
+                        ?: chat.nickname?.takeIf { it.isNotBlank() }
+                        ?: t(30)
+                }
                 Text(
-                    text = chat.title.ifBlank { t(30) },
+                    text = displayTitle,
                     fontSize = m.sidebarChatText.sp,
-                    color = fg,
+                    color = if (chat.subagent && !isSelected) muted else fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),

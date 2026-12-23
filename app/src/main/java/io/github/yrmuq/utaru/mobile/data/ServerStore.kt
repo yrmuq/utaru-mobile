@@ -116,9 +116,49 @@ class ServerStore(context: Context) {
         get() = prefs.getBoolean("sync_device_theme", false)
         set(value) = prefs.edit { putBoolean("sync_device_theme", value) }
 
+    var themeLight: String
+        get() = prefs.getString("theme_light", "light") ?: "light"
+        set(value) = prefs.edit { putString("theme_light", value) }
+
+    var themeDark: String
+        get() = prefs.getString("theme_dark", "dark") ?: "dark"
+        set(value) = prefs.edit { putString("theme_dark", value) }
+
     var materialYou: Boolean
         get() = prefs.getBoolean("material_you", false)
         set(value) = prefs.edit { putBoolean("material_you", value) }
+
+    var subagentDays: Int
+        get() = prefs.getInt("subagent_days", 2)
+        set(value) = prefs.edit { putInt("subagent_days", value) }
+
+    var soundNotificationsEnabled: Boolean
+        get() = prefs.getBoolean("sound_notifications_enabled", true)
+        set(value) = prefs.edit { putBoolean("sound_notifications_enabled", value) }
+
+    var soundWorkDone: String
+        get() = prefs.getString("sound_work_done", "notifications/done/chime.wav") ?: "notifications/done/chime.wav"
+        set(value) = prefs.edit { putString("sound_work_done", value) }
+
+    var soundWorkDoneVolume: Int
+        get() = prefs.getInt("sound_work_done_volume", 70).coerceIn(0, 100)
+        set(value) = prefs.edit { putInt("sound_work_done_volume", value.coerceIn(0, 100)) }
+
+    var soundNeedsInput: String
+        get() = prefs.getString("sound_needs_input", "notifications/attention/bell.wav") ?: "notifications/attention/bell.wav"
+        set(value) = prefs.edit { putString("sound_needs_input", value) }
+
+    var soundNeedsInputVolume: Int
+        get() = prefs.getInt("sound_needs_input_volume", 70).coerceIn(0, 100)
+        set(value) = prefs.edit { putInt("sound_needs_input_volume", value.coerceIn(0, 100)) }
+
+    var soundTaskError: String
+        get() = prefs.getString("sound_task_error", "notifications/error/error.wav") ?: "notifications/error/error.wav"
+        set(value) = prefs.edit { putString("sound_task_error", value) }
+
+    var soundTaskErrorVolume: Int
+        get() = prefs.getInt("sound_task_error_volume", 70).coerceIn(0, 100)
+        set(value) = prefs.edit { putInt("sound_task_error_volume", value.coerceIn(0, 100)) }
 
     var chatFont: String
         get() = prefs.getString("chat_font", "JetBrains Mono") ?: "JetBrains Mono"

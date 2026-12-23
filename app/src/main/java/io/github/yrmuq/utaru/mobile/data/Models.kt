@@ -79,6 +79,8 @@ data class ChatItem(
     val unread: Boolean = false,
     val subagent: Boolean = false,
     val parentChat: String? = null,
+    val agentRole: String? = null,
+    val nickname: String? = null,
 )
 
 data class ProjectItem(
@@ -107,6 +109,8 @@ data class SessionItem(
     val connecting: Boolean = false,
     val writable: Boolean = true,
     val subagent: Boolean = false,
+    val soundEventSeq: Long = 0L,
+    val soundEventKind: String? = null,
 )
 
 data class BotSummary(
@@ -448,21 +452,26 @@ object JsonParsers {
         domains = o.optJSONArray("domains").toStringList(),
     )
 
-    fun parseSession(o: JSONObject) = SessionItem(
-        id = o.optString("id"),
-        profile = o.optString("profile"),
-        project = o.optStringOrNull("project"),
-        chat = o.optStringOrNull("chat"),
-        status = o.optString("status", "idle"),
-        mode = o.optString("mode", "new"),
-        view = o.optString("view", "utaru"),
-        connecting = o.optBoolean("connecting"),
-        writable = o.optBoolean("writable", true),
-        subagent = o.optBoolean("subagent") ||
-            o.optInt("subagent", 0) != 0 ||
-            !o.optStringOrNull("parentChat").isNullOrBlank() ||
-            !o.optStringOrNull("parent_chat").isNullOrBlank(),
-    )
+    fun parseSession(o: JSONObject): SessionItem {
+        val se = o.optJSONObject("soundEvent")
+        return SessionItem(
+            id = o.optString("id"),
+            profile = o.optString("profile"),
+            project = o.optStringOrNull("project"),
+            chat = o.optStringOrNull("chat"),
+            status = o.optString("status", "idle"),
+            mode = o.optString("mode", "new"),
+            view = o.optString("view", "utaru"),
+            connecting = o.optBoolean("connecting"),
+            writable = o.optBoolean("writable", true),
+            subagent = o.optBoolean("subagent") ||
+                o.optInt("subagent", 0) != 0 ||
+                !o.optStringOrNull("parentChat").isNullOrBlank() ||
+                !o.optStringOrNull("parent_chat").isNullOrBlank(),
+            soundEventSeq = se?.optLong("seq", 0L) ?: 0L,
+            soundEventKind = se?.optStringOrNull("kind"),
+        )
+    }
 
     fun parseState(o: JSONObject): StateSnapshot {
         val profiles = o.optJSONArray("profiles").toObjectList().map {
@@ -486,13 +495,13 @@ object JsonParsers {
                     val parent = c.optStringOrNull("parentChat")
                         ?: c.optStringOrNull("parent_chat")
                         ?: c.optStringOrNull("parentConversationId")
+                    val role = c.optStringOrNull("agentRole") ?: c.optStringOrNull("agent_role")
+                    val nick = c.optStringOrNull("nickname") ?: c.optStringOrNull("agent_nickname")
                     val isSubagent = c.optBoolean("subagent") ||
                         c.optInt("subagent", 0) != 0 ||
                         !parent.isNullOrBlank() ||
-                        !c.optStringOrNull("agentRole").isNullOrBlank() ||
-                        !c.optStringOrNull("agent_role").isNullOrBlank() ||
-                        !c.optStringOrNull("nickname").isNullOrBlank() ||
-                        !c.optStringOrNull("agent_nickname").isNullOrBlank() ||
+                        !role.isNullOrBlank() ||
+                        !nick.isNullOrBlank() ||
                         c.optString("source").equals("subagent", ignoreCase = true)
                     ChatItem(
                         id = c.optString("id"),
@@ -503,6 +512,8 @@ object JsonParsers {
                         unread = c.optBoolean("unread"),
                         subagent = isSubagent,
                         parentChat = parent,
+                        agentRole = role,
+                        nickname = nick,
                     )
                 },
             )

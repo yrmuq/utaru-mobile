@@ -4,7 +4,6 @@ import android.content.Intent
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,17 +15,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -34,8 +31,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestoreFromTrash
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -45,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,12 +52,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
@@ -70,6 +71,29 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun formatEpochSeconds(seconds: Long): String {
+    if (seconds <= 0L) return ""
+    val ms = if (seconds < 10_000_000_000L) seconds * 1000L else seconds
+    return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(ms))
+}
+
+private fun proxyLogEventId(kind: String): Int = when (kind) {
+    "connected" -> 1008
+    "disconnected" -> 1006
+    "lost" -> 1080
+    "restored" -> 1081
+    "switched" -> 1082
+    "subscription" -> 1083
+    "update" -> 1084
+    "install" -> 1063
+    "rollback" -> 1064
+    "refreshed" -> 1065
+    else -> 1009
+}
 
 // ==================== PROXY TAB ====================
 
@@ -81,9 +105,15 @@ fun SettingsProxyTab(repo: UtaruRepository) {
     val scope = rememberCoroutineScope()
 
     var status by remember { mutableStateOf<JSONObject?>(null) }
+    var busyAction by remember { mutableStateOf<String?>(null) }
     var showLogs by remember { mutableStateOf(false) }
+
+    // Profile editor state
     var showProfileDialog by remember { mutableStateOf(false) }
     var editingProfileId by remember { mutableStateOf<String?>(null) }
+    var pReadonly by remember { mutableStateOf(false) }
+    var pHasSecret by remember { mutableStateOf(false) }
+    var pShowSecrets by remember { mutableStateOf(false) }
     var pType by remember { mutableStateOf("xray") }
     var pMode by remember { mutableStateOf("link") }
     var pName by remember { mutableStateOf("") }
@@ -93,19 +123,34 @@ fun SettingsProxyTab(repo: UtaruRepository) {
     var pAddress by remember { mutableStateOf("") }
     var pPort by remember { mutableStateOf("443") }
     var pUuid by remember { mutableStateOf("") }
+    var pEncryption by remember { mutableStateOf("none") }
     var pCipher by remember { mutableStateOf("aes-256-gcm") }
     var pFlow by remember { mutableStateOf("") }
-    var pNetwork by remember { mutableStateOf("tcp") }
+    var pNetwork by remember { mutableStateOf("raw") }
     var pSecurity by remember { mutableStateOf("tls") }
+    var pHttpSecurity by remember { mutableStateOf("none") }
     var pSni by remember { mutableStateOf("") }
+    var pFp by remember { mutableStateOf("chrome") }
+    var pAlpn by remember { mutableStateOf("") }
     var pPbk by remember { mutableStateOf("") }
     var pSid by remember { mutableStateOf("") }
+    var pSpx by remember { mutableStateOf("") }
+    var pPqv by remember { mutableStateOf("") }
+    var pHost by remember { mutableStateOf("") }
+    var pPath by remember { mutableStateOf("/") }
+    var pXhttpMode by remember { mutableStateOf("auto") }
+    var pExtra by remember { mutableStateOf("") }
+    var pGrpcService by remember { mutableStateOf("") }
+    var pGrpcAuthority by remember { mutableStateOf("") }
+    var pGrpcMode by remember { mutableStateOf("gun") }
+    var pKcpSeed by remember { mutableStateOf("") }
     var pUser by remember { mutableStateOf("") }
     var pPass by remember { mutableStateOf("") }
 
     var showSubDialog by remember { mutableStateOf(false) }
     var subName by remember { mutableStateOf("") }
     var subUrl by remember { mutableStateOf("") }
+    var subShowUrl by remember { mutableStateOf(false) }
     var subHours by remember { mutableStateOf("24") }
 
     var showRoutingDialog by remember { mutableStateOf(false) }
@@ -119,9 +164,28 @@ fun SettingsProxyTab(repo: UtaruRepository) {
     var rInterval by remember { mutableStateOf("60") }
     var rExclude by remember { mutableStateOf("") }
 
+    var confirmRemove by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (action, id, name)
+
     fun reload() {
         scope.launch {
-            status = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "status")) }
+            status = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "status")) } ?: status
+        }
+    }
+
+    fun performAction(action: String, fields: JSONObject = JSONObject(), onResult: ((JSONObject) -> Unit)? = null) {
+        scope.launch {
+            busyAction = action
+            try {
+                fields.put("action", action)
+                val res = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, fields) }
+                if (res != null) {
+                    if (res.has("profiles")) status = res
+                    onResult?.invoke(res)
+                }
+                reload()
+            } finally {
+                busyAction = null
+            }
         }
     }
 
@@ -133,7 +197,6 @@ fun SettingsProxyTab(repo: UtaruRepository) {
         }
     }
 
-    // Server uses `phase` ("off", "connecting", "online", "failed") — NOT `state`!
     val phase = status?.optString("phase", "off").orEmpty()
     val phaseLabel = when (phase) {
         "online" -> t(1008)
@@ -147,377 +210,948 @@ fun SettingsProxyTab(repo: UtaruRepository) {
         "failed" -> p.error
         else -> winInk.muted
     }
+    val profiles = status?.optJSONArray("profiles").toObjectList()
+    val activeId = status?.optString("active").orEmpty()
+    val desiredId = status?.optString("desired").orEmpty()
+    val currentProfile = profiles.firstOrNull { it.optString("id") == activeId }
+        ?: profiles.firstOrNull { it.optString("id") == desiredId }
+    val version = status?.optString("version").orEmpty()
+    val latest = status?.optString("latest").orEmpty()
+    val previous = status?.optString("previous").orEmpty()
+    val serverBusy = busyAction != null || status?.optBoolean("busy") == true
+    val settingsObj = status?.optJSONObject("settings") ?: JSONObject()
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    fun profileInfoLine(prof: JSONObject): String {
+        val checked = prof.optLong("checked", 0L)
+        if (checked <= 0L) return ""
+        val firstPart = if (prof.optBoolean("failed")) {
+            t(1009)
+        } else {
+            listOfNotNull(
+                prof.optString("ip").takeIf { it.isNotBlank() },
+                prof.optString("country").takeIf { it.isNotBlank() },
+                prof.optInt("latency", -1).takeIf { it >= 0 }?.let { t(1045, "ms" to it) },
+            ).joinToString(" · ")
+        }
+        return listOfNotNull(firstPart.takeIf { it.isNotBlank() }, formatEpochSeconds(checked).takeIf { it.isNotBlank() })
+            .joinToString(" · ")
+    }
+
+    fun openNewProfile() {
+        editingProfileId = null; pReadonly = false; pHasSecret = false; pShowSecrets = false
+        pType = "xray"; pMode = "link"; pName = ""; pLink = ""; pJson = ""
+        pProtocol = "vless"; pAddress = ""; pPort = "443"; pUuid = ""; pEncryption = "none"
+        pCipher = "aes-256-gcm"; pFlow = ""; pNetwork = "raw"; pSecurity = "tls"; pHttpSecurity = "none"
+        pSni = ""; pFp = "chrome"; pAlpn = ""; pPbk = ""; pSid = ""; pSpx = ""; pPqv = ""
+        pHost = ""; pPath = "/"; pXhttpMode = "auto"; pExtra = ""
+        pGrpcService = ""; pGrpcAuthority = ""; pGrpcMode = "gun"; pKcpSeed = ""
+        pUser = ""; pPass = ""
+        showProfileDialog = true
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (status?.optBoolean("unavailable") == true) {
-            Text(t(1001), style = MaterialTheme.typography.bodySmall, color = p.warning)
+            SettingsFieldset("Xray") {
+                Text(t(1001), style = MaterialTheme.typography.bodySmall, color = p.warning)
+            }
+            return
         }
+
         val problem = status?.optString("problem").orEmpty()
-        if (problem.isNotBlank()) {
-            Text(problem, style = MaterialTheme.typography.bodySmall, color = p.error)
-        }
 
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 1. Status & Core card
+        SettingsFieldset("Xray-core") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 UtaruStatusDot(phaseDotColor, size = 9.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Xray · $phaseLabel", style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-                    val meta = listOfNotNull(
-                        status?.optString("version")?.takeIf { it.isNotBlank() },
-                        status?.optString("latest")?.takeIf { it.isNotBlank() }?.let { "→ $it" },
-                        status?.optString("ip")?.takeIf { it.isNotBlank() },
-                        status?.optString("country")?.takeIf { it.isNotBlank() },
-                        status?.optInt("latency", -1)?.takeIf { it >= 0 }?.let { t(1045, "ms" to it) },
-                    ).joinToString(" · ")
-                    if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                }
-                UtaruIconBtn(onClick = ::reload) { Icon(Icons.Rounded.Refresh, t(1061), tint = winInk.muted, modifier = Modifier.size(16.dp)) }
-            }
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                UtaruActionButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "checkVersion")) }; reload() } }) {
-                    Text(t(1056), style = MaterialTheme.typography.labelSmall)
-                }
-                UtaruActionButton(accent = true, onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "install")) }; reload() } }) {
-                    Text(if (status?.optString("version").isNullOrBlank()) t(1054) else t(1057), style = MaterialTheme.typography.labelSmall)
-                }
-                if (!status?.optString("previous").isNullOrBlank()) {
-                    UtaruActionButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "rollback")) }; reload() } }) {
-                        Text(t(1058), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                if (!status?.optString("desired").isNullOrBlank() || phase == "online" || phase == "connecting") {
-                    UtaruActionButton(danger = true, onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "disconnect")) }; reload() } }) {
-                        Text(t(1005), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                UtaruActionButton(onClick = {
-                    val s = status?.optJSONObject("settings") ?: JSONObject()
-                    rBlock = s.optBoolean("block"); rLocal = s.optBoolean("local", true); rDns = s.optBoolean("dns", true)
-                    rAuto = s.optBoolean("automatic"); rFallback = s.optBoolean("fallback"); rRestore = s.optBoolean("restore")
-                    rStrategy = s.optString("strategy", "order"); rInterval = s.optInt("interval", 60).toString()
-                    rExclude = s.optJSONArray("exclude").toStringList().joinToString("\n")
-                    showRoutingDialog = true
-                }) { Text(t(1033), style = MaterialTheme.typography.labelSmall) }
-            }
-        }
-
-        // Profiles list
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(t(1059), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                UtaruActionButton(onClick = {
-                    editingProfileId = null; pType = "xray"; pMode = "link"; pName = ""; pLink = ""; pJson = ""
-                    pProtocol = "vless"; pAddress = ""; pPort = "443"; pUuid = ""; pUser = ""; pPass = ""
-                    pCipher = "aes-256-gcm"; pFlow = ""; pNetwork = "tcp"; pSecurity = "tls"; pSni = ""; pPbk = ""; pSid = ""
-                    showProfileDialog = true
-                }, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text(t(1002), style = MaterialTheme.typography.labelSmall) }
-            }
-            val profiles = status?.optJSONArray("profiles").toObjectList()
-            if (profiles.isEmpty()) Text(t(2028), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-            profiles.forEachIndexed { idx, prof ->
-                val id = prof.optString("id")
-                val name = prof.optString("name", id)
-                val isActive = id == status?.optString("active")
-                val lat = prof.optInt("latency", -1)
-                val dotCol = if (isActive && phase == "online") p.success else if (isActive) p.warning else winInk.muted
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).border(1.dp, p.border, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    UtaruStatusDot(dotCol, size = 7.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium), color = winInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val info = listOfNotNull(
-                            prof.optString("protocol", prof.optString("type")).takeIf { it.isNotBlank() },
-                            lat.takeIf { it >= 0 }?.let { t(1045, "ms" to it) },
-                        ).joinToString(" · ")
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(phaseLabel, style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                    if (currentProfile != null) {
+                        Text(currentProfile.optString("name"), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = winInk.fg)
+                        val info = profileInfoLine(currentProfile)
                         if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                     }
-                    if (idx > 0) {
-                        UtaruIconBtn(onClick = {
-                            val ids = profiles.map { it.optString("id") }.toMutableList()
-                            ids.removeAt(idx); ids.add(idx - 1, id)
-                            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "order").put("order", JSONArray(ids))) }; reload() }
-                        }, size = 24.dp) { Icon(Icons.Rounded.ArrowUpward, t(257), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
+                }
+                if (desiredId.isNotBlank() || phase == "online" || phase == "connecting") {
+                    UtaruActionButton(
+                        danger = true,
+                        onClick = { performAction("disconnect") },
+                        padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    ) { Text(t(1005), style = MaterialTheme.typography.labelMedium) }
+                } else if (profiles.isNotEmpty()) {
+                    UtaruActionButton(
+                        accent = true,
+                        enabled = !serverBusy,
+                        onClick = { performAction("connect", JSONObject().put("id", profiles.first().optString("id"))) },
+                        padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    ) { Text(t(1004), style = MaterialTheme.typography.labelMedium) }
+                }
+                UtaruIconBtn(onClick = ::reload, size = 38.dp) {
+                    Icon(Icons.Rounded.Refresh, t(1061), tint = winInk.muted, modifier = Modifier.size(19.dp))
+                }
+            }
+
+            if (problem.isNotBlank()) {
+                Text(problem, style = MaterialTheme.typography.bodySmall, color = p.error)
+            }
+            if (phase == "failed") {
+                Text(t(if (settingsObj.optBoolean("block")) 1049 else 1050), style = MaterialTheme.typography.labelSmall, color = p.warning)
+            }
+            if (serverBusy) {
+                Text(t(if (busyAction == "install") 1051 else 1052), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+            }
+
+            UtaruDivider(alpha = 0.5f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(version.ifBlank { t(1053) }, style = MaterialTheme.typography.labelMedium, color = winInk.muted)
+                if (latest.isNotBlank() && latest != version) {
+                    Text("→ $latest", style = MaterialTheme.typography.labelMedium, color = p.success)
+                }
+            }
+
+            if (version.isBlank()) {
+                Text(t(1055), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruActionButton(
+                    accent = true,
+                    enabled = !serverBusy,
+                    onClick = { performAction("install") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(t(1054), style = MaterialTheme.typography.bodySmall) }
+            } else {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UtaruActionButton(enabled = !serverBusy, onClick = { performAction("checkVersion") }) {
+                        Text(t(1056), style = MaterialTheme.typography.labelMedium)
                     }
-                    if (idx < profiles.lastIndex) {
-                        UtaruIconBtn(onClick = {
-                            val ids = profiles.map { it.optString("id") }.toMutableList()
-                            ids.removeAt(idx); ids.add(idx + 1, id)
-                            scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "order").put("order", JSONArray(ids))) }; reload() }
-                        }, size = 24.dp) { Icon(Icons.Rounded.ArrowDownward, t(258), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                    }
-                    UtaruActionButton(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "connect").put("id", id)) }; reload() } }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) {
-                        Text(t(1004), style = MaterialTheme.typography.labelSmall)
-                    }
-                    UtaruActionButton(onClick = {
-                        scope.launch {
-                            val res = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "test").put("id", id)) }
-                            if (res != null) {
-                                val ms = res.optInt("latency", -1)
-                                val ok = res.optBoolean("ok", ms >= 0)
-                                repo.setNotice(if (ok && ms >= 0) "$name · ${t(1045, "ms" to ms)}" else if (ok) "$name · ${t(353)}" else res.optString("error", t(354)))
-                            }
+                    if (latest.isNotBlank() && latest != version) {
+                        UtaruActionButton(accent = true, enabled = !serverBusy, onClick = { performAction("install") }) {
+                            Text(t(1057), style = MaterialTheme.typography.labelMedium)
                         }
-                    }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(1047), style = MaterialTheme.typography.labelSmall) }
-                    UtaruIconBtn(onClick = {
-                        scope.launch {
-                            val ins = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "inspect").put("id", id)) }
-                            if (ins != null) {
-                                editingProfileId = id
-                                pType = ins.optString("type", "xray")
-                                pMode = ins.optString("mode", "link")
-                                pName = ins.optString("name", name)
-                                pJson = ins.optString("json")
-                                val f = ins.optJSONObject("fields") ?: JSONObject()
-                                pLink = f.optString("link")
-                                pProtocol = f.optString("protocol", "vless")
-                                pAddress = f.optString("address")
-                                pPort = f.optString("port", "443")
-                                pUuid = f.optString("id", f.optString("uuid", f.optString("password")))
-                                pCipher = f.optString("cipher", "aes-256-gcm")
-                                pFlow = f.optString("flow")
-                                pNetwork = f.optString("network", "tcp")
-                                pSecurity = f.optString("security", "tls")
-                                pSni = f.optString("sni")
-                                pPbk = f.optString("pbk")
-                                pSid = f.optString("sid")
-                                pUser = f.optString("username")
-                                pPass = ""
-                                showProfileDialog = true
-                            }
+                    }
+                    if (previous.isNotBlank()) {
+                        UtaruActionButton(enabled = !serverBusy, onClick = { performAction("rollback") }) {
+                            Text("${t(1058)} ($previous)", style = MaterialTheme.typography.labelMedium)
                         }
-                    }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                    UtaruIconBtn(onClick = {
-                        scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "remove").put("id", id)) }; reload() }
-                    }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
+                    }
+                    UtaruActionButton(
+                        enabled = !serverBusy,
+                        onClick = {
+                            rBlock = settingsObj.optBoolean("block")
+                            rLocal = settingsObj.optBoolean("local", true)
+                            rDns = settingsObj.optBoolean("dns", true)
+                            rAuto = settingsObj.optBoolean("automatic")
+                            rFallback = settingsObj.optBoolean("fallback")
+                            rRestore = settingsObj.optBoolean("restore")
+                            rStrategy = settingsObj.optString("strategy", "order")
+                            rInterval = settingsObj.optInt("interval", 60).toString()
+                            rExclude = settingsObj.optJSONArray("exclude").toStringList().joinToString("\n")
+                            showRoutingDialog = true
+                        },
+                    ) { Text(t(1033), style = MaterialTheme.typography.labelMedium) }
                 }
             }
         }
 
-        // Subscriptions
-        UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(t(1060), style = MaterialTheme.typography.labelLarge, color = winInk.fg)
-                UtaruActionButton(onClick = { subName = ""; subUrl = ""; subHours = "24"; showSubDialog = true }, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Text(t(1030), style = MaterialTheme.typography.labelSmall)
+        // 2. Profiles list (2-row spacious cards)
+        if (version.isNotBlank()) {
+            SettingsFieldset(t(1059)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    UtaruActionButton(
+                        accent = true,
+                        enabled = !serverBusy,
+                        onClick = ::openNewProfile,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                        Text(t(1002), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (profiles.isEmpty()) {
+                    Text(t(2028), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                }
+                profiles.forEachIndexed { idx, prof ->
+                    val id = prof.optString("id")
+                    val name = prof.optString("name", id)
+                    val isActive = id == activeId
+                    val isDesired = id == desiredId
+                    val hasSub = prof.optString("sub").isNotBlank()
+                    val dotCol = when {
+                        isActive -> phaseDotColor
+                        prof.optBoolean("failed") -> p.error
+                        prof.optLong("checked", 0L) > 0L -> p.success
+                        else -> winInk.muted
+                    }
+                    val protoRaw = prof.optString("protocol", prof.optString("type"))
+                    val protoLabel = if (protoRaw.equals("socks", ignoreCase = true)) "SOCKS5" else protoRaw.uppercase()
+                    val info = profileInfoLine(prof)
+
+                    UtaruPanelCard(
+                        backgroundColor = p.windows,
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(11.dp),
+                    ) {
+                        // Row 1: dot + name + Check / Edit / Delete (38.dp targets)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            UtaruStatusDot(dotCol, size = 8.dp)
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (isActive || isDesired) FontWeight.Bold else FontWeight.SemiBold),
+                                color = winInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            UtaruIconBtn(
+                                enabled = !serverBusy,
+                                onClick = {
+                                    scope.launch {
+                                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "test").put("id", id)) }
+                                        if (res != null) {
+                                            val ms = res.optInt("latency", -1)
+                                            val ok = res.optBoolean("ok", ms >= 0)
+                                            repo.setNotice(if (ok && ms >= 0) "$name · ${t(1045, "ms" to ms)}" else if (ok) "$name · ${t(353)}" else res.optString("error", t(354)))
+                                        }
+                                        reload()
+                                    }
+                                },
+                                size = 36.dp,
+                            ) { Icon(Icons.Rounded.Refresh, t(1047), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+
+                            UtaruIconBtn(
+                                enabled = !serverBusy,
+                                onClick = {
+                                    scope.launch {
+                                        val ins = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "inspect").put("id", id)) }
+                                        if (ins != null) {
+                                            editingProfileId = id
+                                            pReadonly = ins.optBoolean("readonly")
+                                            pHasSecret = ins.optBoolean("hasSecret")
+                                            pShowSecrets = false
+                                            pType = ins.optString("type", "xray")
+                                            pMode = ins.optString("mode", "link")
+                                            pName = ins.optString("name", name)
+                                            pJson = ins.optString("json")
+                                            val f = ins.optJSONObject("fields") ?: JSONObject()
+                                            pLink = f.optString("link")
+                                            pProtocol = f.optString("protocol", "vless")
+                                            pAddress = f.optString("address")
+                                            pPort = f.optString("port", if (pType == "xray") "443" else if (pType == "http") "8080" else "1080")
+                                            pUuid = f.optString("uuid", f.optString("password", f.optString("id")))
+                                            pEncryption = f.optString("encryption", "none")
+                                            pCipher = f.optString("cipher", if (pProtocol == "vmess") "auto" else "aes-256-gcm")
+                                            pFlow = f.optString("flow")
+                                            pNetwork = f.optString("network", "raw").ifBlank { "raw" }
+                                            pSecurity = f.optString("security", if (pProtocol == "shadowsocks") "none" else "tls")
+                                            pHttpSecurity = f.optString("security", "none")
+                                            pSni = f.optString("sni")
+                                            pFp = f.optString("fp", "chrome")
+                                            pAlpn = f.optString("alpn")
+                                            pPbk = f.optString("pbk")
+                                            pSid = f.optString("sid")
+                                            pSpx = f.optString("spx")
+                                            pPqv = f.optString("pqv")
+                                            pHost = f.optString("host")
+                                            pPath = f.optString("path", "/")
+                                            pXhttpMode = f.optString("mode", "auto")
+                                            pExtra = f.optString("extra")
+                                            pGrpcService = f.optString("serviceName")
+                                            pGrpcAuthority = f.optString("authority")
+                                            pGrpcMode = f.optString("mode", "gun")
+                                            pKcpSeed = f.optString("seed")
+                                            pUser = f.optString("username")
+                                            pPass = ""
+                                            showProfileDialog = true
+                                        }
+                                    }
+                                },
+                                size = 36.dp,
+                            ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+
+                            UtaruIconBtn(
+                                enabled = !serverBusy && !isActive && !isDesired && !hasSub,
+                                onClick = { confirmRemove = Triple("remove", id, name) },
+                                size = 36.dp,
+                            ) { Icon(Icons.Rounded.Delete, t(1069), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        }
+
+                        if (isDesired) {
+                            Text(t(1046), style = MaterialTheme.typography.labelSmall, color = p.link)
+                        }
+                        if (info.isNotBlank()) {
+                            Text(info, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        }
+
+                        // Row 2: Connect + Protocol pill + Move ↑/↓
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!isActive && !isDesired) {
+                                UtaruActionButton(
+                                    accent = true,
+                                    enabled = !serverBusy,
+                                    onClick = { performAction("connect", JSONObject().put("id", id)) },
+                                    padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) { Text(t(1004), style = MaterialTheme.typography.labelMedium) }
+                            }
+                            Text(
+                                protoLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winInk.muted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(p.buttons)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            UtaruIconBtn(
+                                enabled = !serverBusy && idx > 0,
+                                onClick = {
+                                    val ids = profiles.map { it.optString("id") }.toMutableList()
+                                    ids.removeAt(idx); ids.add(idx - 1, id)
+                                    performAction("order", JSONObject().put("order", JSONArray(ids)))
+                                },
+                                size = 34.dp,
+                            ) { Icon(Icons.Rounded.ArrowUpward, t(974, "name" to name), tint = winInk.muted, modifier = Modifier.size(17.dp)) }
+                            UtaruIconBtn(
+                                enabled = !serverBusy && idx < profiles.lastIndex,
+                                onClick = {
+                                    val ids = profiles.map { it.optString("id") }.toMutableList()
+                                    ids.removeAt(idx); ids.add(idx + 1, id)
+                                    performAction("order", JSONObject().put("order", JSONArray(ids)))
+                                },
+                                size = 34.dp,
+                            ) { Icon(Icons.Rounded.ArrowDownward, t(975, "name" to name), tint = winInk.muted, modifier = Modifier.size(17.dp)) }
+                        }
+                    }
                 }
             }
-            val subs = status?.optJSONArray("subscriptions").toObjectList()
-            subs.forEach { sub ->
-                val sid = sub.optString("id")
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(sub.optString("name", sid), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                        val err = sub.optString("failed")
-                        if (err.isNotBlank()) Text(err, style = MaterialTheme.typography.labelSmall, color = p.error)
+
+            // 3. Subscriptions card
+            SettingsFieldset(t(1060)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    UtaruActionButton(
+                        enabled = !serverBusy,
+                        onClick = { subName = ""; subUrl = ""; subShowUrl = false; subHours = "24"; showSubDialog = true },
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                        Text(t(1030), style = MaterialTheme.typography.labelMedium)
                     }
-                    UtaruIconBtn(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "refresh").put("id", sid)) }; reload() } }, size = 24.dp) {
-                        Icon(Icons.Rounded.Refresh, t(1061), tint = winInk.muted, modifier = Modifier.size(14.dp))
-                    }
-                    UtaruIconBtn(onClick = { scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "unsubscribe").put("id", sid)) }; reload() } }, size = 24.dp) {
-                        Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp))
+                }
+                val subs = status?.optJSONArray("subscriptions").toObjectList()
+                subs.forEach { sub ->
+                    val sid = sub.optString("id")
+                    val sname = sub.optString("name", sid)
+                    val nextTs = sub.optLong("next", 0L)
+                    val isFailed = sub.optBoolean("failed") || sub.optString("failed").let { it.isNotBlank() && it != "false" }
+                    UtaruPanelCard(
+                        backgroundColor = p.windows,
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(11.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(sname, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                                if (nextTs > 0L) {
+                                    Text(t(1062, "time" to formatEpochSeconds(nextTs)), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                }
+                                if (isFailed) {
+                                    Text(t(1637), style = MaterialTheme.typography.labelSmall, color = p.error)
+                                }
+                            }
+                            UtaruIconBtn(
+                                enabled = !serverBusy,
+                                onClick = { performAction("refresh", JSONObject().put("id", sid)) },
+                                size = 36.dp,
+                            ) { Icon(Icons.Rounded.Refresh, t(1061), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+                            UtaruIconBtn(
+                                enabled = !serverBusy,
+                                onClick = { confirmRemove = Triple("unsubscribe", sid, sname) },
+                                size = 36.dp,
+                            ) { Icon(Icons.Rounded.Delete, t(1069), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        }
                     }
                 }
             }
         }
 
-        // Collapsible event logs
-        val logs = status?.optJSONArray("logs").toStringList()
-        if (logs.isNotEmpty()) {
-            UtaruPanelCard(cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth().clickable { showLogs = !showLogs }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 4. Connection logs (properly formatted JSON objects `{ at, kind, name, code }`!)
+        val logObjs = status?.optJSONArray("logs").toObjectList()
+        if (logObjs.isNotEmpty()) {
+            SettingsFieldset(t(1068)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showLogs = !showLogs }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     UtaruTreeCaret(expanded = showLogs, color = winInk.muted)
-                    Text("${t(895)} (${logs.size})", style = MaterialTheme.typography.labelMedium, color = winInk.fg)
+                    Text("${t(1068)} (${logObjs.size})", style = MaterialTheme.typography.labelMedium, color = winInk.fg)
                 }
                 if (showLogs) {
-                    Text(logs.takeLast(30).joinToString("\n"), style = UtaruMonoStyle.copy(fontSize = 10.5.sp), color = winInk.muted)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        logObjs.takeLast(30).forEach { entry ->
+                            val line = listOfNotNull(
+                                entry.optLong("at", 0L).takeIf { it > 0L }?.let(::formatEpochSeconds),
+                                t(proxyLogEventId(entry.optString("kind"))),
+                                entry.optString("name").takeIf { it.isNotBlank() },
+                                entry.optString("code").takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(line, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
+                        }
+                    }
                 }
             }
         }
     }
 
+    // Confirm profile remove / unsubscribe
+    confirmRemove?.let { (op, targetId, targetName) ->
+        UtaruConfirmDialog(
+            title = t(1069),
+            message = t(1048, "name" to targetName),
+            confirmLabel = t(1069),
+            cancelLabel = t(814),
+            danger = true,
+            onConfirm = {
+                confirmRemove = null
+                performAction(op, JSONObject().put("id", targetId))
+            },
+            onDismiss = { confirmRemove = null },
+        )
+    }
+
+    // Profile Editor Modal (exact flat payload matching proxy.js!)
     if (showProfileDialog) {
-        AlertDialog(
-            onDismissRequest = { showProfileDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (editingProfileId == null) t(1002) else t(597), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruInputField(value = pName, onValueChange = { pName = it }, placeholder = t(823))
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf("xray", "socks", "http").forEach { tp ->
-                            UtaruActionButton(onClick = { pType = tp }, selected = pType == tp) { Text(tp.uppercase(), style = MaterialTheme.typography.labelSmall) }
-                        }
-                    }
-                    if (pType == "xray") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("link" to t(1013), "manual" to t(1014), "json" to t(1015)).forEach { (m, l) ->
-                                UtaruActionButton(onClick = { pMode = m }, selected = pMode == m) { Text(l, style = MaterialTheme.typography.labelSmall) }
-                            }
-                        }
-                    }
-                    when {
-                        pType == "xray" && pMode == "link" -> {
-                            UtaruInputField(value = pLink, onValueChange = { pLink = it }, placeholder = t(1017), singleLine = false, minLines = 2, monospace = true)
-                        }
-                        pType == "xray" && pMode == "json" -> {
-                            UtaruInputField(value = pJson, onValueChange = { pJson = it }, placeholder = t(1018), singleLine = false, minLines = 4, monospace = true)
-                        }
-                        else -> {
-                            if (pType == "xray") {
-                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf("vless", "vmess", "trojan", "shadowsocks").forEach { pr ->
-                                        UtaruActionButton(onClick = { pProtocol = pr }, selected = pProtocol == pr) { Text(pr, style = MaterialTheme.typography.labelSmall) }
-                                    }
-                                }
-                            }
-                            UtaruInputField(value = pAddress, onValueChange = { pAddress = it }, placeholder = t(1020))
-                            UtaruInputField(value = pPort, onValueChange = { pPort = it.filter(Char::isDigit) }, placeholder = t(1021))
-                            if (pType == "xray") {
-                                UtaruInputField(value = pUuid, onValueChange = { pUuid = it }, placeholder = "UUID / Password", monospace = true)
-                                if (pProtocol == "shadowsocks") {
-                                    UtaruInputField(value = pCipher, onValueChange = { pCipher = it }, placeholder = t(1026), monospace = true)
-                                }
-                                if (pProtocol == "vless") {
-                                    UtaruInputField(value = pFlow, onValueChange = { pFlow = it }, placeholder = "flow (e.g. xtls-rprx-vision)", monospace = true)
-                                }
-                                UtaruInputField(value = pNetwork, onValueChange = { pNetwork = it }, placeholder = "${t(1027)} (tcp/ws/grpc/xhttp)")
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    listOf("none", "tls", "reality").forEach { sc ->
-                                        UtaruActionButton(onClick = { pSecurity = sc }, selected = pSecurity == sc) { Text(sc, style = MaterialTheme.typography.labelSmall) }
-                                    }
-                                }
-                                if (pSecurity != "none") {
-                                    UtaruInputField(value = pSni, onValueChange = { pSni = it }, placeholder = "SNI")
-                                }
-                                if (pSecurity == "reality") {
-                                    UtaruInputField(value = pPbk, onValueChange = { pPbk = it }, placeholder = t(1028), monospace = true)
-                                    UtaruInputField(value = pSid, onValueChange = { pSid = it }, placeholder = "Short ID", monospace = true)
-                                }
-                            } else {
-                                UtaruInputField(value = pUser, onValueChange = { pUser = it }, placeholder = t(1022))
-                                UtaruInputField(value = pPass, onValueChange = { pPass = it }, placeholder = t(1023), visualTransformation = PasswordVisualTransformation())
-                            }
-                        }
-                    }
+        val isEditingActive = editingProfileId != null && (editingProfileId == activeId || editingProfileId == desiredId)
+        val showConnectBtn = !pReadonly && !isEditingActive
+
+        fun submitProfile(andConnect: Boolean) {
+            val profile = JSONObject().put("name", pName.trim())
+            when {
+                pType == "xray" && pMode == "link" -> {
+                    profile.put("link", pLink.trim())
                 }
-            },
-            confirmButton = {
-                UtaruActionButton(accent = true, onClick = {
-                    val fields = JSONObject()
-                    if (pType == "xray" && pMode == "link") {
-                        fields.put("link", pLink.trim())
-                    } else if (pType != "xray" || pMode == "manual") {
-                        fields.put("address", pAddress.trim()).put("port", pPort.toIntOrNull() ?: 443)
-                        if (pType == "xray") {
-                            fields.put("protocol", pProtocol).put("id", pUuid.trim()).put("password", pUuid.trim())
-                            fields.put("network", pNetwork.trim()).put("security", pSecurity)
-                            if (pProtocol == "shadowsocks") fields.put("cipher", pCipher.trim().ifBlank { "aes-256-gcm" })
-                            if (pFlow.isNotBlank()) fields.put("flow", pFlow.trim())
-                            if (pSni.isNotBlank()) fields.put("sni", pSni.trim())
-                            if (pPbk.isNotBlank()) fields.put("pbk", pPbk.trim())
-                            if (pSid.isNotBlank()) fields.put("sid", pSid.trim())
+                pType == "xray" && pMode == "json" -> {
+                    profile.put("json", pJson.trim())
+                }
+                pType != "xray" -> {
+                    profile.put("protocol", pType)
+                    profile.put("address", pAddress.trim())
+                    profile.put("port", pPort.trim().ifBlank { if (pType == "http") "8080" else "1080" })
+                    profile.put("username", pUser.trim())
+                    profile.put("password", pPass)
+                    if (pType == "http") profile.put("security", pHttpSecurity)
+                }
+                else -> {
+                    profile.put("protocol", pProtocol)
+                    profile.put("address", pAddress.trim())
+                    profile.put("port", pPort.trim().ifBlank { "443" })
+                    if (pProtocol == "vless" || pProtocol == "vmess") {
+                        profile.put("uuid", pUuid.trim())
+                    } else {
+                        profile.put("password", pUuid.trim())
+                    }
+                    if (pProtocol == "vless") {
+                        profile.put("flow", pFlow)
+                        profile.put("encryption", pEncryption.trim().ifBlank { "none" })
+                    } else if (pProtocol != "trojan") {
+                        profile.put("cipher", pCipher.trim().ifBlank { if (pProtocol == "vmess") "auto" else "aes-256-gcm" })
+                    }
+                    profile.put("network", pNetwork)
+                    profile.put("security", pSecurity)
+                    if (pSecurity != "none") {
+                        profile.put("sni", pSni.trim())
+                        profile.put("fp", pFp.trim().ifBlank { "chrome" })
+                        if (pSecurity == "reality") {
+                            profile.put("pbk", pPbk.trim())
+                            profile.put("sid", pSid.trim())
+                            profile.put("spx", pSpx.trim())
+                            profile.put("pqv", pPqv.trim())
                         } else {
-                            if (pUser.isNotBlank()) fields.put("username", pUser.trim())
-                            if (pPass.isNotBlank()) fields.put("password", pPass)
+                            profile.put("alpn", pAlpn.trim())
                         }
                     }
-                    val prof = JSONObject().put("name", pName.trim()).put("type", pType).put("mode", pMode).put("fields", fields)
-                    if (pMode == "json") prof.put("json", pJson.trim())
-                    editingProfileId?.let { prof.put("id", it) }
-                    showProfileDialog = false
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "save").put("profile", prof)) }
-                        reload()
+                    if (pNetwork in setOf("xhttp", "ws", "httpupgrade")) {
+                        profile.put("host", pHost.trim())
+                        profile.put("path", pPath.trim().ifBlank { "/" })
+                        if (pNetwork == "xhttp") {
+                            profile.put("mode", pXhttpMode)
+                            profile.put("extra", pExtra.trim())
+                        }
                     }
-                }) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
+                    if (pNetwork == "grpc") {
+                        profile.put("serviceName", pGrpcService.trim())
+                        profile.put("authority", pGrpcAuthority.trim())
+                        profile.put("mode", pGrpcMode)
+                    }
+                    if (pNetwork == "kcp") {
+                        profile.put("seed", pKcpSeed.trim())
+                    }
+                }
+            }
+            val payload = JSONObject().put("profile", profile)
+            editingProfileId?.let { payload.put("id", it) }
+            showProfileDialog = false
+            performAction("save", payload) { res ->
+                if (andConnect) {
+                    val savedId = editingProfileId ?: res.optJSONArray("profiles").toObjectList().lastOrNull()?.optString("id")
+                    if (!savedId.isNullOrBlank()) {
+                        performAction("connect", JSONObject().put("id", savedId))
+                    }
+                }
+            }
+        }
+
+        val secretTransform = if (pShowSecrets) VisualTransformation.None else PasswordVisualTransformation()
+        val eyeTrailing: @Composable () -> Unit = {
+            UtaruIconBtn(onClick = { pShowSecrets = !pShowSecrets }, size = 34.dp) {
+                Icon(
+                    if (pShowSecrets) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    t(1016),
+                    tint = p.inputInk.muted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        UtaruModalDialog(
+            title = if (editingProfileId == null) t(1002) else t(597),
+            onDismiss = { showProfileDialog = false },
+            closeContentDescription = t(814),
+            maxHeight = 640.dp,
+            footer = {
+                UtaruActionButton(onClick = { showProfileDialog = false }) {
+                    Text(t(814), style = MaterialTheme.typography.bodySmall)
+                }
+                if (!pReadonly) {
+                    UtaruActionButton(
+                        accent = !showConnectBtn,
+                        onClick = { submitProfile(andConnect = false) },
+                    ) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
+                    if (showConnectBtn) {
+                        UtaruActionButton(
+                            accent = true,
+                            onClick = { submitProfile(andConnect = true) },
+                        ) { Text(t(1004), style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
             },
-            dismissButton = { UtaruActionButton(onClick = { showProfileDialog = false }) { Text(t(814), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            SettingsRow(t(1011)) {
+                SettingsDropdown(
+                    selectedLabel = when (pType) { "socks" -> "SOCKS5"; "http" -> "HTTP"; else -> "Xray" },
+                    options = listOf("socks" to "SOCKS5", "http" to "HTTP", "xray" to "Xray"),
+                    selectedId = pType,
+                    enabled = !pReadonly,
+                    onSelect = { next ->
+                        pType = next
+                        if (editingProfileId == null) {
+                            pPort = when (next) { "http" -> "8080"; "socks" -> "1080"; else -> "443" }
+                        }
+                    },
+                )
+            }
+            SettingsRow(t(823)) {
+                UtaruInputField(value = pName, onValueChange = { pName = it }, placeholder = t(823), enabled = !pReadonly)
+            }
+
+            if (pType == "xray") {
+                val modes = listOf("link" to t(1013), "manual" to t(1014), "json" to t(1015))
+                SettingsRow(t(1012)) {
+                    SettingsDropdown(
+                        selectedLabel = modes.firstOrNull { it.first == pMode }?.second ?: t(1013),
+                        options = modes,
+                        selectedId = pMode,
+                        enabled = !pReadonly,
+                        onSelect = { pMode = it },
+                    )
+                }
+            }
+
+            when {
+                pType == "xray" && pMode == "link" -> {
+                    Text(t(1017), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    UtaruInputField(
+                        value = pLink,
+                        onValueChange = { pLink = it },
+                        placeholder = if (pHasSecret) t(601) else "vless://…",
+                        enabled = !pReadonly,
+                        singleLine = !pShowSecrets,
+                        minLines = if (pShowSecrets) 2 else 1,
+                        monospace = true,
+                        visualTransformation = secretTransform,
+                        trailing = eyeTrailing,
+                    )
+                }
+                pType == "xray" && pMode == "json" -> {
+                    Text(t(1018), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    UtaruInputField(
+                        value = pJson,
+                        onValueChange = { pJson = it },
+                        placeholder = "{\"protocol\":\"vless\",\"settings\":{…}}",
+                        enabled = !pReadonly,
+                        singleLine = false,
+                        minLines = 5,
+                        maxLines = 10,
+                        monospace = true,
+                    )
+                    Text(t(1067), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                }
+                pType != "xray" -> {
+                    SettingsRow(t(1020)) { UtaruInputField(value = pAddress, onValueChange = { pAddress = it }, enabled = !pReadonly) }
+                    SettingsRow(t(1021)) {
+                        UtaruInputField(
+                            value = pPort,
+                            onValueChange = { pPort = it.filter(Char::isDigit) },
+                            enabled = !pReadonly,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    SettingsRow(t(1022)) { UtaruInputField(value = pUser, onValueChange = { pUser = it }, enabled = !pReadonly) }
+                    SettingsRow(t(1023)) {
+                        UtaruInputField(
+                            value = pPass,
+                            onValueChange = { pPass = it },
+                            placeholder = if (pHasSecret) t(601) else "",
+                            enabled = !pReadonly,
+                            visualTransformation = secretTransform,
+                            trailing = eyeTrailing,
+                        )
+                    }
+                    if (pType == "http") {
+                        SettingsRow(t(1024)) {
+                            SettingsDropdown(
+                                selectedLabel = if (pHttpSecurity == "tls") "HTTPS" else "HTTP",
+                                options = listOf("none" to "HTTP", "tls" to "HTTPS"),
+                                selectedId = pHttpSecurity,
+                                enabled = !pReadonly,
+                                onSelect = { pHttpSecurity = it },
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    val protos = listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "shadowsocks" to "Shadowsocks")
+                    SettingsRow(t(1019)) {
+                        SettingsDropdown(
+                            selectedLabel = protos.firstOrNull { it.first == pProtocol }?.second ?: "VLESS",
+                            options = protos,
+                            selectedId = pProtocol,
+                            enabled = !pReadonly,
+                            onSelect = { next ->
+                                pProtocol = next
+                                if (next == "shadowsocks") { pSecurity = "none"; pCipher = "aes-256-gcm" }
+                                else if (next == "vmess") { pCipher = "auto" }
+                            },
+                        )
+                    }
+                    SettingsRow(t(1020)) { UtaruInputField(value = pAddress, onValueChange = { pAddress = it }, enabled = !pReadonly) }
+                    SettingsRow(t(1021)) {
+                        UtaruInputField(
+                            value = pPort,
+                            onValueChange = { pPort = it.filter(Char::isDigit) },
+                            enabled = !pReadonly,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    SettingsRow(if (pProtocol == "vless" || pProtocol == "vmess") "UUID" else t(1023)) {
+                        UtaruInputField(
+                            value = pUuid,
+                            onValueChange = { pUuid = it },
+                            placeholder = if (pHasSecret) t(601) else "",
+                            enabled = !pReadonly,
+                            monospace = true,
+                            visualTransformation = secretTransform,
+                            trailing = eyeTrailing,
+                        )
+                    }
+                    if (pProtocol == "vless") {
+                        val flows = listOf("" to t(1025), "xtls-rprx-vision" to "Vision", "xtls-rprx-vision-udp443" to "Vision UDP 443")
+                        SettingsRow("Flow") {
+                            SettingsDropdown(
+                                selectedLabel = flows.firstOrNull { it.first == pFlow }?.second ?: t(1025),
+                                options = flows,
+                                selectedId = pFlow,
+                                enabled = !pReadonly,
+                                onSelect = { pFlow = it },
+                            )
+                        }
+                        SettingsRow(t(1026)) {
+                            UtaruInputField(value = pEncryption, onValueChange = { pEncryption = it }, enabled = !pReadonly, monospace = true)
+                        }
+                    } else if (pProtocol != "trojan") {
+                        SettingsRow(t(1026)) {
+                            UtaruInputField(value = pCipher, onValueChange = { pCipher = it }, enabled = !pReadonly, monospace = true)
+                        }
+                    }
+
+                    val transports = listOf(
+                        "raw" to "TCP / RAW",
+                        "xhttp" to "XHTTP",
+                        "ws" to "WebSocket",
+                        "grpc" to "gRPC",
+                        "httpupgrade" to "HTTPUpgrade",
+                        "kcp" to "mKCP",
+                    )
+                    SettingsRow(t(1027)) {
+                        SettingsDropdown(
+                            selectedLabel = transports.firstOrNull { it.first == pNetwork }?.second ?: "TCP / RAW",
+                            options = transports,
+                            selectedId = pNetwork,
+                            enabled = !pReadonly,
+                            onSelect = { pNetwork = it },
+                        )
+                    }
+
+                    val secOptions = listOf("none" to t(1025), "tls" to "TLS", "reality" to "REALITY")
+                    SettingsRow(t(1024)) {
+                        SettingsDropdown(
+                            selectedLabel = secOptions.firstOrNull { it.first == pSecurity }?.second ?: "TLS",
+                            options = secOptions,
+                            selectedId = pSecurity,
+                            enabled = !pReadonly,
+                            onSelect = { pSecurity = it },
+                        )
+                    }
+
+                    if (pSecurity != "none") {
+                        SettingsRow("SNI") { UtaruInputField(value = pSni, onValueChange = { pSni = it }, enabled = !pReadonly) }
+                        SettingsRow("Fingerprint") { UtaruInputField(value = pFp, onValueChange = { pFp = it }, enabled = !pReadonly) }
+                        if (pSecurity == "reality") {
+                            SettingsRow(t(1028)) { UtaruInputField(value = pPbk, onValueChange = { pPbk = it }, enabled = !pReadonly, monospace = true) }
+                            SettingsRow("Short ID") { UtaruInputField(value = pSid, onValueChange = { pSid = it }, enabled = !pReadonly, monospace = true) }
+                            SettingsRow("SpiderX") { UtaruInputField(value = pSpx, onValueChange = { pSpx = it }, enabled = !pReadonly, monospace = true) }
+                            SettingsRow("ML-DSA-65") { UtaruInputField(value = pPqv, onValueChange = { pPqv = it }, enabled = !pReadonly, monospace = true) }
+                        } else {
+                            SettingsRow("ALPN") { UtaruInputField(value = pAlpn, onValueChange = { pAlpn = it }, enabled = !pReadonly) }
+                        }
+                    }
+
+                    if (pNetwork in setOf("xhttp", "ws", "httpupgrade")) {
+                        SettingsRow("Host") { UtaruInputField(value = pHost, onValueChange = { pHost = it }, enabled = !pReadonly) }
+                        SettingsRow("Path") { UtaruInputField(value = pPath, onValueChange = { pPath = it }, enabled = !pReadonly) }
+                        if (pNetwork == "xhttp") {
+                            val xModes = listOf("auto", "packet-up", "stream-up", "stream-one").map { it to it }
+                            SettingsRow(t(1029)) {
+                                SettingsDropdown(
+                                    selectedLabel = pXhttpMode,
+                                    options = xModes,
+                                    selectedId = pXhttpMode,
+                                    enabled = !pReadonly,
+                                    onSelect = { pXhttpMode = it },
+                                )
+                            }
+                            SettingsRow("Extra JSON") { UtaruInputField(value = pExtra, onValueChange = { pExtra = it }, enabled = !pReadonly, monospace = true) }
+                        }
+                    }
+                    if (pNetwork == "grpc") {
+                        SettingsRow("Service name") { UtaruInputField(value = pGrpcService, onValueChange = { pGrpcService = it }, enabled = !pReadonly) }
+                        SettingsRow("Authority") { UtaruInputField(value = pGrpcAuthority, onValueChange = { pGrpcAuthority = it }, enabled = !pReadonly) }
+                        val gModes = listOf("gun" to "Gun", "multi" to "Multi")
+                        SettingsRow(t(1029)) {
+                            SettingsDropdown(
+                                selectedLabel = gModes.firstOrNull { it.first == pGrpcMode }?.second ?: "Gun",
+                                options = gModes,
+                                selectedId = pGrpcMode,
+                                enabled = !pReadonly,
+                                onSelect = { pGrpcMode = it },
+                            )
+                        }
+                    }
+                    if (pNetwork == "kcp") {
+                        SettingsRow("Seed") { UtaruInputField(value = pKcpSeed, onValueChange = { pKcpSeed = it }, enabled = !pReadonly) }
+                    }
+                }
+            }
+        }
     }
 
+    // Subscription Modal
     if (showSubDialog) {
-        AlertDialog(
-            onDismissRequest = { showSubDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1030), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruInputField(value = subName, onValueChange = { subName = it }, placeholder = t(823))
-                    UtaruInputField(value = subUrl, onValueChange = { subUrl = it }, placeholder = t(1031))
-                    Text(t(1032), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = subHours, onValueChange = { subHours = it.filter(Char::isDigit) }, placeholder = "24")
+        UtaruModalDialog(
+            title = t(1030),
+            onDismiss = { showSubDialog = false },
+            closeContentDescription = t(814),
+            maxHeight = 440.dp,
+            footer = {
+                UtaruActionButton(onClick = { showSubDialog = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(814), style = MaterialTheme.typography.bodySmall)
                 }
+                UtaruActionButton(
+                    enabled = subUrl.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        showSubDialog = false
+                        performAction(
+                            "subscribe",
+                            JSONObject().put("name", subName.trim()).put("url", subUrl.trim()).put("hours", subHours.toIntOrNull() ?: 24),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
             },
-            confirmButton = {
-                UtaruActionButton(enabled = subUrl.isNotBlank(), accent = true, onClick = {
-                    showSubDialog = false
-                    scope.launch {
-                        repo.runAuthed { b, tok ->
-                            repo.api.post(b, "proxy", tok, JSONObject().put("action", "subscribe").put("name", subName.trim()).put("url", subUrl.trim()).put("hours", subHours.toIntOrNull() ?: 24))
+        ) {
+            SettingsRow(t(823)) { UtaruInputField(value = subName, onValueChange = { subName = it }, placeholder = t(823)) }
+            SettingsRow(t(1031)) {
+                UtaruInputField(
+                    value = subUrl,
+                    onValueChange = { subUrl = it },
+                    placeholder = "https://…",
+                    visualTransformation = if (subShowUrl) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailing = {
+                        UtaruIconBtn(onClick = { subShowUrl = !subShowUrl }, size = 34.dp) {
+                            Icon(if (subShowUrl) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, t(1016), tint = p.inputInk.muted, modifier = Modifier.size(17.dp))
                         }
-                        reload()
-                    }
-                }) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showSubDialog = false }) { Text(t(814), style = MaterialTheme.typography.bodySmall) } },
-        )
+                    },
+                )
+            }
+            SettingsRow(t(1032)) {
+                UtaruInputField(
+                    value = subHours,
+                    onValueChange = { subHours = it.filter(Char::isDigit) },
+                    placeholder = "24",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+            Text(t(1073), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+        }
     }
 
+    // Routing & Policy Modal
     if (showRoutingDialog) {
-        AlertDialog(
-            onDismissRequest = { showRoutingDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1033), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SwitchLine(t(1034), rAuto) { rAuto = it }
-                    SwitchLine(t(1035), rFallback) { rFallback = it }
-                    SwitchLine(t(1036), rRestore) { rRestore = it }
-                    SwitchLine(t(1037), rBlock) { rBlock = it }
-                    SwitchLine(t(1038), rLocal) { rLocal = it }
-                    SwitchLine(t(1039), rDns) { rDns = it }
-                    Text(t(1040), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruActionButton(onClick = { rStrategy = "order" }, selected = rStrategy == "order") { Text(t(1041), style = MaterialTheme.typography.labelSmall) }
-                        UtaruActionButton(onClick = { rStrategy = "latency" }, selected = rStrategy == "latency") { Text(t(1042), style = MaterialTheme.typography.labelSmall) }
-                    }
-                    Text(t(1043), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = rInterval, onValueChange = { rInterval = it.filter(Char::isDigit) })
-                    Text(t(1044), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = rExclude, onValueChange = { rExclude = it }, singleLine = false, minLines = 2, maxLines = 4, monospace = true)
+        UtaruModalDialog(
+            title = t(1033),
+            onDismiss = { showRoutingDialog = false },
+            closeContentDescription = t(814),
+            maxHeight = 600.dp,
+            footer = {
+                UtaruActionButton(onClick = { showRoutingDialog = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(814), style = MaterialTheme.typography.bodySmall)
                 }
+                UtaruActionButton(
+                    accent = true,
+                    onClick = {
+                        showRoutingDialog = false
+                        val excl = rExclude.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotEmpty() }
+                        val s = JSONObject()
+                            .put("block", rBlock).put("local", rLocal).put("dns", rDns)
+                            .put("automatic", rAuto).put("fallback", rFallback).put("restore", rRestore)
+                            .put("strategy", rStrategy)
+                            .put("interval", (rInterval.toIntOrNull() ?: 60).coerceIn(15, 3600))
+                            .put("exclude", JSONArray(excl))
+                        performAction("settings", JSONObject().put("settings", s))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
             },
-            confirmButton = {
-                UtaruActionButton(accent = true, onClick = {
-                    showRoutingDialog = false
-                    val excl = rExclude.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    val s = JSONObject()
-                        .put("block", rBlock).put("local", rLocal).put("dns", rDns)
-                        .put("automatic", rAuto).put("fallback", rFallback).put("restore", rRestore)
-                        .put("strategy", rStrategy)
-                        .put("interval", (rInterval.toIntOrNull() ?: 60).coerceIn(15, 3600))
-                        .put("exclude", JSONArray(excl))
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "settings").put("settings", s)) }
-                        reload()
-                    }
-                }) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showRoutingDialog = false }) { Text(t(814), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            SwitchLine(t(1034), rAuto) { rAuto = it }
+            SwitchLine(t(1035), rFallback) { rFallback = it }
+            SwitchLine(t(1036), rRestore) { rRestore = it }
+            SwitchLine(t(1037), rBlock) { rBlock = it }
+            SwitchLine(t(1038), rLocal) { rLocal = it }
+            SwitchLine(t(1039), rDns) { rDns = it }
+            val stratOptions = listOf("order" to t(1041), "latency" to t(1042))
+            SettingsRow(t(1040)) {
+                SettingsDropdown(
+                    selectedLabel = stratOptions.firstOrNull { it.first == rStrategy }?.second ?: t(1041),
+                    options = stratOptions,
+                    selectedId = rStrategy,
+                    onSelect = { rStrategy = it },
+                )
+            }
+            SettingsRow(t(1043)) {
+                UtaruInputField(
+                    value = rInterval,
+                    onValueChange = { rInterval = it.filter(Char::isDigit) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+            Text(t(1044), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+            UtaruInputField(
+                value = rExclude,
+                onValueChange = { rExclude = it },
+                placeholder = "example.com\n192.168.10.0/24",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 5,
+                monospace = true,
+            )
+            Text(t(1072), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+        }
     }
 }
 
 // ==================== SKILLS & PLUGINS TABS ====================
+
+private data class ImportBundleDraft(
+    val key: String,
+    val suggestedName: String,
+    val files: List<JSONObject>,
+)
+
+private fun splitImportPackages(kind: String, fallbackName: String, files: List<JSONObject>): List<ImportBundleDraft> {
+    val manifest = if (kind == "skills") "SKILL.md" else "plugin.json"
+    val roots = mutableListOf<String>()
+    for (f in files) {
+        val path = f.optString("path").trim('/')
+        if (path == manifest) {
+            if ("" !in roots) roots.add("")
+        } else if (path.endsWith("/$manifest")) {
+            val dir = path.substringBeforeLast("/$manifest")
+            if (dir !in roots) roots.add(dir)
+        }
+    }
+    if (roots.size <= 1) {
+        val root = roots.firstOrNull().orEmpty()
+        val stripped = if (root.isEmpty()) files else files.mapNotNull { f ->
+            val p = f.optString("path").trim('/')
+            if (p.startsWith("$root/")) JSONObject(f.toString()).put("path", p.removePrefix("$root/")) else null
+        }
+        val name = root.substringAfterLast('/').ifBlank { fallbackName }
+        return listOf(ImportBundleDraft(key = root.ifBlank { fallbackName }, suggestedName = name, files = stripped.ifEmpty { files }))
+    }
+    return roots.mapIndexed { idx, root ->
+        val subset = if (root.isEmpty()) {
+            files.filter { f ->
+                val p = f.optString("path").trim('/')
+                roots.filter { it.isNotEmpty() }.none { other -> p == other || p.startsWith("$other/") }
+            }
+        } else {
+            files.mapNotNull { f ->
+                val p = f.optString("path").trim('/')
+                if (p.startsWith("$root/")) JSONObject(f.toString()).put("path", p.removePrefix("$root/")) else null
+            }
+        }
+        val name = root.substringAfterLast('/').ifBlank { "${fallbackName}_${idx + 1}" }
+        ImportBundleDraft(key = "${root}_$idx", suggestedName = name, files = subset)
+    }.filter { it.files.isNotEmpty() }
+}
+
+private fun isLikelyBinaryBase64(b64: String): Boolean {
+    val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return false
+    val checkLen = minOf(bytes.size, 8000)
+    for (i in 0 until checkLen) {
+        if (bytes[i].toInt() == 0) return true
+    }
+    return false
+}
 
 @Composable
 fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
@@ -526,8 +1160,10 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
     val winInk = p.windowInk
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val manifest = if (kind == "skills") "SKILL.md" else "plugin.json"
 
     var search by remember { mutableStateOf("") }
+    var readOnly by remember(kind) { mutableStateOf(false) }
     var items by remember(kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var trashItems by remember(kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var pluginsList by remember(kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -536,12 +1172,29 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
     var newPkgName by remember { mutableStateOf("") }
     var showGithubImport by remember { mutableStateOf(false) }
     var githubUrl by remember { mutableStateOf("") }
-    var pendingInstall by remember { mutableStateOf<Pair<String, List<JSONObject>>?>(null) } // (suggestedId, files)
-    var installName by remember { mutableStateOf("") }
-    var editPkg by remember { mutableStateOf<Triple<String, String?, List<JSONObject>>?>(null) }
-    var selectedFileIdx by remember { mutableIntStateOf(0) }
+
+    // Multi-package install review state
+    var pendingBundles by remember { mutableStateOf<List<ImportBundleDraft>?>(null) }
+    val bundleSelected = remember { mutableStateMapOf<String, Boolean>() }
+    val bundleNames = remember { mutableStateMapOf<String, String>() }
+
+    // Full file editor state (preserves edits across file switches!)
+    var editPkgId by remember { mutableStateOf<String?>(null) }
+    var editPkgVersion by remember { mutableStateOf<String?>(null) }
+    val editFilesMap = remember { mutableStateMapOf<String, JSONObject>() }
+    var selectedFilePath by remember { mutableStateOf<String?>(null) }
     var decodedDraft by remember { mutableStateOf("") }
+    var currentIsBinary by remember { mutableStateOf(false) }
+    var editorDirty by remember { mutableStateOf(false) }
+    var showDiscardEditorConfirm by remember { mutableStateOf(false) }
+    var showNewFilePrompt by remember { mutableStateOf(false) }
+    var newFilePathDraft by remember { mutableStateOf("") }
+    var renameFileTarget by remember { mutableStateOf<String?>(null) }
+    var renameFileDraft by remember { mutableStateOf("") }
+
     var previewPlugin by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var confirmDeletePkg by remember { mutableStateOf<Pair<String, String>?>(null) } // (id, displayName)
+    var confirmPurgeTrash by remember { mutableStateOf<Pair<String, String>?>(null) } // (ticket, displayName)
 
     fun decodeBase64Utf8(raw: String): String =
         runCatching { String(Base64.decode(raw, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault(raw)
@@ -551,14 +1204,17 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
 
     fun reload() {
         scope.launch {
-            items = repo.runAuthed { b, tok ->
+            val listRes = repo.runAuthed { b, tok ->
                 repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "list"))
-            }?.optJSONArray("items").toObjectList()
+            }
+            if (listRes != null) {
+                readOnly = listRes.optBoolean("readOnly")
+                items = listRes.optJSONArray("items").toObjectList()
+            }
             trashItems = repo.runAuthed { b, tok ->
                 repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "trash"))
             }?.optJSONArray("items").toObjectList()
             if (kind == "plugins") {
-                // Server returns top-level JSONArray for plugins/list!
                 pluginsList = repo.runAuthed { b, tok ->
                     repo.api.postArray(b, "plugins", tok, JSONObject().put("action", "list"))
                 }.toObjectList()
@@ -566,6 +1222,17 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
         }
     }
     LaunchedEffect(kind) { reload() }
+
+    fun stageBundles(suggested: String, files: List<JSONObject>) {
+        val bundles = splitImportPackages(kind, suggested, files)
+        bundleSelected.clear()
+        bundleNames.clear()
+        bundles.forEach { b ->
+            bundleSelected[b.key] = true
+            bundleNames[b.key] = b.suggestedName
+        }
+        pendingBundles = bundles
+    }
 
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -578,18 +1245,27 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
             val files = unpacked?.optJSONArray("files").toObjectList()
             if (files.isNotEmpty()) {
                 val suggested = unpacked?.optString("suggested").orEmpty().ifBlank { "imported" }
-                installName = suggested
-                pendingInstall = suggested to files
+                stageBundles(suggested, files)
             }
         }
     }
 
-    val q = search.trim().lowercase()
-    val filteredSkills = items.filter {
-        q.isEmpty() || it.optString("name").lowercase().contains(q) || it.optString("id").lowercase().contains(q) || it.optString("description").lowercase().contains(q)
+    fun flushCurrentFile() {
+        val path = selectedFilePath ?: return
+        val existing = editFilesMap[path] ?: return
+        if (!currentIsBinary && existing.has("data")) {
+            val updated = JSONObject(existing.toString()).put("data", encodeUtf8Base64(decodedDraft))
+            editFilesMap[path] = updated
+        }
     }
-    val filteredPlugins = pluginsList.filter {
-        q.isEmpty() || it.optString("name").lowercase().contains(q) || it.optString("id").lowercase().contains(q) || it.optString("description").lowercase().contains(q)
+
+    fun selectEditorFile(path: String) {
+        flushCurrentFile()
+        selectedFilePath = path
+        val entry = editFilesMap[path]
+        val raw = entry?.optString("data").orEmpty()
+        currentIsBinary = entry != null && entry.has("data") && isLikelyBinaryBase64(raw)
+        decodedDraft = if (currentIsBinary) "" else decodeBase64Utf8(raw)
     }
 
     fun openPackageEditor(id: String) {
@@ -597,9 +1273,17 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
             val opened = repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "open").put("id", id)) }
             val files = opened?.optJSONArray("files").toObjectList()
             if (files.isNotEmpty()) {
-                selectedFileIdx = 0
-                decodedDraft = decodeBase64Utf8(files[0].optString("data"))
-                editPkg = Triple(id, opened?.optString("version"), files)
+                editFilesMap.clear()
+                files.forEach { f ->
+                    val path = f.optString("path")
+                    if (path.isNotBlank()) editFilesMap[path] = JSONObject(f.toString())
+                }
+                editPkgId = id
+                editPkgVersion = opened?.optString("version")
+                editorDirty = false
+                val first = editFilesMap.keys.firstOrNull { it == manifest } ?: editFilesMap.keys.sorted().first()
+                selectedFilePath = null
+                selectEditorFile(first)
             }
         }
     }
@@ -621,7 +1305,7 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
         }
     }
 
-    fun deletePackage(id: String) {
+    fun deletePackageNow(id: String) {
         scope.launch {
             val opened = repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "open").put("id", id)) }
             val body = JSONObject().put("kind", kind).put("action", "delete").put("id", id)
@@ -631,19 +1315,49 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
         }
     }
 
+    val pkgMetaById = remember(items) { items.associateBy { it.optString("id") } }
+    val q = search.trim().lowercase()
+    val filteredSkills = items.filter {
+        q.isEmpty() || it.optString("name").lowercase().contains(q) || it.optString("id").lowercase().contains(q) || it.optString("description").lowercase().contains(q)
+    }
+    val filteredPlugins = pluginsList.filter {
+        q.isEmpty() || it.optString("name").lowercase().contains(q) || it.optString("id").lowercase().contains(q) || it.optString("description").lowercase().contains(q)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        UtaruInputField(value = search, onValueChange = { search = it }, placeholder = t(1345))
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            UtaruActionButton(accent = true, onClick = { newPkgName = ""; showCreate = true }) {
-                Text(if (kind == "skills") t(1337) else t(1338), style = MaterialTheme.typography.labelSmall)
+        Text(t(if (kind == "skills") 1389 else 962), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+
+        if (readOnly) {
+            UtaruPanelCard(
+                backgroundColor = p.warning.copy(alpha = 0.14f),
+                borderColor = p.warning.copy(alpha = 0.5f),
+                cornerRadius = 10.dp,
+                contentPadding = PaddingValues(10.dp),
+            ) {
+                Text(t(if (kind == "skills") 1390 else 1375), style = MaterialTheme.typography.bodySmall, color = p.warning)
             }
-            UtaruActionButton(onClick = { githubUrl = ""; showGithubImport = true }) { Text(t(1341), style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { zipPicker.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("ZIP", style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { showTrash = true }) { Text("${t(1342)} (${trashItems.size})", style = MaterialTheme.typography.labelSmall) }
+        }
+
+        UtaruInputField(value = search, onValueChange = { search = it }, placeholder = t(1345))
+
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!readOnly) {
+                UtaruActionButton(accent = true, onClick = { newPkgName = ""; showCreate = true }) {
+                    Text(if (kind == "skills") t(1337) else t(1338), style = MaterialTheme.typography.labelMedium)
+                }
+                UtaruActionButton(onClick = { githubUrl = ""; showGithubImport = true }) {
+                    Text(t(1341), style = MaterialTheme.typography.labelMedium)
+                }
+                UtaruActionButton(onClick = { zipPicker.launch(arrayOf("application/zip", "application/octet-stream")) }) {
+                    Text("ZIP", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            UtaruActionButton(onClick = { showTrash = true }) {
+                Text("${t(1342)} (${trashItems.size})", style = MaterialTheme.typography.labelMedium)
+            }
         }
 
         if (kind == "plugins") {
-            // Single unified web .plugin-card list (no duplicate package cards!)
             val activeCount = pluginsList.count { !it.has("error") && it.optBoolean("active") }
             val totalTokens = pluginsList.filter { !it.has("error") && it.optBoolean("active") }.sumOf { it.optInt("tokens", 0) }
             if (pluginsList.isNotEmpty()) {
@@ -653,9 +1367,9 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                 }
             }
             if (filteredPlugins.isEmpty()) {
-                Text(if (search.isNotBlank()) t(1347) else t(1346), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                Text(if (search.isNotBlank()) t(1347) else t(972), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
             } else {
-                filteredPlugins.forEachIndexed { idx, pl ->
+                filteredPlugins.forEach { pl ->
                     val id = pl.optString("id")
                     val name = pl.optString("name", id).ifBlank { id }
                     val version = pl.optString("version")
@@ -667,39 +1381,50 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                     val portableHooks = pl.optBoolean("portableHooks")
                     val hasMcp = pl.optBoolean("hasMcp")
                     val mcpNames = pl.optJSONArray("mcpNames").toStringList()
+                    val projectsAllowed = (pl.optJSONArray("projects") ?: pkgMetaById[id]?.optJSONArray("projects")).toStringList()
                     val fullIdx = pluginsList.indexOfFirst { it.optString("id") == id }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                            .padding(11.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    UtaruPanelCard(
+                        backgroundColor = p.buttons.copy(alpha = 0.25f),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(13.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = winInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                             if (version.isNotBlank()) {
                                 Text(version, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             }
-                            if (fullIdx > 0) {
-                                UtaruIconBtn(onClick = {
+                            UtaruIconBtn(
+                                enabled = fullIdx > 0,
+                                onClick = {
                                     val ids = pluginsList.map { it.optString("id") }.toMutableList()
                                     ids.removeAt(fullIdx); ids.add(fullIdx - 1, id)
                                     scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "order").put("order", JSONArray(ids))) }; reload() }
-                                }, size = 24.dp) { Icon(Icons.Rounded.ArrowUpward, t(974, "name" to name), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                            }
-                            if (fullIdx in 0 until pluginsList.lastIndex) {
-                                UtaruIconBtn(onClick = {
+                                },
+                                size = 34.dp,
+                            ) { Icon(Icons.Rounded.ArrowUpward, t(974, "name" to name), tint = winInk.muted, modifier = Modifier.size(17.dp)) }
+                            UtaruIconBtn(
+                                enabled = fullIdx in 0 until pluginsList.lastIndex,
+                                onClick = {
                                     val ids = pluginsList.map { it.optString("id") }.toMutableList()
                                     ids.removeAt(fullIdx); ids.add(fullIdx + 1, id)
                                     scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "order").put("order", JSONArray(ids))) }; reload() }
-                                }, size = 24.dp) { Icon(Icons.Rounded.ArrowDownward, t(975, "name" to name), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                            }
+                                },
+                                size = 34.dp,
+                            ) { Icon(Icons.Rounded.ArrowDownward, t(975, "name" to name), tint = winInk.muted, modifier = Modifier.size(17.dp)) }
                         }
+
                         val sub = listOfNotNull(id.takeIf { it != name }, author.takeIf { it.isNotBlank() }).joinToString(" · ")
                         if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                         if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+
                         if (hasHooks || hasMcp) {
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (hasHooks) {
@@ -711,7 +1436,7 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.warning.copy(alpha = 0.12f))
                                             .border(1.dp, p.warning.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
                                     )
                                 }
                                 if (hasMcp) {
@@ -724,89 +1449,116 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.warning.copy(alpha = 0.12f))
                                             .border(1.dp, p.warning.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
                                     )
                                 }
                             }
                         }
+
                         if (err.isNotBlank()) {
                             Text(err, style = MaterialTheme.typography.labelSmall, color = p.error)
                         } else {
                             Text(
-                                t(965, "count" to pl.optInt("count", pl.optInt("files", 0)), "size" to pl.optInt("bytes", 0), "tokens" to pl.optInt("tokens", 0)),
+                                t(965, "count" to pl.optInt("count", 0), "size" to pl.optInt("bytes", 0), "tokens" to pl.optInt("tokens", 0)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = winInk.muted,
                             )
                         }
+
+                        if (projectsAllowed.isNotEmpty()) {
+                            Text(t(1348, "projects" to projectsAllowed.joinToString(", ")), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        } else if (pkgMetaById.containsKey(id)) {
+                            Text(t(1349), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        }
+
+                        if (err.isBlank()) {
+                            UtaruSwitchRow(
+                                label = t(971),
+                                checked = active,
+                                onCheckedChange = { next ->
+                                    scope.launch {
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "set").put("id", id).put("value", next)) }
+                                        reload()
+                                    }
+                                },
+                            )
+                        }
+
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (err.isBlank()) {
-                                    UtaruActionButton(onClick = {
+                            if (err.isBlank()) {
+                                UtaruActionButton(
+                                    onClick = {
                                         scope.launch {
                                             val pv = repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "preview").put("id", id)) }
                                             if (pv != null) previewPlugin = name to pv
                                         }
-                                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(966), style = MaterialTheme.typography.labelSmall) }
-                                }
-                                UtaruActionButton(onClick = { openPackageEditor(id) }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
-                                    Text(t(597), style = MaterialTheme.typography.labelSmall)
-                                }
-                                UtaruActionButton(onClick = { exportPackage(id, name) }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
-                                    Text(t(1350), style = MaterialTheme.typography.labelSmall)
-                                }
-                                UtaruIconBtn(onClick = { deletePackage(id) }, size = 26.dp) {
-                                    Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(15.dp))
-                                }
-                            }
-                            if (err.isBlank()) {
-                                Checkbox(
-                                    checked = active,
-                                    onCheckedChange = { next ->
-                                        scope.launch {
-                                            repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "set").put("id", id).put("value", next)) }
-                                            reload()
-                                        }
                                     },
-                                    modifier = Modifier.size(24.dp),
-                                )
+                                    padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                                ) { Text(t(966), style = MaterialTheme.typography.labelMedium) }
+                            }
+                            UtaruActionButton(
+                                onClick = { openPackageEditor(id) },
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                            ) { Text(if (readOnly) t(966) else t(597), style = MaterialTheme.typography.labelMedium) }
+                            UtaruActionButton(
+                                onClick = { exportPackage(id, name) },
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                            ) { Text(t(1350), style = MaterialTheme.typography.labelMedium) }
+                            if (!readOnly) {
+                                UtaruIconBtn(
+                                    onClick = { confirmDeletePkg = id to name },
+                                    size = 38.dp,
+                                ) { Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
                 }
             }
         } else {
-            // Skills list (.plugin-card with /skills/<id>/SKILL.md + Edit/Export/Delete)
             if (filteredSkills.isEmpty()) {
                 Text(if (search.isNotBlank()) t(1347) else t(1346), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
             } else {
-                filteredSkills.forEach { itObj ->
-                    val id = itObj.optString("id", itObj.optString("name"))
-                    val label = itObj.optString("name", id).ifBlank { id }
-                    val desc = itObj.optString("description")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                            .padding(11.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                filteredSkills.forEach { sk ->
+                    val id = sk.optString("id")
+                    val label = sk.optString("name", id).ifBlank { id }
+                    val desc = sk.optString("description")
+                    val projectsAllowed = sk.optJSONArray("projects").toStringList()
+
+                    UtaruPanelCard(
+                        backgroundColor = p.buttons.copy(alpha = 0.25f),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(13.dp),
                     ) {
                         Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
                         Text("/skills/$id/SKILL.md", style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
                         if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            UtaruActionButton(onClick = { openPackageEditor(id) }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
-                                Text(t(597), style = MaterialTheme.typography.labelSmall)
-                            }
-                            UtaruActionButton(onClick = { exportPackage(id, label) }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
-                                Text(t(1350), style = MaterialTheme.typography.labelSmall)
-                            }
-                            UtaruIconBtn(onClick = { deletePackage(id) }, size = 26.dp) {
-                                Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(15.dp))
+                        Text(
+                            if (projectsAllowed.isNotEmpty()) t(1348, "projects" to projectsAllowed.joinToString(", ")) else t(1349),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = winInk.muted,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            UtaruActionButton(
+                                onClick = { openPackageEditor(id) },
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                            ) { Text(if (readOnly) t(966) else t(597), style = MaterialTheme.typography.labelMedium) }
+                            UtaruActionButton(
+                                onClick = { exportPackage(id, label) },
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                            ) { Text(t(1350), style = MaterialTheme.typography.labelMedium) }
+                            if (!readOnly) {
+                                UtaruIconBtn(
+                                    onClick = { confirmDeletePkg = id to label },
+                                    size = 38.dp,
+                                ) { Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -815,168 +1567,440 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
         }
     }
 
+    // Delete package confirmation
+    confirmDeletePkg?.let { (id, name) ->
+        UtaruConfirmDialog(
+            title = t(1351),
+            message = t(1352, "name" to name),
+            confirmLabel = t(1351),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                confirmDeletePkg = null
+                deletePackageNow(id)
+            },
+            onDismiss = { confirmDeletePkg = null },
+        )
+    }
+
+    // Purge trash item confirmation
+    confirmPurgeTrash?.let { (ticket, name) ->
+        UtaruConfirmDialog(
+            title = t(1354),
+            message = t(1355, "name" to name),
+            confirmLabel = t(1354),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                confirmPurgeTrash = null
+                scope.launch {
+                    repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "purge").put("ticket", ticket)) }
+                    reload()
+                }
+            },
+            onDismiss = { confirmPurgeTrash = null },
+        )
+    }
+
+    // Create package modal
     if (showCreate) {
-        AlertDialog(
-            onDismissRequest = { showCreate = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (kind == "skills") t(1337) else t(1338), style = MaterialTheme.typography.titleSmall) },
-            text = { UtaruInputField(value = newPkgName, onValueChange = { newPkgName = it }, placeholder = t(1358)) },
-            confirmButton = {
-                UtaruActionButton(enabled = newPkgName.isNotBlank(), accent = true, onClick = {
-                    val pkgId = newPkgName.trim()
-                    showCreate = false
-                    val scaffold = JSONArray()
-                    if (kind == "skills") {
-                        scaffold.put(JSONObject().put("path", "SKILL.md").put("data", encodeUtf8Base64("---\nname: $pkgId\ndescription: \n---\n\n# $pkgId\n")))
-                    } else {
-                        scaffold.put(JSONObject().put("path", "plugin.json").put("data", encodeUtf8Base64("{\n  \"name\": \"$pkgId\",\n  \"version\": \"0.1.0\"\n}\n")))
-                        scaffold.put(JSONObject().put("path", "rules/AGENTS.md").put("data", encodeUtf8Base64("# $pkgId\n")))
-                    }
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "save").put("id", pkgId).put("files", scaffold)) }
-                        reload()
-                    }
-                }) { Text(t(299), style = MaterialTheme.typography.bodySmall) }
+        UtaruModalDialog(
+            title = if (kind == "skills") t(1337) else t(1338),
+            onDismiss = { showCreate = false },
+            closeContentDescription = t(12),
+            maxHeight = 280.dp,
+            footer = {
+                UtaruActionButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+                UtaruActionButton(
+                    enabled = newPkgName.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        val pkgId = newPkgName.trim()
+                        showCreate = false
+                        val scaffold = JSONArray()
+                        if (kind == "skills") {
+                            scaffold.put(JSONObject().put("path", "SKILL.md").put("data", encodeUtf8Base64("---\nname: $pkgId\ndescription: \n---\n\n# $pkgId\n")))
+                        } else {
+                            scaffold.put(JSONObject().put("path", "plugin.json").put("data", encodeUtf8Base64("{\n  \"name\": \"$pkgId\",\n  \"version\": \"0.1.0\"\n}\n")))
+                            scaffold.put(JSONObject().put("path", "rules/AGENTS.md").put("data", encodeUtf8Base64("# $pkgId\n")))
+                        }
+                        scope.launch {
+                            repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "save").put("id", pkgId).put("files", scaffold)) }
+                            reload()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(299), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { UtaruActionButton(onClick = { showCreate = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            UtaruInputField(value = newPkgName, onValueChange = { newPkgName = it }, placeholder = t(1358))
+        }
     }
 
+    // GitHub import modal
     if (showGithubImport) {
-        AlertDialog(
-            onDismissRequest = { showGithubImport = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1341), style = MaterialTheme.typography.titleSmall) },
-            text = { UtaruInputField(value = githubUrl, onValueChange = { githubUrl = it }, placeholder = t(1359)) },
-            confirmButton = {
-                UtaruActionButton(enabled = githubUrl.isNotBlank(), accent = true, onClick = {
-                    val url = githubUrl.trim(); showGithubImport = false
-                    scope.launch {
-                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "github").put("url", url)) }
-                        val files = res?.optJSONArray("files").toObjectList()
-                        if (files.isNotEmpty()) {
-                            val sug = res?.optString("suggested").orEmpty().ifBlank { url.substringAfterLast('/') }
-                            installName = sug
-                            pendingInstall = sug to files
-                        }
-                    }
-                }) { Text(t(1376), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showGithubImport = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
-    }
-
-    // Install review modal — actually calls action: "save" so imports work!
-    pendingInstall?.let { (_, files) ->
-        AlertDialog(
-            onDismissRequest = { pendingInstall = null },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1376), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(t(1377), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    UtaruInputField(value = installName, onValueChange = { installName = it }, placeholder = t(1358))
-                    Text("${t(1363)}: ${files.size}", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+        UtaruModalDialog(
+            title = t(1341),
+            onDismiss = { showGithubImport = false },
+            closeContentDescription = t(12),
+            maxHeight = 280.dp,
+            footer = {
+                UtaruActionButton(onClick = { showGithubImport = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
                 }
-            },
-            confirmButton = {
-                UtaruActionButton(enabled = installName.isNotBlank(), accent = true, onClick = {
-                    val id = installName.trim(); val arr = JSONArray().apply { files.forEach { put(it) } }
-                    val existingList = if (kind == "plugins") pluginsList else items
-                    val isExisting = existingList.any { it.optString("id") == id }
-                    pendingInstall = null
-                    scope.launch {
-                        val saveBody = JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)
-                        if (isExisting) {
-                            val opened = repo.runAuthed { b, tok ->
-                                repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "open").put("id", id))
+                UtaruActionButton(
+                    enabled = githubUrl.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        val url = githubUrl.trim(); showGithubImport = false
+                        scope.launch {
+                            val res = repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "github").put("url", url)) }
+                            val files = res?.optJSONArray("files").toObjectList()
+                            if (files.isNotEmpty()) {
+                                val sug = res?.optString("suggested").orEmpty().ifBlank { url.substringAfterLast('/') }
+                                stageBundles(sug, files)
                             }
-                            opened?.optString("version")?.takeIf { it.isNotBlank() }?.let { saveBody.put("version", it) }
                         }
-                        repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, saveBody) }
-                        reload()
-                    }
-                }) { Text(t(1376), style = MaterialTheme.typography.bodySmall) }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(1376), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { UtaruActionButton(onClick = { pendingInstall = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            UtaruInputField(value = githubUrl, onValueChange = { githubUrl = it }, placeholder = t(1359))
+        }
     }
 
+    // Multi-package install review modal (with per-package switch, editable name, file preview, overwrite warning!)
+    pendingBundles?.let { bundles ->
+        val existingIds = remember(items, pluginsList, kind) {
+            (if (kind == "plugins") pluginsList else items).map { it.optString("id") }.toSet()
+        }
+        val selectedToInstall = bundles.filter { bundleSelected[it.key] == true && !bundleNames[it.key].isNullOrBlank() }
+
+        UtaruModalDialog(
+            title = t(1376),
+            onDismiss = { pendingBundles = null },
+            closeContentDescription = t(12),
+            maxHeight = 560.dp,
+            footer = {
+                UtaruActionButton(onClick = { pendingBundles = null }, modifier = Modifier.weight(1f)) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+                UtaruActionButton(
+                    enabled = selectedToInstall.isNotEmpty(),
+                    accent = true,
+                    onClick = {
+                        val toSave = selectedToInstall.map { b -> (bundleNames[b.key]?.trim() ?: b.suggestedName) to b.files }
+                        pendingBundles = null
+                        scope.launch {
+                            for ((id, files) in toSave) {
+                                val arr = JSONArray().apply { files.forEach { put(it) } }
+                                val saveBody = JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)
+                                if (id in existingIds) {
+                                    val opened = repo.runAuthed { b, tok ->
+                                        repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "open").put("id", id))
+                                    }
+                                    opened?.optString("version")?.takeIf { it.isNotBlank() }?.let { saveBody.put("version", it) }
+                                }
+                                repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, saveBody) }
+                            }
+                            reload()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(1376), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            Text(t(1377), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            bundles.forEach { bundle ->
+                val picked = bundleSelected[bundle.key] == true
+                val nameDraft = bundleNames[bundle.key] ?: bundle.suggestedName
+                val willOverwrite = nameDraft.trim() in existingIds
+                UtaruPanelCard(
+                    backgroundColor = p.buttons.copy(alpha = 0.4f),
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(11.dp),
+                ) {
+                    UtaruSwitchRow(
+                        label = "${t(1363)}: ${bundle.files.size}",
+                        checked = picked,
+                        onCheckedChange = { bundleSelected[bundle.key] = it },
+                    )
+                    UtaruInputField(
+                        value = nameDraft,
+                        onValueChange = { bundleNames[bundle.key] = it },
+                        placeholder = t(1358),
+                        enabled = picked,
+                    )
+                    if (picked && willOverwrite) {
+                        Text(t(1361, "name" to nameDraft.trim()), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                    }
+                    val filePreview = bundle.files.take(6).joinToString("\n") { it.optString("path") } +
+                        if (bundle.files.size > 6) "\n… +${bundle.files.size - 6}" else ""
+                    Text(filePreview, style = UtaruMonoStyle.copy(fontSize = 10.5.sp), color = winInk.muted)
+                }
+            }
+        }
+    }
+
+    // Trash modal
     if (showTrash) {
-        AlertDialog(
-            onDismissRequest = { showTrash = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(1342), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (trashItems.isEmpty()) Text(t(1356), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    trashItems.forEach { tr ->
-                        // Server requires `ticket` for restore & purge — NOT `id`!
-                        val ticket = tr.optString("ticket").ifBlank { tr.optString("id") }
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(tr.optString("name", ticket), style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f))
-                            UtaruIconBtn(onClick = {
-                                scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "restore").put("ticket", ticket)) }; reload() }
-                            }, size = 24.dp) { Icon(Icons.Rounded.RestoreFromTrash, t(1353), tint = winInk.fg, modifier = Modifier.size(15.dp)) }
-                            UtaruIconBtn(onClick = {
-                                scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "purge").put("ticket", ticket)) }; reload() }
-                            }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(1354), tint = p.error, modifier = Modifier.size(15.dp)) }
+        UtaruModalDialog(
+            title = t(1342),
+            onDismiss = { showTrash = false },
+            closeContentDescription = t(27),
+            maxHeight = 480.dp,
+            footer = {
+                UtaruActionButton(onClick = { showTrash = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            Text(t(1398), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            if (trashItems.isEmpty()) {
+                Text(t(1356), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            } else {
+                trashItems.forEach { tr ->
+                    val ticket = tr.optString("ticket").ifBlank { tr.optString("id") }
+                    val name = tr.optString("id").ifBlank { tr.optString("name", ticket) }
+                    val deletedMs = tr.optLong("deleted", 0L)
+                    val dateStr = if (deletedMs > 0L) DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault()).format(Date(deletedMs)) else ""
+                    UtaruPanelCard(
+                        backgroundColor = p.buttons.copy(alpha = 0.4f),
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                                if (dateStr.isNotBlank()) {
+                                    Text(t(1357, "date" to dateStr), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                }
+                            }
+                            if (!readOnly) {
+                                UtaruIconBtn(
+                                    onClick = {
+                                        scope.launch {
+                                            repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, JSONObject().put("kind", kind).put("action", "restore").put("ticket", ticket)) }
+                                            reload()
+                                        }
+                                    },
+                                    size = 38.dp,
+                                ) { Icon(Icons.Rounded.RestoreFromTrash, t(1353), tint = winInk.fg, modifier = Modifier.size(18.dp)) }
+                                UtaruIconBtn(
+                                    onClick = { confirmPurgeTrash = ticket to name },
+                                    size = 38.dp,
+                                ) { Icon(Icons.Rounded.Delete, t(1354), tint = p.error, modifier = Modifier.size(18.dp)) }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Package File Editor Modal (preserves edits across tabs, binary-safe, create/rename/delete/+x!)
+    editPkgId?.let { id ->
+        val sortedPaths = editFilesMap.keys.sorted()
+        val curPath = selectedFilePath
+        val curEntry = curPath?.let { editFilesMap[it] }
+        val isExecutable = curEntry?.optBoolean("executable") == true
+
+        fun requestCloseEditor() {
+            if (editorDirty && !readOnly) showDiscardEditorConfirm = true
+            else editPkgId = null
+        }
+
+        UtaruModalDialog(
+            title = "/$kind/$id",
+            onDismiss = ::requestCloseEditor,
+            closeContentDescription = t(12),
+            maxHeight = 640.dp,
+            footer = {
+                UtaruActionButton(onClick = ::requestCloseEditor, modifier = if (!readOnly) Modifier.weight(1f) else Modifier) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+                if (!readOnly) {
+                    UtaruActionButton(
+                        accent = true,
+                        onClick = {
+                            flushCurrentFile()
+                            val arr = JSONArray()
+                            editFilesMap.values.forEach { arr.put(it) }
+                            val ver = editPkgVersion
+                            editPkgId = null
+                            scope.launch {
+                                val body = JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)
+                                if (!ver.isNullOrBlank()) body.put("version", ver)
+                                repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, body) }
+                                reload()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+                }
             },
-            confirmButton = { UtaruActionButton(onClick = { showTrash = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+        ) {
+            // File tabs + Add File button
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!readOnly) {
+                    UtaruActionButton(
+                        onClick = { newFilePathDraft = ""; showNewFilePrompt = true },
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(14.dp))
+                        Text(t(1364), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                sortedPaths.forEach { path ->
+                    UtaruActionButton(
+                        onClick = { selectEditorFile(path) },
+                        selected = curPath == path,
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+                    ) { Text(path, style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+
+            if (!readOnly && curPath != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (curPath != manifest) {
+                        UtaruActionButton(
+                            onClick = { renameFileTarget = curPath; renameFileDraft = curPath },
+                            padding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        ) { Text(t(1366), style = MaterialTheme.typography.labelSmall) }
+                        UtaruActionButton(
+                            danger = true,
+                            onClick = {
+                                editFilesMap.remove(curPath)
+                                editorDirty = true
+                                val next = editFilesMap.keys.sorted().firstOrNull()
+                                selectedFilePath = null
+                                if (next != null) selectEditorFile(next) else decodedDraft = ""
+                            },
+                            padding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        ) { Text(t(29), style = MaterialTheme.typography.labelSmall) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(t(1397), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Switch(
+                        checked = isExecutable,
+                        onCheckedChange = { next ->
+                            flushCurrentFile()
+                            editFilesMap[curPath]?.let { obj ->
+                                editFilesMap[curPath] = JSONObject(obj.toString()).put("executable", next)
+                                editorDirty = true
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (currentIsBinary) {
+                UtaruPanelCard(backgroundColor = p.buttons.copy(alpha = 0.4f), cornerRadius = 8.dp) {
+                    Text(
+                        if (t.code == "ru") "Бинарный файл (редактирование текста недоступно, файл сохранится без изменений)"
+                        else "Binary file (text editing disabled; file will be preserved as-is)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = winInk.muted,
+                    )
+                }
+            } else {
+                UtaruInputField(
+                    value = decodedDraft,
+                    onValueChange = {
+                        decodedDraft = it
+                        editorDirty = true
+                    },
+                    enabled = !readOnly,
+                    singleLine = false,
+                    minLines = 9,
+                    maxLines = 16,
+                    monospace = true,
+                )
+            }
+        }
+    }
+
+    if (showDiscardEditorConfirm) {
+        UtaruConfirmDialog(
+            title = t(1369),
+            message = t(1369),
+            confirmLabel = t(27),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = { showDiscardEditorConfirm = false; editPkgId = null; editorDirty = false },
+            onDismiss = { showDiscardEditorConfirm = false },
         )
     }
 
-    // Package file editor with proper Base64 decode & re-encode!
-    editPkg?.let { (id, version, files) ->
-        AlertDialog(
-            onDismissRequest = { editPkg = null },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(id, style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        files.forEachIndexed { idx, f ->
-                            UtaruActionButton(onClick = {
-                                selectedFileIdx = idx
-                                decodedDraft = decodeBase64Utf8(f.optString("data"))
-                            }, selected = selectedFileIdx == idx) { Text(f.optString("path"), style = MaterialTheme.typography.labelSmall) }
+    if (showNewFilePrompt) {
+        UtaruModalDialog(
+            title = t(1364),
+            onDismiss = { showNewFilePrompt = false },
+            closeContentDescription = t(12),
+            maxHeight = 260.dp,
+            footer = {
+                UtaruActionButton(onClick = { showNewFilePrompt = false }, modifier = Modifier.weight(1f)) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(
+                    enabled = newFilePathDraft.trim().isNotEmpty(),
+                    accent = true,
+                    onClick = {
+                        val path = newFilePathDraft.trim().trimStart('/')
+                        showNewFilePrompt = false
+                        if (path.isNotEmpty() && !editFilesMap.containsKey(path)) {
+                            flushCurrentFile()
+                            editFilesMap[path] = JSONObject().put("path", path).put("data", encodeUtf8Base64(""))
+                            editorDirty = true
+                            selectEditorFile(path)
                         }
-                    }
-                    UtaruInputField(value = decodedDraft, onValueChange = { decodedDraft = it }, singleLine = false, minLines = 7, maxLines = 14, monospace = true)
-                }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(299), style = MaterialTheme.typography.bodySmall) }
             },
-            confirmButton = {
-                UtaruActionButton(accent = true, onClick = {
-                    val arr = JSONArray()
-                    files.forEachIndexed { idx, f ->
-                        val copy = JSONObject(f.toString())
-                        if (idx == selectedFileIdx) copy.put("data", encodeUtf8Base64(decodedDraft))
-                        arr.put(copy)
-                    }
-                    editPkg = null
-                    scope.launch {
-                        val body = JSONObject().put("kind", kind).put("action", "save").put("id", id).put("files", arr)
-                        if (!version.isNullOrBlank()) body.put("version", version)
-                        repo.runAuthed { b, tok -> repo.api.post(b, "packages", tok, body) }
-                        reload()
-                    }
-                }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+        ) {
+            UtaruInputField(value = newFilePathDraft, onValueChange = { newFilePathDraft = it }, placeholder = "rules/example.md", monospace = true)
+        }
+    }
+
+    renameFileTarget?.let { oldPath ->
+        UtaruModalDialog(
+            title = t(1366),
+            onDismiss = { renameFileTarget = null },
+            closeContentDescription = t(12),
+            maxHeight = 260.dp,
+            footer = {
+                UtaruActionButton(onClick = { renameFileTarget = null }, modifier = Modifier.weight(1f)) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(
+                    enabled = renameFileDraft.trim().isNotEmpty() && renameFileDraft.trim() != oldPath,
+                    accent = true,
+                    onClick = {
+                        val newPath = renameFileDraft.trim().trimStart('/')
+                        renameFileTarget = null
+                        if (newPath.isNotEmpty() && !editFilesMap.containsKey(newPath)) {
+                            flushCurrentFile()
+                            val existing = editFilesMap.remove(oldPath)
+                            if (existing != null) {
+                                editFilesMap[newPath] = JSONObject(existing.toString()).put("path", newPath)
+                                editorDirty = true
+                                selectedFilePath = null
+                                selectEditorFile(newPath)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
             },
-            dismissButton = { UtaruActionButton(onClick = { editPkg = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            UtaruInputField(value = renameFileDraft, onValueChange = { renameFileDraft = it }, monospace = true)
+        }
     }
 
     previewPlugin?.let { (pvTitle, pv) ->
@@ -1000,11 +2024,13 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     val scope = rememberCoroutineScope()
 
     var data by remember { mutableStateOf<JSONObject?>(null) }
-    var pollGithub by remember { mutableStateOf(false) }
-    val testFeedback = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Boolean, String>>() }
+    val testFeedback = remember { mutableStateMapOf<String, Pair<Boolean, String>>() }
 
     var showMcpDialog by remember { mutableStateOf(false) }
     var mcpOrig by remember { mutableStateOf<String?>(null) }
+    var mcpHasBearer by remember { mutableStateOf(false) }
+    var mcpHasSecret by remember { mutableStateOf(false) }
+    var mcpHasEnv by remember { mutableStateOf(false) }
     var mcpName by remember { mutableStateOf("") }
     var mcpKind by remember { mutableStateOf("remote") }
     var mcpUrl by remember { mutableStateOf("") }
@@ -1013,6 +2039,7 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     var mcpClientSecret by remember { mutableStateOf("") }
     var mcpCommand by remember { mutableStateOf("") }
     var mcpArgs by remember { mutableStateOf("") }
+    var mcpEnv by remember { mutableStateOf("") }
 
     var showOauthDialog by remember { mutableStateOf<String?>(null) }
     var oauthState by remember { mutableStateOf("") }
@@ -1020,6 +2047,8 @@ fun SettingsVaultTab(repo: UtaruRepository) {
 
     var showSshDialog by remember { mutableStateOf(false) }
     var sshOrig by remember { mutableStateOf<String?>(null) }
+    var sshOrigAuth by remember { mutableStateOf<String?>(null) }
+    var sshHasPassphrase by remember { mutableStateOf(false) }
     var sshName by remember { mutableStateOf("") }
     var sshHost by remember { mutableStateOf("") }
     var sshPort by remember { mutableStateOf("22") }
@@ -1035,368 +2064,627 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     var secValue by remember { mutableStateOf("") }
     var secDesc by remember { mutableStateOf("") }
 
+    var confirmVaultDelete by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (kind, name, message)
+
     fun reload() {
         scope.launch {
             val res = repo.runAuthed { b, tok -> repo.api.get(b, "integrations", tok) }
-            data = res
-            if (res?.optJSONObject("github")?.optBoolean("connected") == true) pollGithub = false
+            if (res != null) data = res
         }
     }
-    LaunchedEffect(Unit) { reload() }
 
-    // Poll GET /integrations every 2.5s while GitHub device login is running so code/url appear!
-    LaunchedEffect(pollGithub) {
-        while (pollGithub) {
+    fun runVaultTest(kind: String, name: String) {
+        scope.launch {
+            val path = if (kind == "ssh") "integrations/ssh/test" else "integrations/mcp/test"
+            val res = repo.runAuthed { b, tok -> repo.api.post(b, path, tok, JSONObject().put("name", name)) }
+            val ok = res?.optBoolean("ok") == true
+            testFeedback["$kind:$name"] = ok to (if (ok) t(353) else res?.optString("error").orEmpty().ifBlank { t(354) })
+        }
+    }
+
+    // Continuous 2.5s polling while Vault tab is open (matching web integrations.js!)
+    LaunchedEffect(Unit) {
+        reload()
+        while (true) {
             delay(2_500)
             val res = repo.runAuthed { b, tok -> repo.api.get(b, "integrations", tok) }
-            if (res != null) {
-                data = res
-                val gh = res.optJSONObject("github")
-                if (gh?.optBoolean("connected") == true || gh?.optString("state") == "idle") {
-                    pollGithub = false
-                }
-            }
+            if (res != null) data = res
         }
     }
 
     val gh = data?.optJSONObject("github")
     val ghConnected = gh?.optBoolean("connected") == true
+    val ghState = gh?.optString("state").orEmpty()
+    val ghPending = !ghConnected && ghState == "pending"
+    val ghError = gh?.optString("error").orEmpty()
     val ghCode = gh?.optString("code").orEmpty()
-    val ghUrl = gh?.optString("url").orEmpty()
+    val ghUrl = gh?.optString("url").orEmpty().ifBlank { "https://github.com/login/device" }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Apps -> GitHub (.vault-section)
-        Text(t(575), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            UtaruStatusDot(if (ghConnected) p.success else winInk.muted, size = 8.dp)
-            Text("GitHub", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg, modifier = Modifier.weight(1f))
-            Text(if (ghConnected) t(894) else t(1006), style = MaterialTheme.typography.labelSmall, color = if (ghConnected) p.success else winInk.muted)
-            if (!ghConnected) {
-                UtaruActionButton(accent = true, onClick = {
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/login", tok) }
-                        pollGithub = true
-                        reload()
-                    }
-                }, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text(t(37), style = MaterialTheme.typography.labelSmall) }
-            } else {
-                UtaruIconBtn(onClick = {
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/logout", tok) }; reload() }
-                }, size = 26.dp) { Icon(Icons.Rounded.Close, t(223), tint = p.error, modifier = Modifier.size(16.dp)) }
-            }
-        }
-        if (!ghConnected && ghCode.isNotBlank()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Apps -> GitHub
+        SettingsFieldset(t(575)) {
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(p.code).padding(8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(ghCode, style = UtaruMonoStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = p.codeInk.fg)
-                UtaruIconBtn(onClick = { copyTextToClipboard(context, "gh-code", ghCode, t(43)) }) {
-                    Icon(Icons.Rounded.ContentCopy, t(43), tint = p.codeInk.fg, modifier = Modifier.size(15.dp))
+                UtaruStatusDot(
+                    when {
+                        ghConnected -> p.success
+                        ghPending -> p.warning
+                        ghState == "failed" -> p.error
+                        else -> winInk.muted
+                    },
+                    size = 9.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("GitHub", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                    Text(
+                        when {
+                            ghConnected -> t(894)
+                            ghPending -> t(1007)
+                            else -> t(1006)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ghConnected) p.success else if (ghPending) p.warning else winInk.muted,
+                    )
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (ghUrl.startsWith("https://")) {
-                    UtaruActionButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, ghUrl.toUri())) } }) {
-                        Text(t(226), style = MaterialTheme.typography.labelSmall)
+                when {
+                    ghConnected -> {
+                        UtaruIconBtn(
+                            onClick = { confirmVaultDelete = Triple("github", "GitHub", t(603)) },
+                            size = 38.dp,
+                        ) { Icon(Icons.Rounded.Close, t(223), tint = p.error, modifier = Modifier.size(18.dp)) }
+                    }
+                    ghPending -> {
+                        UtaruActionButton(
+                            onClick = {
+                                scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/cancel", tok) }; reload() }
+                            },
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        ) { Text(t(12), style = MaterialTheme.typography.labelMedium) }
+                    }
+                    else -> {
+                        UtaruActionButton(
+                            accent = true,
+                            onClick = {
+                                scope.launch {
+                                    repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/login", tok) }
+                                    reload()
+                                }
+                            },
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        ) { Text(t(37), style = MaterialTheme.typography.labelMedium) }
                     }
                 }
-                UtaruActionButton(onClick = {
-                    pollGithub = false
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/cancel", tok) }; reload() }
-                }) { Text(t(12), style = MaterialTheme.typography.labelSmall) }
+            }
+            if (!ghConnected && ghError.isNotBlank()) {
+                Text(ghError, style = MaterialTheme.typography.labelSmall, color = p.error)
+            }
+            if (!ghConnected && ghCode.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.code).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(ghCode, style = UtaruMonoStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = p.codeInk.fg)
+                    UtaruIconBtn(onClick = { copyTextToClipboard(context, "gh-code", ghCode, t(43)) }, size = 36.dp) {
+                        Icon(Icons.Rounded.ContentCopy, t(43), tint = p.codeInk.fg, modifier = Modifier.size(17.dp))
+                    }
+                }
+                UtaruActionButton(
+                    accent = true,
+                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, ghUrl.toUri())) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                    Text(t(226), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
-        // MCP servers (.vault-section)
-        UtaruDivider()
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("MCP", style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-            UtaruIconBtn(onClick = {
-                mcpOrig = null; mcpName = ""; mcpKind = "remote"; mcpUrl = ""; mcpBearer = ""; mcpClientId = ""; mcpClientSecret = ""; mcpCommand = ""; mcpArgs = ""
-                showMcpDialog = true
-            }, size = 28.dp) { Icon(Icons.Rounded.Add, t(240), tint = winInk.fg, modifier = Modifier.size(18.dp)) }
-        }
-        val mcps = data?.optJSONArray("mcp").toObjectList()
-        if (mcps.isEmpty()) Text(t(593), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        mcps.forEach { m ->
-            val name = m.optString("name")
-            val fb = testFeedback["mcp:$name"]
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (fb != null) UtaruStatusDot(if (fb.first) p.success else p.error, size = 8.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                    Text(fb?.second ?: m.optString("kind"), style = MaterialTheme.typography.labelSmall, color = if (fb?.first == false) p.error else winInk.muted)
+        // 2. MCP servers
+        SettingsFieldset("MCP") {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                UtaruActionButton(
+                    onClick = {
+                        mcpOrig = null; mcpHasBearer = false; mcpHasSecret = false; mcpHasEnv = false
+                        mcpName = ""; mcpKind = "remote"; mcpUrl = ""; mcpBearer = ""
+                        mcpClientId = ""; mcpClientSecret = ""; mcpCommand = ""; mcpArgs = ""; mcpEnv = ""
+                        showMcpDialog = true
+                    },
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                    Text(t(240), style = MaterialTheme.typography.labelMedium)
                 }
-                if (m.optString("kind") == "remote") {
-                    UtaruActionButton(onClick = {
-                        scope.launch {
-                            val res = repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/connect", tok, JSONObject().put("name", name)) }
-                            val authUrl = res?.optString("url").orEmpty()
-                            if (authUrl.startsWith("https://")) {
-                                oauthState = ""; oauthCode = ""; showOauthDialog = authUrl
-                            } else {
-                                reload()
+            }
+            val mcps = data?.optJSONArray("mcp").toObjectList()
+            if (mcps.isEmpty()) Text(t(593), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            mcps.forEach { m ->
+                val name = m.optString("name")
+                val kind = m.optString("kind", "remote")
+                val isConnected = m.optString("status") == "connected" || kind == "local"
+                val fb = testFeedback["mcp:$name"]
+
+                UtaruPanelCard(
+                    backgroundColor = p.windows,
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(11.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (fb != null) UtaruStatusDot(if (fb.first) p.success else p.error, size = 8.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                            val subtitle = fb?.second ?: listOfNotNull(
+                                if (kind == "remote") t(229) else t(230),
+                                m.optString("url").ifBlank { m.optString("command") }.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (fb?.first == false) p.error else winInk.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (kind == "remote" && !isConnected) {
+                            UtaruActionButton(
+                                accent = true,
+                                onClick = {
+                                    scope.launch {
+                                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/connect", tok, JSONObject().put("name", name)) }
+                                        val authUrl = res?.optString("url").orEmpty()
+                                        if (authUrl.startsWith("https://")) {
+                                            oauthState = ""; oauthCode = ""; showOauthDialog = authUrl
+                                        } else {
+                                            reload()
+                                        }
+                                    }
+                                },
+                                padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                            ) { Text(t(739), style = MaterialTheme.typography.labelMedium) }
+                        } else {
+                            UtaruActionButton(
+                                onClick = { runVaultTest("mcp", name) },
+                                padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                            ) { Text(t(612), style = MaterialTheme.typography.labelMedium) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        UtaruIconBtn(
+                            onClick = {
+                                mcpOrig = name; mcpName = name; mcpKind = kind
+                                mcpHasBearer = m.optBoolean("hasBearer")
+                                mcpHasSecret = m.optBoolean("hasClientSecret")
+                                mcpHasEnv = m.optBoolean("hasEnv")
+                                mcpUrl = m.optString("url")
+                                mcpBearer = ""; mcpClientId = m.optString("clientId"); mcpClientSecret = ""
+                                mcpCommand = m.optString("command")
+                                val argsList = m.optJSONArray("args").toStringList()
+                                mcpArgs = if (argsList.isNotEmpty()) JSONArray(argsList).toString() else ""
+                                mcpEnv = ""
+                                showMcpDialog = true
+                            },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+                        UtaruIconBtn(
+                            onClick = { confirmVaultDelete = Triple("mcp", name, t(602)) },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+
+        // 3. SSH connections
+        SettingsFieldset(t(576)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                UtaruActionButton(
+                    onClick = {
+                        sshOrig = null; sshOrigAuth = null; sshHasPassphrase = false
+                        sshName = ""; sshHost = ""; sshPort = "22"; sshUser = ""
+                        sshAuth = "password"; sshSecret = ""; sshPassphrase = ""; sshDesc = ""
+                        showSshDialog = true
+                    },
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                    Text(t(587), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            val sshes = data?.optJSONArray("ssh").toObjectList()
+            if (sshes.isEmpty()) Text(t(591), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            sshes.forEach { s ->
+                val name = s.optString("name")
+                val authType = s.optString("authType", "password")
+                val desc = s.optString("description")
+                val fb = testFeedback["ssh:$name"]
+
+                UtaruPanelCard(
+                    backgroundColor = p.windows,
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(11.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (fb != null) UtaruStatusDot(if (fb.first) p.success else p.error, size = 8.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                            val hostMeta = "${s.optString("username")}@${s.optString("host")}:${s.optInt("port", 22)} · ${if (authType == "key") t(595) else t(594)}"
+                            Text(
+                                fb?.second ?: hostMeta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (fb?.first == false) p.error else winInk.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (desc.isNotBlank()) {
+                                Text(desc, style = MaterialTheme.typography.labelSmall, color = winInk.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                    }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(739), style = MaterialTheme.typography.labelSmall) }
-                }
-                UtaruActionButton(onClick = {
-                    scope.launch {
-                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/test", tok, JSONObject().put("name", name)) }
-                        val ok = res?.optBoolean("ok") == true
-                        testFeedback["mcp:$name"] = ok to (if (ok) t(353) else res?.optString("error").orEmpty().ifBlank { t(354) })
                     }
-                }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(612), style = MaterialTheme.typography.labelSmall) }
-                UtaruIconBtn(onClick = {
-                    mcpOrig = name; mcpName = name; mcpKind = m.optString("kind", "remote"); mcpUrl = m.optString("url")
-                    mcpBearer = ""; mcpClientId = m.optString("clientId"); mcpClientSecret = ""
-                    mcpCommand = m.optString("command"); mcpArgs = m.optJSONArray("args").toStringList().joinToString(" ")
-                    showMcpDialog = true
-                }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                UtaruIconBtn(onClick = {
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/remove", tok, JSONObject().put("name", name)) }; reload() }
-                }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruActionButton(
+                            onClick = { runVaultTest("ssh", name) },
+                            padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                        ) { Text(t(612), style = MaterialTheme.typography.labelMedium) }
+                        Spacer(Modifier.weight(1f))
+                        UtaruIconBtn(
+                            onClick = {
+                                sshOrig = name; sshOrigAuth = authType; sshHasPassphrase = s.optBoolean("hasPassphrase")
+                                sshName = name; sshHost = s.optString("host"); sshPort = s.optInt("port", 22).toString()
+                                sshUser = s.optString("username"); sshAuth = authType
+                                sshSecret = ""; sshPassphrase = ""; sshDesc = desc
+                                showSshDialog = true
+                            },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+                        UtaruIconBtn(
+                            onClick = { confirmVaultDelete = Triple("ssh", name, t(602)) },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
+                    }
+                }
             }
         }
 
-        // SSH connections (.vault-section)
-        UtaruDivider()
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(576), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-            UtaruIconBtn(onClick = {
-                sshOrig = null; sshName = ""; sshHost = ""; sshPort = "22"; sshUser = ""; sshAuth = "password"; sshSecret = ""; sshPassphrase = ""; sshDesc = ""
-                showSshDialog = true
-            }, size = 28.dp) { Icon(Icons.Rounded.Add, t(587), tint = winInk.fg, modifier = Modifier.size(18.dp)) }
-        }
-        val sshes = data?.optJSONArray("ssh").toObjectList()
-        if (sshes.isEmpty()) Text(t(591), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        sshes.forEach { s ->
-            val name = s.optString("name")
-            val fb = testFeedback["ssh:$name"]
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (fb != null) UtaruStatusDot(if (fb.first) p.success else p.error, size = 8.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                    Text(fb?.second ?: "${s.optString("username")}@${s.optString("host")}:${s.optInt("port", 22)}", style = MaterialTheme.typography.labelSmall, color = if (fb?.first == false) p.error else winInk.muted)
+        // 4. Secrets
+        SettingsFieldset(t(577)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                UtaruActionButton(
+                    onClick = { secOrig = null; secName = ""; secValue = ""; secDesc = ""; showSecDialog = true },
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                    Text(t(590), style = MaterialTheme.typography.labelMedium)
                 }
-                UtaruActionButton(onClick = {
-                    scope.launch {
-                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "integrations/ssh/test", tok, JSONObject().put("name", name)) }
-                        val ok = res?.optBoolean("ok") == true
-                        testFeedback["ssh:$name"] = ok to (if (ok) t(353) else res?.optString("error").orEmpty().ifBlank { t(354) })
+            }
+            val secs = data?.optJSONArray("secrets").toObjectList()
+            if (secs.isEmpty()) Text(t(592), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            secs.forEach { sc ->
+                val name = sc.optString("name")
+                val desc = sc.optString("description").ifBlank { t(596) }
+                UtaruPanelCard(
+                    backgroundColor = p.windows,
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(11.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                            Text(desc, style = MaterialTheme.typography.labelSmall, color = winInk.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        UtaruIconBtn(
+                            onClick = { secOrig = name; secName = name; secValue = ""; secDesc = sc.optString("description"); showSecDialog = true },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
+                        UtaruIconBtn(
+                            onClick = { confirmVaultDelete = Triple("secret", name, t(602)) },
+                            size = 36.dp,
+                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
                     }
-                }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(612), style = MaterialTheme.typography.labelSmall) }
-                UtaruIconBtn(onClick = {
-                    sshOrig = name; sshName = name; sshHost = s.optString("host"); sshPort = s.optInt("port", 22).toString()
-                    sshUser = s.optString("username"); sshAuth = s.optString("authType", "password"); sshSecret = ""; sshPassphrase = ""; sshDesc = s.optString("description")
-                    showSshDialog = true
-                }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                UtaruIconBtn(onClick = {
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/ssh/remove", tok, JSONObject().put("name", name)) }; reload() }
-                }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
-            }
-        }
-
-        // Secrets (.vault-section)
-        UtaruDivider()
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(577), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-            UtaruIconBtn(onClick = { secOrig = null; secName = ""; secValue = ""; secDesc = ""; showSecDialog = true }, size = 28.dp) {
-                Icon(Icons.Rounded.Add, t(590), tint = winInk.fg, modifier = Modifier.size(18.dp))
-            }
-        }
-        val secs = data?.optJSONArray("secrets").toObjectList()
-        if (secs.isEmpty()) Text(t(592), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        secs.forEach { sc ->
-            val name = sc.optString("name")
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                    val desc = sc.optString("description")
-                    if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                 }
-                UtaruIconBtn(onClick = { secOrig = name; secName = name; secValue = ""; secDesc = sc.optString("description"); showSecDialog = true }, size = 24.dp) {
-                    Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp))
-                }
-                UtaruIconBtn(onClick = {
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/secrets/remove", tok, JSONObject().put("name", name)) }; reload() }
-                }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
             }
         }
     }
 
-    // MCP dialog
+    // Confirm Vault deletion
+    confirmVaultDelete?.let { (kind, name, message) ->
+        UtaruConfirmDialog(
+            title = if (kind == "github") t(223) else t(331, "name" to name),
+            message = message,
+            confirmLabel = if (kind == "github") t(223) else t(29),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                confirmVaultDelete = null
+                scope.launch {
+                    when (kind) {
+                        "github" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/logout", tok) }
+                        "mcp" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/remove", tok, JSONObject().put("name", name)) }
+                        "ssh" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/ssh/remove", tok, JSONObject().put("name", name)) }
+                        "secret" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/secrets/remove", tok, JSONObject().put("name", name)) }
+                    }
+                    reload()
+                }
+            },
+            onDismiss = { confirmVaultDelete = null },
+        )
+    }
+
+    // MCP Modal (localized, includes env JSON + JSON array args + copyable callback!)
     if (showMcpDialog) {
         val cbUrl = repo.currentBaseUrl()?.let { "$it/api/integrations/oauth/callback" }.orEmpty()
-        AlertDialog(
-            onDismissRequest = { showMcpDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (mcpOrig == null) "MCP" else t(598), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruInputField(value = mcpName, onValueChange = { mcpName = it }, placeholder = t(578))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruActionButton(onClick = { mcpKind = "remote" }, selected = mcpKind == "remote") { Text("Remote", style = MaterialTheme.typography.labelSmall) }
-                        UtaruActionButton(onClick = { mcpKind = "local" }, selected = mcpKind == "local") { Text("Local", style = MaterialTheme.typography.labelSmall) }
-                    }
-                    if (mcpKind == "remote") {
-                        UtaruInputField(value = mcpUrl, onValueChange = { mcpUrl = it }, placeholder = "https://...")
-                        UtaruInputField(value = mcpBearer, onValueChange = { mcpBearer = it }, placeholder = if (mcpOrig != null) t(601) else "Bearer token", visualTransformation = PasswordVisualTransformation())
-                        UtaruInputField(value = mcpClientId, onValueChange = { mcpClientId = it }, placeholder = "OAuth Client ID")
-                        UtaruInputField(value = mcpClientSecret, onValueChange = { mcpClientSecret = it }, placeholder = if (mcpOrig != null) t(601) else "OAuth Client Secret", visualTransformation = PasswordVisualTransformation())
-                        if (cbUrl.isNotBlank()) {
-                            Text("Callback: $cbUrl", style = UtaruMonoStyle.copy(fontSize = 10.sp), color = winInk.muted)
+        UtaruModalDialog(
+            title = if (mcpOrig == null) t(240) else t(598),
+            onDismiss = { showMcpDialog = false },
+            closeContentDescription = t(12),
+            maxHeight = 560.dp,
+            footer = {
+                UtaruActionButton(onClick = { showMcpDialog = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+                UtaruActionButton(
+                    enabled = mcpName.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        val savedName = mcpName.trim()
+                        val body = JSONObject().put("name", savedName).put("kind", mcpKind)
+                        if (mcpOrig != null) body.put("originalName", mcpOrig)
+                        if (mcpKind == "remote") {
+                            body.put("url", mcpUrl.trim())
+                            if (mcpBearer.isNotBlank()) body.put("bearer", mcpBearer.trim())
+                            if (mcpClientId.isNotBlank()) body.put("clientId", mcpClientId.trim())
+                            if (mcpClientSecret.isNotBlank()) body.put("clientSecret", mcpClientSecret.trim())
+                        } else {
+                            body.put("command", mcpCommand.trim())
+                            val trimmedArgs = mcpArgs.trim()
+                            val argsArr = if (trimmedArgs.startsWith("[")) {
+                                runCatching { JSONArray(trimmedArgs) }.getOrNull()
+                                    ?: JSONArray(trimmedArgs.split(Regex("\\s+")).filter { it.isNotEmpty() })
+                            } else {
+                                JSONArray(trimmedArgs.split(Regex("\\s+")).filter { it.isNotEmpty() })
+                            }
+                            body.put("args", argsArr)
+                            val trimmedEnv = mcpEnv.trim()
+                            if (trimmedEnv.isNotEmpty()) {
+                                val envObj = runCatching { JSONObject(trimmedEnv) }.getOrNull()
+                                if (envObj == null) {
+                                    repo.setError(t(239))
+                                    return@UtaruActionButton
+                                }
+                                body.put("env", envObj)
+                            }
                         }
-                    } else {
-                        UtaruInputField(value = mcpCommand, onValueChange = { mcpCommand = it }, placeholder = "Command")
-                        UtaruInputField(value = mcpArgs, onValueChange = { mcpArgs = it }, placeholder = "Args (space-separated)")
-                    }
+                        val path = if (mcpOrig == null) "integrations/mcp/add" else "integrations/mcp/update"
+                        showMcpDialog = false
+                        scope.launch {
+                            val res = repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }
+                            reload()
+                            if (res != null && res.optString("status") == "connected") {
+                                runVaultTest("mcp", savedName)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (mcpOrig == null) t(240) else t(14), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            SettingsRow(t(578)) { UtaruInputField(value = mcpName, onValueChange = { mcpName = it }, placeholder = t(578)) }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                UtaruActionButton(onClick = { mcpKind = "remote" }, selected = mcpKind == "remote", modifier = Modifier.weight(1f)) {
+                    Text(t(229), style = MaterialTheme.typography.labelMedium)
                 }
-            },
-            confirmButton = {
-                UtaruActionButton(enabled = mcpName.isNotBlank(), accent = true, onClick = {
-                    val body = JSONObject().put("name", mcpName.trim()).put("kind", mcpKind)
-                    if (mcpOrig != null) body.put("originalName", mcpOrig)
-                    if (mcpKind == "remote") {
-                        body.put("url", mcpUrl.trim())
-                        if (mcpBearer.isNotBlank()) body.put("bearer", mcpBearer.trim())
-                        if (mcpClientId.isNotBlank()) body.put("clientId", mcpClientId.trim())
-                        if (mcpClientSecret.isNotBlank()) body.put("clientSecret", mcpClientSecret.trim())
-                    } else {
-                        body.put("command", mcpCommand.trim())
-                        val argList = mcpArgs.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-                        body.put("args", JSONArray(argList))
-                    }
-                    val path = if (mcpOrig == null) "integrations/mcp/add" else "integrations/mcp/update"
-                    showMcpDialog = false
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }; reload() }
-                }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showMcpDialog = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
-    }
-
-    // MCP OAuth dialog
-    showOauthDialog?.let { url ->
-        AlertDialog(
-            onDismissRequest = { showOauthDialog = null },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text("MCP OAuth", style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruActionButton(accent = true, onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }) {
-                        Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(14.dp))
-                        Text(t(24), style = MaterialTheme.typography.bodySmall)
-                    }
-                    UtaruInputField(value = oauthState, onValueChange = { oauthState = it }, placeholder = "state")
-                    UtaruInputField(value = oauthCode, onValueChange = { oauthCode = it }, placeholder = "code")
+                UtaruActionButton(onClick = { mcpKind = "local" }, selected = mcpKind == "local", modifier = Modifier.weight(1f)) {
+                    Text(t(230), style = MaterialTheme.typography.labelMedium)
                 }
-            },
-            confirmButton = {
-                UtaruActionButton(enabled = oauthState.isNotBlank() && oauthCode.isNotBlank(), accent = true, onClick = {
-                    val st = oauthState.trim(); val cd = oauthCode.trim()
-                    showOauthDialog = null
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/oauth/complete", tok, JSONObject().put("state", st).put("code", cd)) }; reload() }
-                }) { Text(t(251), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showOauthDialog = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
-    }
-
-    // SSH dialog
-    if (showSshDialog) {
-        AlertDialog(
-            onDismissRequest = { showSshDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (sshOrig == null) t(587) else t(599), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruInputField(value = sshName, onValueChange = { sshName = it }, placeholder = t(578))
-                    UtaruInputField(value = sshHost, onValueChange = { sshHost = it }, placeholder = t(579))
-                    UtaruInputField(value = sshPort, onValueChange = { sshPort = it.filter(Char::isDigit) }, placeholder = t(580))
-                    UtaruInputField(value = sshUser, onValueChange = { sshUser = it }, placeholder = t(581))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruActionButton(onClick = { sshAuth = "password" }, selected = sshAuth == "password") { Text(t(594), style = MaterialTheme.typography.labelSmall) }
-                        UtaruActionButton(onClick = { sshAuth = "key" }, selected = sshAuth == "key") { Text(t(595), style = MaterialTheme.typography.labelSmall) }
-                    }
+            }
+            if (mcpKind == "remote") {
+                SettingsRow("URL") { UtaruInputField(value = mcpUrl, onValueChange = { mcpUrl = it }, placeholder = "https://…") }
+                SettingsRow(t(232)) {
                     UtaruInputField(
-                        value = sshSecret,
-                        onValueChange = { sshSecret = it },
-                        placeholder = if (sshOrig != null) t(601) else if (sshAuth == "key") t(584) else t(583),
-                        singleLine = sshAuth != "key",
-                        minLines = if (sshAuth == "key") 3 else 1,
-                        visualTransformation = if (sshAuth == "key") androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                        value = mcpBearer,
+                        onValueChange = { mcpBearer = it },
+                        placeholder = if (mcpOrig != null && mcpHasBearer) t(601) else "",
+                        visualTransformation = PasswordVisualTransformation(),
                     )
-                    if (sshAuth == "key") {
-                        UtaruInputField(value = sshPassphrase, onValueChange = { sshPassphrase = it }, placeholder = t(585), visualTransformation = PasswordVisualTransformation())
-                    }
-                    UtaruInputField(value = sshDesc, onValueChange = { sshDesc = it }, placeholder = t(586))
                 }
-            },
-            confirmButton = {
-                UtaruActionButton(enabled = sshName.isNotBlank() && sshHost.isNotBlank() && sshUser.isNotBlank(), accent = true, onClick = {
-                    val body = JSONObject()
-                        .put("name", sshName.trim()).put("host", sshHost.trim()).put("port", sshPort.toIntOrNull() ?: 22)
-                        .put("username", sshUser.trim()).put("authType", sshAuth).put("description", sshDesc.trim())
-                    if (sshOrig != null) body.put("originalName", sshOrig)
-                    if (sshSecret.isNotBlank()) body.put("secret", sshSecret)
-                    if (sshPassphrase.isNotBlank()) body.put("passphrase", sshPassphrase)
-                    val path = if (sshOrig == null) "integrations/ssh/add" else "integrations/ssh/update"
-                    showSshDialog = false
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }; reload() }
-                }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showSshDialog = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
+                SettingsRow(t(234)) { UtaruInputField(value = mcpClientId, onValueChange = { mcpClientId = it }) }
+                SettingsRow(t(235)) {
+                    UtaruInputField(
+                        value = mcpClientSecret,
+                        onValueChange = { mcpClientSecret = it },
+                        placeholder = if (mcpOrig != null && mcpHasSecret) t(601) else "",
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+                if (cbUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.code).padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(cbUrl, style = UtaruMonoStyle.copy(fontSize = 10.5.sp), color = p.codeInk.fg, modifier = Modifier.weight(1f))
+                        UtaruIconBtn(onClick = { copyTextToClipboard(context, "mcp-callback", cbUrl, t(43)) }, size = 34.dp) {
+                            Icon(Icons.Rounded.ContentCopy, t(43), tint = p.codeInk.fg, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            } else {
+                SettingsRow(t(237)) { UtaruInputField(value = mcpCommand, onValueChange = { mcpCommand = it }, monospace = true) }
+                Text(t(238), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(value = mcpArgs, onValueChange = { mcpArgs = it }, placeholder = "[\"--stdio\"]", monospace = true)
+                Text(t(239), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                UtaruInputField(
+                    value = mcpEnv,
+                    onValueChange = { mcpEnv = it },
+                    placeholder = if (mcpOrig != null && mcpHasEnv) t(601) else "{}",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 5,
+                    monospace = true,
+                )
+            }
+        }
     }
 
-    // Secret dialog
-    if (showSecDialog) {
-        AlertDialog(
-            onDismissRequest = { showSecDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(if (secOrig == null) t(590) else t(600), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UtaruInputField(value = secName, onValueChange = { secName = it }, placeholder = t(588))
-                    UtaruInputField(value = secValue, onValueChange = { secValue = it }, placeholder = if (secOrig != null) t(601) else t(589), visualTransformation = PasswordVisualTransformation())
-                    UtaruInputField(value = secDesc, onValueChange = { secDesc = it }, placeholder = t(586))
+    // MCP OAuth Modal
+    showOauthDialog?.let { url ->
+        UtaruModalDialog(
+            title = "MCP OAuth",
+            onDismiss = { showOauthDialog = null },
+            closeContentDescription = t(12),
+            maxHeight = 360.dp,
+            footer = {
+                UtaruActionButton(onClick = { showOauthDialog = null }, modifier = Modifier.weight(1f)) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(
+                    enabled = oauthState.isNotBlank() && oauthCode.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        val st = oauthState.trim(); val cd = oauthCode.trim()
+                        showOauthDialog = null
+                        scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, "integrations/oauth/complete", tok, JSONObject().put("state", st).put("code", cd)) }; reload() }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(t(251), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            UtaruActionButton(
+                accent = true,
+                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                Text(t(24), style = MaterialTheme.typography.bodySmall)
+            }
+            UtaruInputField(value = oauthState, onValueChange = { oauthState = it }, placeholder = "state", monospace = true)
+            UtaruInputField(value = oauthCode, onValueChange = { oauthCode = it }, placeholder = "code", monospace = true)
+        }
+    }
+
+    // SSH Modal
+    if (showSshDialog) {
+        val sameAuthType = sshOrig != null && sshOrigAuth == sshAuth
+        UtaruModalDialog(
+            title = if (sshOrig == null) t(587) else t(599),
+            onDismiss = { showSshDialog = false },
+            closeContentDescription = t(12),
+            maxHeight = 580.dp,
+            footer = {
+                UtaruActionButton(onClick = { showSshDialog = false }, modifier = Modifier.weight(1f)) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(
+                    enabled = sshName.isNotBlank() && sshHost.isNotBlank() && sshUser.isNotBlank(),
+                    accent = true,
+                    onClick = {
+                        val savedName = sshName.trim()
+                        val body = JSONObject()
+                            .put("name", savedName).put("host", sshHost.trim()).put("port", sshPort.toIntOrNull() ?: 22)
+                            .put("username", sshUser.trim()).put("authType", sshAuth).put("description", sshDesc.trim())
+                        if (sshOrig != null) body.put("originalName", sshOrig)
+                        if (sshSecret.isNotBlank()) body.put("secret", sshSecret)
+                        if (sshPassphrase.isNotBlank()) body.put("passphrase", sshPassphrase)
+                        val path = if (sshOrig == null) "integrations/ssh/add" else "integrations/ssh/update"
+                        showSshDialog = false
+                        scope.launch {
+                            val res = repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }
+                            reload()
+                            if (res != null) runVaultTest("ssh", savedName)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (sshOrig == null) t(587) else t(14), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            SettingsRow(t(578)) { UtaruInputField(value = sshName, onValueChange = { sshName = it }) }
+            SettingsRow(t(579)) { UtaruInputField(value = sshHost, onValueChange = { sshHost = it }) }
+            SettingsRow(t(580)) {
+                UtaruInputField(
+                    value = sshPort,
+                    onValueChange = { sshPort = it.filter(Char::isDigit) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+            SettingsRow(t(581)) { UtaruInputField(value = sshUser, onValueChange = { sshUser = it }) }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                UtaruActionButton(onClick = { sshAuth = "password" }, selected = sshAuth == "password", modifier = Modifier.weight(1f)) {
+                    Text(t(594), style = MaterialTheme.typography.labelMedium)
                 }
+                UtaruActionButton(onClick = { sshAuth = "key" }, selected = sshAuth == "key", modifier = Modifier.weight(1f)) {
+                    Text(t(595), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Text(if (sshAuth == "key") t(584) else t(583), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+            UtaruInputField(
+                value = sshSecret,
+                onValueChange = { sshSecret = it },
+                placeholder = if (sameAuthType) t(601) else if (sshAuth == "key") "-----BEGIN OPENSSH PRIVATE KEY-----" else "",
+                singleLine = sshAuth != "key",
+                minLines = if (sshAuth == "key") 3 else 1,
+                monospace = sshAuth == "key",
+                visualTransformation = if (sshAuth == "key") VisualTransformation.None else PasswordVisualTransformation(),
+            )
+            if (sshAuth == "key") {
+                SettingsRow(t(585)) {
+                    UtaruInputField(
+                        value = sshPassphrase,
+                        onValueChange = { sshPassphrase = it },
+                        placeholder = if (sameAuthType && sshHasPassphrase) t(601) else "",
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            }
+            SettingsRow(t(586)) { UtaruInputField(value = sshDesc, onValueChange = { sshDesc = it }) }
+        }
+    }
+
+    // Secret Modal
+    if (showSecDialog) {
+        UtaruModalDialog(
+            title = if (secOrig == null) t(590) else t(600),
+            onDismiss = { showSecDialog = false },
+            closeContentDescription = t(12),
+            maxHeight = 360.dp,
+            footer = {
+                UtaruActionButton(onClick = { showSecDialog = false }, modifier = Modifier.weight(1f)) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(
+                    enabled = secName.isNotBlank() && (secOrig != null || secValue.isNotBlank()),
+                    accent = true,
+                    onClick = {
+                        val body = JSONObject().put("name", secName.trim()).put("description", secDesc.trim())
+                        if (secOrig != null) body.put("originalName", secOrig)
+                        if (secValue.isNotBlank()) body.put("value", secValue)
+                        val path = if (secOrig == null) "integrations/secrets/add" else "integrations/secrets/update"
+                        showSecDialog = false
+                        scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }; reload() }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (secOrig == null) t(590) else t(14), style = MaterialTheme.typography.bodySmall) }
             },
-            confirmButton = {
-                UtaruActionButton(enabled = secName.isNotBlank(), accent = true, onClick = {
-                    val body = JSONObject().put("name", secName.trim()).put("description", secDesc.trim())
-                    if (secOrig != null) body.put("originalName", secOrig)
-                    if (secValue.isNotBlank()) body.put("value", secValue)
-                    val path = if (secOrig == null) "integrations/secrets/add" else "integrations/secrets/update"
-                    showSecDialog = false
-                    scope.launch { repo.runAuthed { b, tok -> repo.api.post(b, path, tok, body) }; reload() }
-                }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
-            },
-            dismissButton = { UtaruActionButton(onClick = { showSecDialog = false }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
-        )
+        ) {
+            SettingsRow(t(588)) { UtaruInputField(value = secName, onValueChange = { secName = it }) }
+            SettingsRow(t(589)) {
+                UtaruInputField(
+                    value = secValue,
+                    onValueChange = { secValue = it },
+                    placeholder = if (secOrig != null) t(601) else "",
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+            }
+            SettingsRow(t(586)) { UtaruInputField(value = secDesc, onValueChange = { secDesc = it }) }
+        }
     }
 }
 
 @Composable
 internal fun SwitchLine(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val winInk = LocalUtaruColors.current.windowInk
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f).padding(end = 8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    UtaruSwitchRow(label = label, checked = checked, onCheckedChange = onCheckedChange)
 }
