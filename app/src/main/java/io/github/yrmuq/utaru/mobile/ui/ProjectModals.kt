@@ -103,17 +103,30 @@ fun AccountEditorDialog(
     var showColorPicker by remember { mutableStateOf(false) }
     val isRu = t.code == "ru"
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        containerColor = p.windows,
-        titleContentColor = winInk.fg,
-        textContentColor = winInk.fg,
-        title = { Text(if (editing == null) t(10) else t(275), style = MaterialTheme.typography.titleSmall) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.90f),
+            shape = RoundedCornerShape(16.dp),
+            color = p.windows,
+            border = androidx.compose.foundation.BorderStroke(1.dp, p.border),
+        ) {
             Column(
-                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text(
+                    text = if (editing == null) t(10) else t(275),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = winInk.fg,
+                )
+
                 if (editing == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("antigravity" to "Antigravity", "codex" to "Codex").forEach { (id, name) ->
@@ -132,70 +145,44 @@ fun AccountEditorDialog(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(t(16), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    UtaruInputField(value = label, onValueChange = { label = it }, placeholder = "Work")
-                }
-
-                // Emoji avatar picker
+                // Account row: square avatar picker + equal-height account name input
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(t(276), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    Text(
+                        text = if (isRu) "Аккаунт" else "Account",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = winInk.muted,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (!avatar.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.input)
-                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                                    .clickable { showEmojiPicker = true },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                UtaruAccountAvatar(avatar, provider, baseUrl, size = 28.dp)
-                            }
-                            UtaruIconBtn(
-                                onClick = { avatar = null },
-                                size = 40.dp,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Delete,
-                                    contentDescription = if (isRu) "Убрать" else "Clear",
-                                    tint = p.error,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.input)
-                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                                    .clickable { showEmojiPicker = true }
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                UtaruAccountAvatar(avatar, provider, baseUrl, size = 26.dp)
-                                Text(
-                                    text = if (isRu) "Выбрать эмодзи" else "Choose emoji",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = p.inputInk.fg,
-                                )
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.input)
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                .clickable { showEmojiPicker = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            UtaruAccountAvatar(avatar, provider, baseUrl, size = 28.dp)
                         }
+                        UtaruInputField(
+                            value = label,
+                            onValueChange = { label = it },
+                            placeholder = "Work",
+                            shape = RoundedCornerShape(8.dp),
+                            verticalPadding = 0.dp,
+                            modifier = Modifier.weight(1f).height(44.dp),
+                        )
                     }
                 }
 
-                // Provider color swatch + hex input + reset trash button
+                // Color row: square swatch picker + equal-height hex input + reset trash icon
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = if (isRu) "Цвет провайдера" else "Provider color",
+                        text = if (isRu) "Цвет" else "Color",
                         style = MaterialTheme.typography.bodySmall,
                         color = winInk.muted,
                     )
@@ -230,7 +217,9 @@ fun AccountEditorDialog(
                             },
                             placeholder = defaultProviderHex,
                             monospace = true,
-                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            verticalPadding = 0.dp,
+                            modifier = Modifier.weight(1f).height(44.dp),
                         )
                         if (customColor) {
                             UtaruIconBtn(
@@ -238,7 +227,7 @@ fun AccountEditorDialog(
                                     accent = defaultProviderHex
                                     customColor = false
                                 },
-                                size = 40.dp,
+                                size = 44.dp,
                             ) {
                                 Icon(
                                     Icons.Rounded.Delete,
@@ -263,7 +252,12 @@ fun AccountEditorDialog(
                                 onClick = onLogout,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text(t(1241), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = if (isRu) "Выйти" else "Sign out",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         if (onDelete != null) {
@@ -273,50 +267,77 @@ fun AccountEditorDialog(
                                 onClick = onDelete,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text(t(78), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = if (isRu) "Удалить" else "Delete",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            UtaruActionButton(
-                enabled = !saving && label.isNotBlank() && (!customColor || IniThemeEngine.hexRegex.matches(accent.trim())),
-                accent = true,
-                onClick = {
-                    saving = true
-                    scope.launch {
-                        val normalizedAccent = accent.trim().lowercase()
-                        val accentValue: Any = if (!customColor || normalizedAccent.equals(defaultProviderHex, ignoreCase = true)) {
-                            JSONObject.NULL
-                        } else {
-                            normalizedAccent
-                        }
-                        val body = JSONObject()
-                            .put("label", label.trim())
-                            .put("avatar", avatar ?: JSONObject.NULL)
-                            .put("accent", accentValue)
-                        val res = if (editing == null) {
-                            body.put("provider", provider)
-                            repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
-                        } else {
-                            body.put("profile", editing.id)
-                            repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
-                        }
-                        saving = false
-                        if (res != null) {
-                            repo.refreshState()
-                            onSaved()
-                        }
+
+                UtaruDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UtaruActionButton(
+                        enabled = !saving && label.isNotBlank() && (!customColor || IniThemeEngine.hexRegex.matches(accent.trim())),
+                        accent = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                val normalizedAccent = accent.trim().lowercase()
+                                val accentValue: Any = if (!customColor || normalizedAccent.equals(defaultProviderHex, ignoreCase = true)) {
+                                    JSONObject.NULL
+                                } else {
+                                    normalizedAccent
+                                }
+                                val body = JSONObject()
+                                    .put("label", label.trim())
+                                    .put("avatar", avatar ?: JSONObject.NULL)
+                                    .put("accent", accentValue)
+                                val res = if (editing == null) {
+                                    body.put("provider", provider)
+                                    repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
+                                } else {
+                                    body.put("profile", editing.id)
+                                    repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
+                                }
+                                saving = false
+                                if (res != null) {
+                                    repo.refreshState()
+                                    onSaved()
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = if (editing == null) t(299) else t(14),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                },
-            ) { Text(if (editing == null) t(299) else t(14), style = MaterialTheme.typography.bodySmall) }
-        },
-        dismissButton = {
-            UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
-        },
-    )
+                    UtaruActionButton(
+                        enabled = !saving,
+                        modifier = Modifier.weight(1f),
+                        onClick = onDismiss,
+                    ) {
+                        Text(
+                            text = if (isRu) "Отменить" else t(12),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     if (showEmojiPicker) {
         EmojiPickerDialog(

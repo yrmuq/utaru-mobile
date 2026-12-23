@@ -366,14 +366,10 @@ fun SidebarContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
                                 .drawBehind {
-                                    val sideW = 2.dp.toPx()
-                                    drawRoundRect(
-                                        color = p.border,
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
-                                    )
                                     if (state.showAccountSideAccent) {
+                                        val sideW = 2.dp.toPx()
                                         drawLine(outlineColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
                                         drawLine(outlineColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
                                     }
@@ -1316,7 +1312,7 @@ private fun SidebarProjectBlock(
                         chat = ch,
                         project = project,
                         activity = activity,
-                        isSelected = state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
+                        isSelected = wideLayout && state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
                         ownerProfile = profileById[ch.profile],
                         baseUrl = baseUrl,
                         t = t,
@@ -1348,7 +1344,7 @@ private fun SidebarProjectBlock(
                                 chat = ch,
                                 project = project,
                                 activity = if (ch.unread) "unread" else "idle",
-                                isSelected = state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
+                                isSelected = wideLayout && state.activeChat?.chatId == ch.id && state.activeChat.projectName == project.name,
                                 ownerProfile = profileById[ch.profile],
                                 baseUrl = baseUrl,
                                 t = t,

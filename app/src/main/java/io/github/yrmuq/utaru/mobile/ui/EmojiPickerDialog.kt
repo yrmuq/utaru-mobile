@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -272,11 +273,16 @@ fun EmojiPickerDialog(
                         modifier = Modifier.weight(1f),
                     )
                     if (!currentEmoji.isNullOrBlank()) {
-                        UtaruActionButton(
+                        UtaruIconBtn(
                             onClick = { onSelect(null) },
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            size = 32.dp,
                         ) {
-                            Text(if (isRu) "Убрать" else "Clear", style = MaterialTheme.typography.labelMedium)
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = if (isRu) "Убрать" else "Clear",
+                                tint = p.error,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                     UtaruIconBtn(onClick = onDismiss, size = 32.dp) {

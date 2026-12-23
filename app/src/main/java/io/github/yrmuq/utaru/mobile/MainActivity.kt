@@ -90,6 +90,7 @@ class MainActivity : FragmentActivity() {
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repo: UtaruRepository
+    private var appResumed by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,9 +120,17 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = LocalUtaruColors.current.background) {
                     when {
                         state.authenticated && state.biometricLock && !state.unlocked -> {
+                            LaunchedEffect(Unit) {
+                                repo.setChatViewing(false)
+                                repo.setSplitChatViewing(false)
+                            }
                             BiometricLockScreen(repo = repo, onUnlockRequest = ::promptBiometric)
                         }
                         !state.authenticated || state.addingServer -> {
+                            LaunchedEffect(Unit) {
+                                repo.setChatViewing(false)
+                                repo.setSplitChatViewing(false)
+                            }
                             BackHandler(enabled = state.authenticated && state.addingServer) {
                                 repo.cancelAddServerMode()
                             }
@@ -131,6 +140,7 @@ class MainActivity : FragmentActivity() {
                             UtaruWorkspaceShell(
                                 state = state,
                                 repo = repo,
+                                appResumed = appResumed,
                                 onSyncBgService = ::syncBackgroundService,
                             )
                         }
@@ -152,13 +162,16 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        appResumed = true
         repo.onAppResume()
         syncBackgroundService()
     }
 
     override fun onPause() {
         super.onPause()
+        appResumed = false
         repo.setChatViewing(false)
+        repo.setSplitChatViewing(false)
     }
 
     override fun onDestroy() {
@@ -274,6 +287,7 @@ private enum class WorkspaceView { CHAT, BOT, GITHUB }
 private fun UtaruWorkspaceShell(
     state: AppUiState,
     repo: UtaruRepository,
+    appResumed: Boolean,
     onSyncBgService: () -> Unit,
 ) {
     val p = LocalUtaruColors.current
@@ -345,6 +359,33 @@ private fun UtaruWorkspaceShell(
         val inOpenChat = workspaceView == WorkspaceView.CHAT &&
             state.activeChat != null &&
             (wide || !sidebarOpen)
+        val isViewingMainChat = appResumed &&
+            !settingsOpen &&
+            inOpenChat &&
+            state.activeChat?.isDemo != true
+        val isViewingSplitChat = appResumed &&
+            !settingsOpen &&
+            wide &&
+            workspaceView == WorkspaceView.CHAT &&
+            state.split.scope != null
+
+        LaunchedEffect(isViewingMainChat, state.activeChat?.sessionId, state.chatConnection) {
+            repo.setChatViewing(isViewingMainChat)
+        }
+        LaunchedEffect(isViewingSplitChat, state.split.scope?.sessionId, state.split.connection) {
+            repo.setSplitChatViewing(isViewingSplitChat)
+        }
+
+        // On phone, disconnect chat socket immediately when returning to home/bots/projects
+        // and clear live chat state after the 260ms slide transition completes (no flash).
+        val shouldClosePhoneChat = !wide && state.activeChat != null && !state.activeChat.isDemo && (sidebarOpen || workspaceView != WorkspaceView.CHAT)
+        LaunchedEffect(shouldClosePhoneChat) {
+            if (shouldClosePhoneChat) {
+                repo.detachChatSocket()
+                delay(280)
+                repo.closeChat()
+            }
+        }
         val activeChatScope = if (inOpenChat) state.activeChat else null
         val focusedQuotaProfileId = activeChatScope?.takeIf { !it.isDemo }?.profileId
         val activeChatProfile = activeChatScope?.let { ac ->

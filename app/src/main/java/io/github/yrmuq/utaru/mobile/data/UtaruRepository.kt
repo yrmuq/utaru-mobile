@@ -143,7 +143,8 @@ class UtaruRepository(
     private val splitMessagesLock = Any()
     private val pendingEvents = mutableListOf<String>()
     private var bufferingEvents = false
-    private var chatViewing = true
+    private var chatViewing = false
+    private var splitChatViewing = false
     private val liveMessages = LinkedHashMap<String, ChatMessage>()
     private val splitLiveMessages = LinkedHashMap<String, ChatMessage>()
 
@@ -332,14 +333,13 @@ class UtaruRepository(
     }
 
     fun onAppResume() {
-        setChatViewing(true)
         if (!_ui.value.authenticated) return
         scope.launch {
             if (!_ui.value.eventsConnected) connectEvents()
             refreshState()
             _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
             val active = _ui.value.activeChat
-            if (active != null && !active.isDemo && active.sessionId != null) {
+            if (chatViewing && active != null && !active.isDemo && active.sessionId != null) {
                 syncChat()
             }
         }
@@ -808,14 +808,27 @@ class UtaruRepository(
                 chatSteps = emptyList(),
                 chatPhase = null,
                 chatConnection = "open",
+                pendingOpenChatSignal = it.pendingOpenChatSignal + 1,
             )
         }
+    }
+
+    fun detachChatSocket() {
+        openChatJob?.cancel()
+        chatReconnectJob?.cancel()
+        chatViewing = false
+        chatSocket?.send(JSONObject().put("viewing", false).toString())
+        chatSocket?.close(1000, "Detached")
+        chatSocket = null
+        _ui.update { it.copy(chatConnection = "idle") }
     }
 
     fun closeChat() {
         openChatJob?.cancel()
         demoTimerJob?.cancel()
         chatReconnectJob?.cancel()
+        chatViewing = false
+        chatSocket?.send(JSONObject().put("viewing", false).toString())
         chatSocket?.close(1000, "Closed")
         chatSocket = null
         synchronized(messagesLock) { liveMessages.clear() }
@@ -835,8 +848,17 @@ class UtaruRepository(
     }
 
     fun setChatViewing(viewing: Boolean) {
+        val changed = chatViewing != viewing
         chatViewing = viewing
         chatSocket?.send(JSONObject().put("viewing", viewing).toString())
+        if (changed && viewing) {
+            chatSocket?.send(JSONObject().put("sync", true).toString())
+        }
+    }
+
+    fun setSplitChatViewing(viewing: Boolean) {
+        splitChatViewing = viewing
+        splitSocket?.send(JSONObject().put("viewing", viewing).toString())
     }
 
     fun syncChat() {
@@ -1193,7 +1215,7 @@ class UtaruRepository(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     _ui.update { it.copy(split = it.split.copy(connection = "open")) }
-                    webSocket.send(JSONObject().put("viewing", true).toString())
+                    webSocket.send(JSONObject().put("viewing", splitChatViewing).toString())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -1235,7 +1257,14 @@ class UtaruRepository(
             liveMessages.values.toList()
         }
         _ui.update { state ->
+            val resolvedChatId = packet.info?.chat?.takeIf { it.isNotBlank() }
+            val updatedActive = if (resolvedChatId != null && state.activeChat != null && !state.activeChat.isDemo && state.activeChat.chatId != resolvedChatId) {
+                state.activeChat.copy(chatId = resolvedChatId)
+            } else {
+                state.activeChat
+            }
             state.copy(
+                activeChat = updatedActive,
                 chatMessages = list,
                 chatInfo = packet.info ?: state.chatInfo,
                 chatSettings = packet.settings ?: state.chatSettings,

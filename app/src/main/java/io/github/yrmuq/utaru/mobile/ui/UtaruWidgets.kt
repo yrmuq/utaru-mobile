@@ -158,6 +158,7 @@ fun UtaruInputField(
     monospace: Boolean = false,
     shape: Shape = RoundedCornerShape(7.dp),
     horizontalPadding: Dp = 11.dp,
+    verticalPadding: Dp = if (singleLine) 10.dp else 9.dp,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     trailing: (@Composable () -> Unit)? = null,
@@ -170,7 +171,7 @@ fun UtaruInputField(
             .clip(shape)
             .background(p.input)
             .border(1.dp, p.border, shape)
-            .padding(horizontal = horizontalPadding, vertical = if (singleLine) 10.dp else 9.dp),
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

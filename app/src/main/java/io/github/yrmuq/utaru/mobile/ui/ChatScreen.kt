@@ -1,8 +1,10 @@
 package io.github.yrmuq.utaru.mobile.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
@@ -127,6 +129,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -150,6 +153,8 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ApprovalItem
@@ -671,28 +676,64 @@ fun ChatScreen(
         }
     }
 
-    // 2) After sending a message, smoothly scroll to the very bottom and keep following replies
-    LaunchedEffect(forceScrollSignal) {
-        if (forceScrollSignal > 0 && timeline.isNotEmpty()) {
-            followBottom = true
-            listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
+    var pendingClearFocusAfterImeHide by remember(chatScopeKey) { mutableStateOf(false) }
+
+    fun findActivityWindow(): android.view.Window? {
+        var c: Context = context
+        while (c is ContextWrapper && c !is Activity) {
+            c = c.baseContext
+        }
+        return (c as? Activity)?.window
+    }
+
+    fun hideKeyboardSmoothly() {
+        val window = findActivityWindow()
+        if (window != null) {
+            WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.ime())
+        } else {
+            keyboardController?.hide()
+        }
+        if (imeBottomPx > 0) {
+            pendingClearFocusAfterImeHide = true
+        } else {
+            pendingClearFocusAfterImeHide = false
+            focusManager.clearFocus(force = false)
         }
     }
 
-    // 3) Keep pinned to bottom when IME opens while following; dismiss IME + save cursor on upward chat scroll
-    val density = LocalDensity.current
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
+    // 2) After sending a message, jump to the bottom cleanly without fighting an active IME hide animation
+    LaunchedEffect(forceScrollSignal) {
+        if (forceScrollSignal > 0 && timeline.isNotEmpty()) {
+            followBottom = true
+            if (imeBottomPx > 0 || pendingClearFocusAfterImeHide) {
+                listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+            } else {
+                listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+            }
+        }
+    }
+
+    // 3) Keep pinned to bottom as IME animates up/down while following; clear focus only after IME finishes hiding
     LaunchedEffect(imeBottomPx) {
-        if (imeBottomPx > prevImeBottomPx && followBottom && timeline.isNotEmpty()) {
+        if (imeBottomPx > prevImeBottomPx) {
+            pendingClearFocusAfterImeHide = false
+        }
+        if (imeBottomPx != prevImeBottomPx && followBottom && timeline.isNotEmpty()) {
             listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+        }
+        if (imeBottomPx == 0 && pendingClearFocusAfterImeHide) {
+            pendingClearFocusAfterImeHide = false
+            focusManager.clearFocus(force = false)
         }
         prevImeBottomPx = imeBottomPx
     }
 
     val currentImeBottomPx by rememberUpdatedState(imeBottomPx)
-    val currentFocusManager by rememberUpdatedState(focusManager)
-    val currentKeyboardController by rememberUpdatedState(keyboardController)
+    val currentHideKeyboardSmoothly by rememberUpdatedState(::hideKeyboardSmoothly)
     val hideKeyboardThresholdPx = with(density) { 18.dp.toPx() }
     val transcriptNestedScrollConnection = remember(chatScopeKey, hideKeyboardThresholdPx) {
         var upwardDragPx = 0f
@@ -707,8 +748,7 @@ fun ChatScreen(
                                 upwardDragPx = 0f
                                 savedCursorSelection = clampSelection(draft.selection, draft.text.length)
                                 pendingCursorRestore = true
-                                currentKeyboardController?.hide()
-                                currentFocusManager.clearFocus(force = true)
+                                currentHideKeyboardSmoothly()
                             }
                         }
                     } else if (available.y < 0f) {
@@ -874,16 +914,14 @@ fun ChatScreen(
         draft = TextFieldValue("")
         savedCursorSelection = null
         pendingCursorRestore = false
-        keyboardController?.hide()
-        focusManager.clearFocus(force = true)
         attachments.clear()
         selectedSkills.clear()
         followBottom = true
         forceScrollSignal += 1
+        hideKeyboardSmoothly()
         scope.launch {
             repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
             followBottom = true
-            forceScrollSignal += 1
         }
     }
 
@@ -1445,8 +1483,14 @@ fun ChatScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
+                                    pendingClearFocusAfterImeHide = false
                                     composerFocusRequester.requestFocus()
-                                    keyboardController?.show()
+                                    val window = findActivityWindow()
+                                    if (window != null) {
+                                        WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+                                    } else {
+                                        keyboardController?.show()
+                                    }
                                 }
                                 .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
                         ) {
@@ -1486,10 +1530,16 @@ fun ChatScreen(
                                     .onFocusChanged { fs ->
                                         composerFocused = fs.isFocused
                                         if (fs.isFocused && pendingCursorRestore) {
+                                            pendingClearFocusAfterImeHide = false
                                             savedCursorSelection?.let { saved ->
                                                 draft = draft.copy(selection = clampSelection(saved, draft.text.length))
                                             }
-                                            keyboardController?.show()
+                                            val window = findActivityWindow()
+                                            if (window != null) {
+                                                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+                                            } else {
+                                                keyboardController?.show()
+                                            }
                                         }
                                     },
                             )
