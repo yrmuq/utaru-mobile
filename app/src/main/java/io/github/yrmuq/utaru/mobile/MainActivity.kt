@@ -63,7 +63,6 @@ import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UtaruBackgroundService
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import io.github.yrmuq.utaru.mobile.ui.AccountLoginDialog
-import io.github.yrmuq.utaru.mobile.ui.AccountStorageDialog
 import io.github.yrmuq.utaru.mobile.ui.AuthScreen
 import io.github.yrmuq.utaru.mobile.ui.BiometricLockScreen
 import io.github.yrmuq.utaru.mobile.ui.BotChatWorkspace
@@ -72,7 +71,6 @@ import io.github.yrmuq.utaru.mobile.ui.ChatRecoveryDialog
 import io.github.yrmuq.utaru.mobile.ui.ChatScreen
 import io.github.yrmuq.utaru.mobile.ui.GitHubProjectsView
 import io.github.yrmuq.utaru.mobile.ui.LocalUtaruColors
-import io.github.yrmuq.utaru.mobile.ui.OrchestratorDialog
 import io.github.yrmuq.utaru.mobile.ui.ProjectDiffDialog
 import io.github.yrmuq.utaru.mobile.ui.SecurityJournalDialog
 import io.github.yrmuq.utaru.mobile.ui.SettingsScreen
@@ -297,8 +295,6 @@ private fun UtaruWorkspaceShell(
     var showRecovery by remember { mutableStateOf(false) }
     var showCreateBot by remember { mutableStateOf(false) }
     var loginProfile by remember { mutableStateOf<ProfileItem?>(null) }
-    var storageProfile by remember { mutableStateOf<ProfileItem?>(null) }
-    var orchestratorProfileId by remember { mutableStateOf<String?>(null) }
     var diffProjectName by remember { mutableStateOf<String?>(null) }
 
     fun openSettings(tab: String?) {
@@ -427,6 +423,7 @@ private fun UtaruWorkspaceShell(
                             workspaceView = WorkspaceView.BOT
                             if (!wide) sidebarOpen = false
                         },
+                        onCreateBot = { showCreateBot = true },
                         onSelectGithubRepo = { r ->
                             selectedGithubRepo = r
                             workspaceView = WorkspaceView.GITHUB
@@ -434,8 +431,6 @@ private fun UtaruWorkspaceShell(
                         },
                         onOpenSettings = { tab -> openSettings(tab) },
                         onOpenAccountLogin = { loginProfile = it },
-                        onOpenAccountStorage = { storageProfile = it },
-                        onOpenOrchestrator = { orchestratorProfileId = it.id },
                         onOpenRecovery = { showRecovery = true },
                         modifier = mod,
                     )
@@ -458,7 +453,6 @@ private fun UtaruWorkspaceShell(
                                     state = state,
                                     repo = repo,
                                     onOpenDiff = { diffProjectName = it },
-                                    onOpenOrchestrator = { orchestratorProfileId = it },
                                     modifier = mod,
                                 )
                             }
@@ -479,7 +473,6 @@ private fun UtaruWorkspaceShell(
                                         state = state,
                                         repo = repo,
                                         onOpenDiff = { diffProjectName = it },
-                                        onOpenOrchestrator = { orchestratorProfileId = it },
                                         modifier = Modifier.weight(1f - splitRatio).fillMaxHeight(),
                                     )
                                     // Draggable split divider (persisted!)
@@ -511,7 +504,6 @@ private fun UtaruWorkspaceShell(
                                     state = state,
                                     repo = repo,
                                     onOpenDiff = { diffProjectName = it },
-                                    onOpenOrchestrator = { orchestratorProfileId = it },
                                     modifier = mod,
                                 )
                             }
@@ -655,14 +647,6 @@ private fun UtaruWorkspaceShell(
             onDismiss = { loginProfile = null },
             onComplete = { loginProfile = null },
         )
-    }
-
-    storageProfile?.let { prof ->
-        AccountStorageDialog(profile = prof, repo = repo, onDismiss = { storageProfile = null })
-    }
-
-    orchestratorProfileId?.let { pid ->
-        OrchestratorDialog(profileId = pid, repo = repo, onDismiss = { orchestratorProfileId = null })
     }
 
     diffProjectName?.let { proj ->

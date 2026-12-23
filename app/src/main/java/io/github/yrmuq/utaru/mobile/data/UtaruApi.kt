@@ -38,6 +38,11 @@ object UtaruUrls {
 
     fun fileUrl(httpsOrigin: String, localPath: String): String? {
         val clean = localPath.trim().removePrefix("sandbox:").removePrefix("file://")
+        if (clean.startsWith("/api/uploads/")) {
+            val parts = clean.removePrefix("/api/uploads/").split('/').filter { it.isNotEmpty() }
+            if (parts.size == 2) return uploadThumbnailUrl(httpsOrigin, parts[0], parts[1])
+            return null
+        }
         val allowed = clean.startsWith("/projects/") || clean.startsWith("/uploads/") || clean.startsWith("/shared/public/")
         if (!allowed) return null
         val encoded = clean.trimStart('/').split('/').filter { it.isNotEmpty() }.joinToString("/") { encodeSegment(it) }

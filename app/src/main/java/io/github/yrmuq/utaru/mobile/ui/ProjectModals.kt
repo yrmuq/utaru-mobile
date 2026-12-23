@@ -27,17 +27,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,14 +68,12 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val accountColorPresets = listOf(
-    "#3b82f6", "#10a37f", "#8b5cf6", "#f59e0b", "#ef4444", "#ec4899", "#06b6d4", "#84cc16",
-)
-
 @Composable
 fun AccountEditorDialog(
     repo: UtaruRepository,
     editing: ProfileItem?,
+    onLogout: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
 ) {
@@ -86,10 +86,21 @@ fun AccountEditorDialog(
     var provider by remember { mutableStateOf(editing?.provider ?: "antigravity") }
     var label by remember { mutableStateOf(editing?.label.orEmpty()) }
     var avatar by remember { mutableStateOf(editing?.avatar) }
-    var useDefaultColor by remember { mutableStateOf(editing?.accent.isNullOrBlank()) }
-    var accent by remember { mutableStateOf(editing?.accent ?: if (provider == "codex") "#10a37f" else "#3b82f6") }
+    val defaultProviderHex = if (provider == "codex") "#10a37f" else "#3b82f6"
+    var accent by remember {
+        mutableStateOf(
+            editing?.accent?.takeIf { it.isNotBlank() } ?: defaultProviderHex,
+        )
+    }
+    var customColor by remember {
+        mutableStateOf(
+            !editing?.accent.isNullOrBlank() &&
+                !editing!!.accent.equals(defaultProviderHex, ignoreCase = true),
+        )
+    }
     var saving by remember { mutableStateOf(false) }
     var showEmojiPicker by remember { mutableStateOf(false) }
+    var showColorPicker by remember { mutableStateOf(false) }
     val isRu = t.code == "ru"
 
     AlertDialog(
@@ -109,7 +120,7 @@ fun AccountEditorDialog(
                             UtaruActionButton(
                                 onClick = {
                                     provider = id
-                                    if (useDefaultColor) accent = if (id == "codex") "#10a37f" else "#3b82f6"
+                                    if (!customColor) accent = if (id == "codex") "#10a37f" else "#3b82f6"
                                 },
                                 selected = provider == id,
                                 modifier = Modifier.weight(1f),
@@ -134,73 +145,158 @@ fun AccountEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(p.input)
-                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                                .clickable { showEmojiPicker = true }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            UtaruAccountAvatar(avatar, provider, baseUrl, size = 26.dp)
-                            Text(
-                                text = if (isRu) "Выбрать эмодзи" else "Choose emoji",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = p.inputInk.fg,
-                            )
-                        }
                         if (!avatar.isNullOrBlank()) {
-                            UtaruActionButton(
-                                onClick = { avatar = null },
-                                padding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .clickable { showEmojiPicker = true },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(if (isRu) "Убрать" else "Clear", style = MaterialTheme.typography.bodySmall)
+                                UtaruAccountAvatar(avatar, provider, baseUrl, size = 28.dp)
+                            }
+                            UtaruIconBtn(
+                                onClick = { avatar = null },
+                                size = 40.dp,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = if (isRu) "Убрать" else "Clear",
+                                    tint = p.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .clickable { showEmojiPicker = true }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                UtaruAccountAvatar(avatar, provider, baseUrl, size = 26.dp)
+                                Text(
+                                    text = if (isRu) "Выбрать эмодзи" else "Choose emoji",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.inputInk.fg,
+                                )
                             }
                         }
                     }
                 }
 
-                // Accent color swatches + default checkbox
+                // Provider color swatch + hex input + reset trash button
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Checkbox(checked = useDefaultColor, onCheckedChange = { useDefaultColor = it })
-                        Text(t(278), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    }
-                    if (!useDefaultColor) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            accountColorPresets.forEach { hex ->
-                                val col = IniThemeEngine.parseHex(hex)
-                                val picked = accent.equals(hex, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(col)
-                                        .border(if (picked) 2.dp else 1.dp, if (picked) winInk.fg else p.border, CircleShape)
-                                        .clickable { accent = hex },
+                    Text(
+                        text = if (isRu) "Цвет провайдера" else "Provider color",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = winInk.muted,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val previewColor = IniThemeEngine.parseHex(accent)
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.input)
+                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                .clickable { showColorPicker = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(previewColor)
+                                    .border(1.dp, p.border, CircleShape),
+                            )
+                        }
+                        UtaruInputField(
+                            value = accent,
+                            onValueChange = { next ->
+                                accent = next
+                                customColor = !next.trim().equals(defaultProviderHex, ignoreCase = true)
+                            },
+                            placeholder = defaultProviderHex,
+                            monospace = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (customColor) {
+                            UtaruIconBtn(
+                                onClick = {
+                                    accent = defaultProviderHex
+                                    customColor = false
+                                },
+                                size = 40.dp,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = if (isRu) "Сбросить цвет" else "Reset color",
+                                    tint = p.error,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
-                        UtaruInputField(value = accent, onValueChange = { accent = it }, placeholder = "#3b82f6", monospace = true)
+                    }
+                }
+
+                if (editing != null && (onLogout != null || onDelete != null)) {
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onLogout != null) {
+                            UtaruActionButton(
+                                enabled = !saving,
+                                onClick = onLogout,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(t(1241), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (onDelete != null) {
+                            UtaruActionButton(
+                                enabled = !saving,
+                                danger = true,
+                                onClick = onDelete,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(t(78), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             UtaruActionButton(
-                enabled = !saving && label.isNotBlank() && (useDefaultColor || IniThemeEngine.hexRegex.matches(accent.trim())),
+                enabled = !saving && label.isNotBlank() && (!customColor || IniThemeEngine.hexRegex.matches(accent.trim())),
                 accent = true,
                 onClick = {
                     saving = true
                     scope.launch {
+                        val normalizedAccent = accent.trim().lowercase()
+                        val accentValue: Any = if (!customColor || normalizedAccent.equals(defaultProviderHex, ignoreCase = true)) {
+                            JSONObject.NULL
+                        } else {
+                            normalizedAccent
+                        }
                         val body = JSONObject()
                             .put("label", label.trim())
                             .put("avatar", avatar ?: JSONObject.NULL)
-                            .put("accent", if (useDefaultColor) JSONObject.NULL else accent.trim().lowercase())
+                            .put("accent", accentValue)
                         val res = if (editing == null) {
                             body.put("provider", provider)
                             repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
@@ -233,6 +329,129 @@ fun AccountEditorDialog(
             onDismiss = { showEmojiPicker = false },
         )
     }
+
+    if (showColorPicker) {
+        AccountColorPickerDialog(
+            initialHex = accent,
+            isRu = isRu,
+            t = t,
+            onPick = { pickedHex ->
+                accent = pickedHex
+                customColor = !pickedHex.equals(defaultProviderHex, ignoreCase = true)
+                showColorPicker = false
+            },
+            onDismiss = { showColorPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun AccountColorPickerDialog(
+    initialHex: String,
+    isRu: Boolean,
+    t: io.github.yrmuq.utaru.mobile.data.I18n,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val startColor = IniThemeEngine.parseHex(initialHex)
+    val startHsv = remember(initialHex) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.RGBToHSV(
+            (startColor.red * 255).toInt(),
+            (startColor.green * 255).toInt(),
+            (startColor.blue * 255).toInt(),
+            hsv,
+        )
+        hsv
+    }
+    var hue by remember(initialHex) { mutableFloatStateOf(startHsv[0]) }
+    var sat by remember(initialHex) { mutableFloatStateOf(startHsv[1]) }
+    var value by remember(initialHex) { mutableFloatStateOf(startHsv[2]) }
+    var hexDraft by remember(initialHex) {
+        val argb = android.graphics.Color.HSVToColor(startHsv)
+        mutableStateOf(String.format("#%06x", 0xFFFFFF and argb))
+    }
+
+    fun syncFromHsv() {
+        val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+        hexDraft = String.format("#%06x", 0xFFFFFF and argb)
+    }
+
+    val liveColor = IniThemeEngine.parseHex(hexDraft)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.windows,
+        titleContentColor = winInk.fg,
+        textContentColor = winInk.fg,
+        title = { Text(if (isRu) "Выбор цвета" else "Pick color", style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(liveColor)
+                        .border(1.dp, p.border, RoundedCornerShape(8.dp)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (isRu) "Оттенок" else "Hue", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Slider(
+                        value = hue,
+                        onValueChange = { hue = it; syncFromHsv() },
+                        valueRange = 0f..360f,
+                    )
+                    Text(if (isRu) "Насыщенность" else "Saturation", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Slider(
+                        value = sat,
+                        onValueChange = { sat = it; syncFromHsv() },
+                        valueRange = 0f..1f,
+                    )
+                    Text(if (isRu) "Яркость" else "Brightness", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it; syncFromHsv() },
+                        valueRange = 0f..1f,
+                    )
+                }
+                UtaruInputField(
+                    value = hexDraft,
+                    onValueChange = { raw ->
+                        hexDraft = raw
+                        val trimmed = raw.trim()
+                        if (IniThemeEngine.hexRegex.matches(trimmed)) {
+                            val parsed = IniThemeEngine.parseHex(trimmed)
+                            val hsv = FloatArray(3)
+                            android.graphics.Color.RGBToHSV(
+                                (parsed.red * 255).toInt(),
+                                (parsed.green * 255).toInt(),
+                                (parsed.blue * 255).toInt(),
+                                hsv,
+                            )
+                            hue = hsv[0]
+                            sat = hsv[1]
+                            value = hsv[2]
+                        }
+                    },
+                    placeholder = "#3b82f6",
+                    monospace = true,
+                )
+            }
+        },
+        confirmButton = {
+            UtaruActionButton(
+                enabled = IniThemeEngine.hexRegex.matches(hexDraft.trim()),
+                accent = true,
+                onClick = { onPick(hexDraft.trim().lowercase()) },
+            ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+        },
+        dismissButton = {
+            UtaruActionButton(onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+        },
+    )
 }
 
 @Composable

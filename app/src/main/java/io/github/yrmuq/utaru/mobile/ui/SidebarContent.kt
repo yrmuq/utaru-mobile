@@ -100,11 +100,10 @@ fun SidebarContent(
     onOpenSplitChat: (profileId: String, projectName: String, chatId: String?) -> Unit,
     onRestartChat: (profileId: String, projectName: String, chatId: String) -> Unit,
     onOpenBot: (botId: String) -> Unit,
+    onCreateBot: () -> Unit = {},
     onSelectGithubRepo: (String?) -> Unit,
     onOpenSettings: (initialTab: String) -> Unit,
     onOpenAccountLogin: (ProfileItem) -> Unit,
-    onOpenAccountStorage: (ProfileItem) -> Unit,
-    onOpenOrchestrator: (ProfileItem) -> Unit,
     onOpenRecovery: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -188,6 +187,7 @@ fun SidebarContent(
             repo.store.collapsedLists.forEach { put(it, true) }
         }
     }
+    var botsCollapsed by remember { mutableStateOf(repo.store.botsCollapsed) }
     val expandedProjects = remember {
         mutableStateMapOf<String, Boolean>().apply {
             repo.store.expandedProjects.forEach { put(it, true) }
@@ -340,8 +340,13 @@ fun SidebarContent(
                         SidebarBotsBlock(
                             bots = state.state.bots,
                             layout = state.botLayout,
-                            selectedBotId = selectedBotId,
+                            collapsed = botsCollapsed && query.isEmpty(),
+                            onToggleCollapse = {
+                                botsCollapsed = !botsCollapsed
+                                repo.store.botsCollapsed = botsCollapsed
+                            },
                             onOpenBot = onOpenBot,
+                            onCreateBot = onCreateBot,
                             t = t,
                         )
                     }
@@ -368,8 +373,10 @@ fun SidebarContent(
                                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
                                     )
-                                    drawLine(outlineColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
-                                    drawLine(outlineColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+                                    if (state.showAccountSideAccent) {
+                                        drawLine(outlineColor, Offset(sideW / 2f, 4.dp.toPx()), Offset(sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+                                        drawLine(outlineColor, Offset(size.width - sideW / 2f, 4.dp.toPx()), Offset(size.width - sideW / 2f, size.height - 4.dp.toPx()), strokeWidth = sideW)
+                                    }
                                 }
                                 .padding(vertical = 3.dp),
                         ) {
@@ -414,23 +421,9 @@ fun SidebarContent(
                                         modifier = Modifier.background(p.submenu),
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                            onClick = { showAccMenu = false; newProjectName = ""; newProjectTarget = profile.id to null },
-                                        )
-                                        DropdownMenuItem(
                                             text = { Text(t(275), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                             onClick = { showAccMenu = false; accountEditorTarget = false to profile },
                                         )
-                                        if (profile.provider == "antigravity") {
-                                            DropdownMenuItem(
-                                                text = { Text(t(1237), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                                onClick = { showAccMenu = false; onOpenAccountStorage(profile) },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(t(1273), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                                onClick = { showAccMenu = false; onOpenOrchestrator(profile) },
-                                            )
-                                        }
                                         if (idx > 0) {
                                             DropdownMenuItem(
                                                 text = { Text(t(257), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
@@ -460,17 +453,15 @@ fun SidebarContent(
                                                 },
                                             )
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text(if (profile.signedIn) t(1241) else t(37), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                            onClick = {
-                                                showAccMenu = false
-                                                if (profile.signedIn) logoutAccountTarget = profile else onOpenAccountLogin(profile)
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(t(78), style = MaterialTheme.typography.bodySmall, color = p.error) },
-                                            onClick = { showAccMenu = false; deleteAccountTarget = profile },
-                                        )
+                                        if (!profile.signedIn) {
+                                            DropdownMenuItem(
+                                                text = { Text(t(37), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                                onClick = {
+                                                    showAccMenu = false
+                                                    onOpenAccountLogin(profile)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
 
@@ -621,8 +612,11 @@ fun SidebarContent(
                                         )
                                     }
                                 }
-                                UtaruIconBtn(onClick = { newProjectName = ""; newProjectTarget = null to list.id }, size = 24.dp) {
-                                    Icon(Icons.Rounded.Add, t(9), tint = sbInk.muted, modifier = Modifier.size(15.dp))
+                                UtaruIconBtn(
+                                    onClick = { newProjectName = ""; newProjectTarget = null to list.id },
+                                    size = (m.sidebarRowIcon + 14).dp,
+                                ) {
+                                    Icon(Icons.Rounded.Add, t(9), tint = sbInk.muted, modifier = Modifier.size(m.sidebarRowIcon.dp))
                                 }
                             }
                             if (!isCollapsed) {
@@ -734,6 +728,18 @@ fun SidebarContent(
         AccountEditorDialog(
             repo = repo,
             editing = editing,
+            onLogout = if (editing != null && editing.signedIn) {
+                {
+                    accountEditorTarget = null
+                    logoutAccountTarget = editing
+                }
+            } else null,
+            onDelete = if (editing != null) {
+                {
+                    accountEditorTarget = null
+                    deleteAccountTarget = editing
+                }
+            } else null,
             onDismiss = { accountEditorTarget = null },
             onSaved = { accountEditorTarget = null },
         )
@@ -1005,8 +1011,10 @@ fun SidebarContent(
 private fun SidebarBotsBlock(
     bots: List<BotSummary>,
     layout: String,
-    selectedBotId: String?,
+    collapsed: Boolean,
+    onToggleCollapse: () -> Unit,
     onOpenBot: (String) -> Unit,
+    onCreateBot: () -> Unit,
     t: io.github.yrmuq.utaru.mobile.data.I18n,
 ) {
     val p = LocalUtaruColors.current
@@ -1018,75 +1026,126 @@ private fun SidebarBotsBlock(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                .padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(vertical = 3.dp),
         ) {
-            bots.forEach { bot ->
-                val isSelected = bot.id == selectedBotId
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (isSelected) p.selected else Color.Transparent)
-                        .clickable { onOpenBot(bot.id) }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleCollapse)
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    UtaruBotAvatar(bot.avatar, size = (m.sidebarBotAvatar - 14).coerceAtLeast(24).dp)
+                    UtaruTreeCaret(expanded = !collapsed, color = sbInk.muted, size = (m.sidebarRowIcon * 0.55f).dp)
                     Text(
-                        text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
-                        fontSize = m.sidebarBotText.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isSelected) p.selectedInk.fg else sbInk.fg,
+                        text = t(1107),
+                        fontSize = m.sidebarAccountText.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sbInk.fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (bot.paused) Text("Ⅱ", fontSize = 12.sp, color = sbInk.muted)
-                    if (bot.approval) UtaruStatusDot(color = p.warning, size = 9.dp)
-                    else if (bot.unread > 0) UtaruStatusDot(color = sbInk.fg, size = 8.dp)
+                }
+                UtaruIconBtn(
+                    onClick = onCreateBot,
+                    size = (m.sidebarRowIcon + 14).dp,
+                ) {
+                    Icon(Icons.Rounded.Add, t(804), tint = sbInk.muted, modifier = Modifier.size(m.sidebarRowIcon.dp))
+                }
+            }
+            if (!collapsed) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    bots.forEach { bot ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { onOpenBot(bot.id) }
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            UtaruBotAvatar(
+                                bot.avatar,
+                                size = m.sidebarAccountAvatar.dp,
+                                circular = false,
+                            )
+                            Text(
+                                text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
+                                fontSize = m.sidebarBotText.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = sbInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (bot.paused) Text("Ⅱ", fontSize = 12.sp, color = sbInk.muted)
+                            if (bot.approval) UtaruStatusDot(color = p.warning, size = 9.dp)
+                            else if (bot.activity == "working") UtaruStatusDot(color = p.success, size = 8.dp)
+                            else if (bot.unread > 0) UtaruStatusDot(color = sbInk.fg, size = 8.dp)
+                        }
+                    }
                 }
             }
         }
     } else {
-        // Borderless transparent portrait avatar strip (.bot-grid)
+        // Compact usage-style bot chips (.bot-grid)
+        val chipBg = p.buttons
+        val chipInk = p.inkFor(chipBg)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 2.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             bots.forEach { bot ->
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(m.sidebarBotAvatar.dp)
-                        .clickable { onOpenBot(bot.id) },
-                    contentAlignment = Alignment.Center,
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(chipBg)
+                        .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                        .clickable { onOpenBot(bot.id) }
+                        .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    UtaruBotAvatar(bot.avatar, size = m.sidebarBotAvatar.dp, circular = false)
+                    UtaruBotAvatar(
+                        bot.avatar,
+                        size = (m.sidebarBotAvatar * 0.54f).coerceIn(22f, 34f).dp,
+                        circular = false,
+                    )
+                    Text(
+                        text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
+                        fontSize = (m.sidebarBotText - 1).coerceAtLeast(12).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = chipInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (bot.paused) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(p.sidebar)
-                                .border(1.dp, p.border, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("Ⅱ", fontSize = 8.sp, color = sbInk.muted)
-                        }
-                    } else if (bot.approval || bot.unread > 0 || bot.activity == "working") {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(if (bot.approval) p.warning else if (bot.activity == "working") p.success else p.link)
-                                .border(1.dp, p.sidebar, CircleShape),
-                        )
+                        Text("Ⅱ", fontSize = 11.sp, color = chipInk.muted)
+                    } else if (bot.approval) {
+                        UtaruStatusDot(color = p.warning, size = 8.dp)
+                    } else if (bot.activity == "working") {
+                        UtaruStatusDot(color = p.success, size = 8.dp)
+                    } else if (bot.unread > 0) {
+                        UtaruStatusDot(color = chipInk.fg, size = 7.dp)
                     }
                 }
             }
@@ -1203,24 +1262,36 @@ private fun SidebarProjectBlock(
         }
 
         if (expanded) {
+            val chatHighlightEndPadding = (m.sidebarRowIcon + 26).dp
             Column(
-                modifier = Modifier.fillMaxWidth().padding(start = 30.dp, top = 1.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = chatHighlightEndPadding, top = 1.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 liveSessions.forEach { sess ->
                     val isSelected = state.activeChat?.sessionId == sess.id
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) p.selected else Color.Transparent)
-                            .clickable { onOpenChat(sess.profile, project.name, sess.chat) }
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        UtaruActivityDot(sess.status, activeColor = if (isSelected) p.selectedInk.fg else sbInk.fg, mutedColor = sbInk.muted)
-                        Text(t(32), style = MaterialTheme.typography.bodySmall, color = if (isSelected) p.selectedInk.fg else sbInk.fg)
+                        Box(
+                            modifier = Modifier.width(18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            UtaruActivityDot(sess.status, activeColor = sbInk.fg, mutedColor = sbInk.muted)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isSelected) p.selected else Color.Transparent)
+                                .border(1.dp, if (isSelected) p.border else Color.Transparent, RoundedCornerShape(7.dp))
+                                .clickable { onOpenChat(sess.profile, project.name, sess.chat) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(t(32), style = MaterialTheme.typography.bodySmall, color = if (isSelected) p.selectedInk.fg else sbInk.fg)
+                        }
                     }
                 }
 
@@ -1229,7 +1300,7 @@ private fun SidebarProjectBlock(
                         t(34),
                         style = MaterialTheme.typography.labelSmall,
                         color = sbInk.muted,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(start = 28.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                     )
                 }
 
@@ -1322,57 +1393,66 @@ private fun SidebarChatRow(
     val isForeign = project.profile != null && chat.profile != project.profile
     var showChatMenu by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(7.dp))
-                .background(if (isSelected) p.selected else Color.Transparent)
-                .border(1.dp, if (isSelected) p.border else Color.Transparent, RoundedCornerShape(7.dp))
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = { showChatMenu = true },
-                )
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(18.dp),
+            contentAlignment = Alignment.Center,
         ) {
             if (activity != "idle") {
-                UtaruActivityDot(activity, activeColor = fg, mutedColor = muted)
-            }
-            if (isForeign && ownerProfile != null) {
-                UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = (m.sidebarAccountAvatar - 6).coerceAtLeast(16).dp)
-            }
-            Text(
-                text = chat.title.ifBlank { t(30) },
-                fontSize = m.sidebarChatText.sp,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (isForeign) {
-                Text(t(31), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
+                UtaruActivityDot(activity, activeColor = p.sidebarInk.fg, mutedColor = p.sidebarInk.muted)
             }
         }
-
-        DropdownMenu(
-            expanded = showChatMenu,
-            onDismissRequest = { showChatMenu = false },
-            modifier = Modifier.background(p.submenu),
-        ) {
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = p.submenuInk.fg,
-                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+        Box(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isSelected) p.selected else Color.Transparent)
+                    .border(1.dp, if (isSelected) p.border else Color.Transparent, RoundedCornerShape(7.dp))
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { showChatMenu = true },
                     )
-                },
-                text = {
-                    Text(
-                        if (t.code == "ru") "Перезапустить" else "Restart",
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                if (isForeign && ownerProfile != null) {
+                    UtaruAccountAvatar(ownerProfile.avatar, ownerProfile.provider, baseUrl, size = (m.sidebarAccountAvatar - 6).coerceAtLeast(16).dp)
+                }
+                Text(
+                    text = chat.title.ifBlank { t(30) },
+                    fontSize = m.sidebarChatText.sp,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isForeign) {
+                    Text(t(31), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
+                }
+            }
+
+            DropdownMenu(
+                expanded = showChatMenu,
+                onDismissRequest = { showChatMenu = false },
+                modifier = Modifier.background(p.submenu),
+            ) {
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = p.submenuInk.fg,
+                            modifier = Modifier.size(m.sidebarRowIcon.dp),
+                        )
+                    },
+                    text = {
+                        Text(
+                            if (t.code == "ru") "Перезапустить" else "Restart",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.submenuInk.fg,
                     )
@@ -1453,6 +1533,7 @@ private fun SidebarChatRow(
                 },
                 onClick = { showChatMenu = false; onDelete() },
             )
+        }
         }
     }
 }

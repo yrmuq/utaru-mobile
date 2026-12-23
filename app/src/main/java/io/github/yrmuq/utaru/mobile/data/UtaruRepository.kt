@@ -89,6 +89,7 @@ data class AppUiState(
     val showAllChats: Boolean = false,
     val devMetrics: DevMetrics = DevMetrics.Defaults,
     val devModeUnlocked: Boolean = false,
+    val showAccountSideAccent: Boolean = true,
     val pendingOpenChatSignal: Int = 0,
 )
 
@@ -116,6 +117,7 @@ class UtaruRepository(
             showAllChats = store.showAllChats,
             devMetrics = DevMetrics.fromStorageJson(store.devMetricsJson),
             devModeUnlocked = store.devModeUnlocked,
+            showAccountSideAccent = store.showAccountSideAccent,
             appearance = store.cachedAppearanceJson?.let { raw ->
                 runCatching { JsonParsers.parseAppearance(JSONObject(raw), store.activeServer()?.baseUrl) }.getOrNull()
             } ?: AppearanceSnapshot(),
@@ -271,7 +273,19 @@ class UtaruRepository(
     fun resetDevMetrics() {
         store.devMetricsJson = null
         store.chatFontSize = DevMetrics.Defaults.chatBodyText
-        _ui.update { it.copy(devMetrics = DevMetrics.Defaults, chatFontSize = DevMetrics.Defaults.chatBodyText) }
+        store.showAccountSideAccent = true
+        _ui.update {
+            it.copy(
+                devMetrics = DevMetrics.Defaults,
+                chatFontSize = DevMetrics.Defaults.chatBodyText,
+                showAccountSideAccent = true,
+            )
+        }
+    }
+
+    fun setShowAccountSideAccent(enabled: Boolean) {
+        store.showAccountSideAccent = enabled
+        _ui.update { it.copy(showAccountSideAccent = enabled) }
     }
 
     fun setDevModeUnlocked(unlocked: Boolean) {

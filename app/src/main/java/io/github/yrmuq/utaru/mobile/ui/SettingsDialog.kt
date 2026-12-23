@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
@@ -67,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,11 +107,17 @@ import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.NotificationHelper
+import io.github.yrmuq.utaru.mobile.data.ProfileItem
+import io.github.yrmuq.utaru.mobile.data.ProjectItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -145,6 +154,7 @@ fun SettingsScreen(
         add(SettingsTabEntry("vault", t(574), Icons.Rounded.Key))
         add(SettingsTabEntry("security", t(615), Icons.Rounded.Security))
         add(SettingsTabEntry("notifications", t(616), Icons.Rounded.Notifications))
+        add(SettingsTabEntry("data", if (t.code == "ru") "Данные" else "Data", Icons.Rounded.Storage))
         add(SettingsTabEntry("updates", if (t.code == "ru") "Обновления" else "Updates", Icons.Rounded.SystemUpdate))
         add(SettingsTabEntry("about", if (t.code == "ru") "О приложении" else "About", Icons.Rounded.Info))
         if (state.devModeUnlocked) {
@@ -225,7 +235,7 @@ fun SettingsScreen(
             ) { activeTab ->
                 if (activeTab == null) {
                     // Vertical row-by-row Settings tabs list
-                    val devModCount = state.devMetrics.modifiedCount()
+                    val devModCount = state.devMetrics.modifiedCount() + (if (!state.showAccountSideAccent) 1 else 0)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -307,6 +317,7 @@ fun SettingsScreen(
                                 onOpenSecurityJournal = { onDismiss(); onOpenSecurityJournal() },
                             )
                             "notifications" -> SettingsNotificationsTab(repo = repo)
+                            "data" -> SettingsDataTab(state = state, repo = repo)
                             "updates" -> SettingsUpdatesTab(state = state, repo = repo)
                             "about" -> SettingsAboutTab(
                                 repo = repo,
@@ -321,6 +332,707 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+// ==================== DATA TAB ====================
+
+private data class DataChatRow(
+    val profileId: String,
+    val id: String,
+    val title: String,
+    val sizeText: String,
+    val sizeBytes: Long,
+    val modified: String,
+    val archived: Boolean,
+    val projectName: String?,
+    val inProjectChats: Boolean,
+)
+
+private data class DataProjectEntry(
+    val key: String,
+    val name: String,
+    val project: ProjectItem?,
+    val profile: ProfileItem?,
+    val chats: List<DataChatRow>,
+    val totalBytes: Long,
+    val isOther: Boolean = false,
+)
+
+private fun formatDataBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / kb)
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / mb)
+        else -> String.format(Locale.US, "%.2f GB", bytes / gb)
+    }
+}
+
+@Composable
+private fun SettingsDataTab(state: AppUiState, repo: UtaruRepository) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val scope = rememberCoroutineScope()
+    val isRu = t.code == "ru"
+    val baseUrl = repo.currentBaseUrl()
+    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    var loading by remember { mutableStateOf(false) }
+    var storageByProfile by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var selectedProjectKey by remember { mutableStateOf<String?>(null) }
+    var deleteChatTarget by remember { mutableStateOf<DataChatRow?>(null) }
+    var busyAction by remember { mutableStateOf(false) }
+
+    // Antigravity clean filter state
+    var olderThan by remember { mutableStateOf("30d") }
+    var minSize by remember { mutableStateOf("") }
+    var keepRecent by remember { mutableStateOf("20") }
+    var previewNote by remember { mutableStateOf<String?>(null) }
+
+    fun reload() {
+        if (loading) return
+        scope.launch {
+            loading = true
+            try {
+                val signedIn = state.state.profiles.filter { it.signedIn }
+                val fetched = coroutineScope {
+                    signedIn.map { prof ->
+                        async {
+                            val res = repo.runAuthed { b, tok ->
+                                repo.api.post(
+                                    b,
+                                    "profiles/conversations",
+                                    tok,
+                                    JSONObject().put("profile", prof.id).put("action", "list"),
+                                )
+                            }
+                            prof.id to res
+                        }
+                    }.awaitAll()
+                }
+                val map = mutableMapOf<String, JSONObject>()
+                fetched.forEach { (id, obj) -> if (obj != null) map[id] = obj }
+                storageByProfile = map
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    LaunchedEffect(state.state.profiles.map { "${it.id}:${it.signedIn}" }) {
+        reload()
+    }
+
+    BackHandler(enabled = selectedProjectKey != null) {
+        selectedProjectKey = null
+        previewNote = null
+    }
+
+    val profileById = remember(state.state.profiles) { state.state.profiles.associateBy { it.id } }
+
+    val convIndex = remember(storageByProfile) {
+        val byKey = mutableMapOf<Pair<String, String>, JSONObject>()
+        val allList = mutableListOf<Pair<String, JSONObject>>()
+        storageByProfile.forEach { (profId, obj) ->
+            val arr = (obj.optJSONArray("items") ?: obj.optJSONArray("conversations")).toObjectList()
+            arr.forEach { item ->
+                val id = item.optString("id")
+                if (id.isNotBlank()) {
+                    byKey[profId to id] = item
+                    allList.add(profId to item)
+                }
+            }
+        }
+        byKey to allList
+    }
+    val convByKey = convIndex.first
+    val allStorageItems = convIndex.second
+
+    val entries = remember(state.state.projects, state.state.profiles, convByKey, allStorageItems) {
+        val matched = mutableSetOf<Pair<String, String>>()
+        val projectEntries = state.state.projects.map { proj ->
+            val assignedProfile = proj.profile?.let { profileById[it] }
+            val rows = mutableListOf<DataChatRow>()
+            val seenIds = mutableSetOf<Pair<String, String>>()
+
+            proj.chats.forEach { ch ->
+                val key = ch.profile to ch.id
+                seenIds.add(key)
+                val storageObj = convByKey[key]
+                if (storageObj != null) matched.add(key)
+                val bytes = storageObj?.optLong("sizeBytes", 0L) ?: 0L
+                val sizeText = storageObj?.optString("size").orEmpty().ifBlank {
+                    if (bytes > 0L) formatDataBytes(bytes) else ""
+                }
+                val modified = storageObj?.optString("modified").orEmpty().ifBlank {
+                    if (ch.updated > 0L) dateFmt.format(Date(ch.updated)) else ""
+                }
+                val title = ch.title.ifBlank { storageObj?.optString("title").orEmpty().ifBlank { ch.id } }
+                rows.add(
+                    DataChatRow(
+                        profileId = ch.profile,
+                        id = ch.id,
+                        title = title,
+                        sizeText = sizeText,
+                        sizeBytes = bytes,
+                        modified = modified,
+                        archived = ch.archived,
+                        projectName = proj.name,
+                        inProjectChats = true,
+                    ),
+                )
+            }
+
+            // Include storage items tagged with this project name (e.g. archived Codex rollout files)
+            allStorageItems.forEach { (profId, item) ->
+                val id = item.optString("id")
+                val itemProj = item.optString("project")
+                val key = profId to id
+                if (itemProj == proj.name && key !in seenIds) {
+                    matched.add(key)
+                    seenIds.add(key)
+                    val bytes = item.optLong("sizeBytes", 0L)
+                    rows.add(
+                        DataChatRow(
+                            profileId = profId,
+                            id = id,
+                            title = item.optString("title").ifBlank { id },
+                            sizeText = item.optString("size").ifBlank { if (bytes > 0L) formatDataBytes(bytes) else "" },
+                            sizeBytes = bytes,
+                            modified = item.optString("modified"),
+                            archived = item.optString("status") == "archived",
+                            projectName = proj.name,
+                            inProjectChats = false,
+                        ),
+                    )
+                }
+            }
+
+            rows.sortWith(compareByDescending<DataChatRow> { it.sizeBytes }.thenBy { it.title.lowercase() })
+            DataProjectEntry(
+                key = "proj:${proj.name}",
+                name = proj.name,
+                project = proj,
+                profile = assignedProfile,
+                chats = rows,
+                totalBytes = rows.sumOf { it.sizeBytes },
+            )
+        }.sortedWith(compareByDescending<DataProjectEntry> { it.totalBytes }.thenBy { it.name.lowercase() })
+
+        val orphanRows = allStorageItems.mapNotNull { (profId, item) ->
+            val id = item.optString("id")
+            val key = profId to id
+            if (key in matched) null
+            else {
+                val bytes = item.optLong("sizeBytes", 0L)
+                DataChatRow(
+                    profileId = profId,
+                    id = id,
+                    title = item.optString("title").ifBlank { id },
+                    sizeText = item.optString("size").ifBlank { if (bytes > 0L) formatDataBytes(bytes) else "" },
+                    sizeBytes = bytes,
+                    modified = item.optString("modified"),
+                    archived = item.optString("status") == "archived",
+                    projectName = null,
+                    inProjectChats = false,
+                )
+            }
+        }.sortedWith(compareByDescending<DataChatRow> { it.sizeBytes }.thenBy { it.title.lowercase() })
+
+        if (orphanRows.isNotEmpty()) {
+            projectEntries + DataProjectEntry(
+                key = "__other__",
+                name = if (isRu) "Прочие чаты" else "Other chats",
+                project = null,
+                profile = null,
+                chats = orphanRows,
+                totalBytes = orphanRows.sumOf { it.sizeBytes },
+                isOther = true,
+            )
+        } else {
+            projectEntries
+        }
+    }
+
+    val selectedEntry = selectedProjectKey?.let { key -> entries.firstOrNull { it.key == key } }
+
+    if (selectedEntry == null) {
+        // ---- PROJECTS OVERVIEW LIST ----
+        val totalStorageBytes = remember(storageByProfile) {
+            storageByProfile.values.sumOf { it.optLong("totalBytes", 0L) }
+        }
+        val totalChatsCount = remember(entries) { entries.sumOf { it.chats.size } }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (totalStorageBytes > 0L) {
+                        t(1245, "size" to formatDataBytes(totalStorageBytes))
+                    } else if (loading) {
+                        if (isRu) "Подсчёт размера…" else "Calculating size…"
+                    } else {
+                        t(1245, "size" to "0 B")
+                    },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = winInk.fg,
+                )
+                Text(
+                    text = if (isRu) {
+                        "Проектов: ${state.state.projects.size} · Чатов: $totalChatsCount"
+                    } else {
+                        "Projects: ${state.state.projects.size} · Chats: $totalChatsCount"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = winInk.muted,
+                )
+            }
+            UtaruActionButton(
+                enabled = !loading,
+                onClick = {
+                    scope.launch { repo.refreshState() }
+                    reload()
+                },
+                padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+            ) {
+                Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                Text(if (isRu) "Обновить" else "Refresh", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        if (loading && storageByProfile.isEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                color = p.link,
+                trackColor = p.buttons,
+            )
+        }
+
+        SettingsFieldset(if (isRu) "Проекты" else "Projects") {
+            if (entries.isEmpty()) {
+                Text(
+                    text = if (isRu) "Проектов пока нет" else "No projects yet",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = winInk.muted,
+                )
+            } else {
+                entries.forEachIndexed { idx, entry ->
+                    if (idx > 0) UtaruDivider(alpha = 0.5f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                selectedProjectKey = entry.key
+                                previewNote = null
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (entry.profile != null) {
+                            UtaruAccountAvatar(entry.profile.avatar, entry.profile.provider, baseUrl, size = 28.dp)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(p.buttons),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Storage, null, tint = p.buttonsInk.muted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = winInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = buildList {
+                                entry.profile?.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                add(if (isRu) "Чатов: ${entry.chats.size}" else "Chats: ${entry.chats.size}")
+                            }.joinToString(" · ")
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winInk.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (entry.totalBytes > 0L) formatDataBytes(entry.totalBytes) else "—",
+                            style = UtaruMonoStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                            color = if (entry.totalBytes > 0L) winInk.fg else winInk.muted,
+                        )
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = winInk.muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        // ---- PROJECT DETAIL VIEW ----
+        val projProfile = selectedEntry.profile
+        val accountStorage = projProfile?.let { storageByProfile[it.id] }
+        val archivedCount = selectedEntry.chats.count { it.archived }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            UtaruActionButton(
+                onClick = {
+                    selectedProjectKey = null
+                    previewNote = null
+                },
+                padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, modifier = Modifier.size(16.dp))
+                Text(if (isRu) "Все проекты" else "All projects", style = MaterialTheme.typography.labelMedium)
+            }
+            UtaruIconBtn(
+                onClick = {
+                    scope.launch { repo.refreshState() }
+                    reload()
+                },
+                size = 34.dp,
+            ) {
+                Icon(Icons.Rounded.Refresh, if (isRu) "Обновить" else "Refresh", tint = winInk.fg, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Project summary card
+        SettingsFieldset(selectedEntry.name) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (projProfile != null) {
+                    UtaruAccountAvatar(projProfile.avatar, projProfile.provider, baseUrl, size = 30.dp)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (projProfile != null) {
+                        val provTitle = if (projProfile.provider == "codex") "Codex" else "Antigravity"
+                        Text(
+                            text = "${projProfile.label} ($provTitle)",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = winInk.fg,
+                        )
+                    }
+                    Text(
+                        text = buildList {
+                            add(if (isRu) "Чатов: ${selectedEntry.chats.size}" else "Chats: ${selectedEntry.chats.size}")
+                            if (archivedCount > 0) {
+                                add(if (isRu) "В архиве: $archivedCount" else "Archived: $archivedCount")
+                            }
+                            add(t(1245, "size" to formatDataBytes(selectedEntry.totalBytes)))
+                        }.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = winInk.muted,
+                    )
+                }
+            }
+            val backupSize = accountStorage?.optString("backupSize").orEmpty()
+            val acctTotalSize = accountStorage?.optString("totalSize").orEmpty()
+            if (projProfile != null && (acctTotalSize.isNotBlank() || backupSize.isNotBlank())) {
+                UtaruDivider(alpha = 0.45f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (acctTotalSize.isNotBlank()) {
+                        Text(
+                            text = if (isRu) "Весь аккаунт: $acctTotalSize" else "Account total: $acctTotalSize",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = winInk.muted,
+                        )
+                    }
+                    if (backupSize.isNotBlank()) {
+                        Text(
+                            text = t(1246, "size" to backupSize),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = winInk.muted,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Per-chat breakdown
+        SettingsFieldset(if (isRu) "Чаты (${selectedEntry.chats.size})" else "Chats (${selectedEntry.chats.size})") {
+            if (selectedEntry.chats.isEmpty()) {
+                Text(
+                    text = if (isRu) "В проекте пока нет чатов" else "No chats in this project",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = winInk.muted,
+                )
+            } else {
+                selectedEntry.chats.forEachIndexed { idx, chat ->
+                    if (idx > 0) UtaruDivider(alpha = 0.45f)
+                    val chatProfile = profileById[chat.profileId]
+                    val canDelete = chat.inProjectChats || chatProfile?.provider == "antigravity"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = chat.title,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = winInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val meta = buildList {
+                                if (chat.sizeText.isNotBlank()) add(chat.sizeText)
+                                if (chat.modified.isNotBlank()) add(chat.modified)
+                                if (chat.archived) add(if (isRu) "архив" else "archived")
+                                if (selectedEntry.isOther && chatProfile != null) add(chatProfile.label)
+                            }.joinToString(" · ")
+                            if (meta.isNotBlank()) {
+                                Text(
+                                    text = meta,
+                                    style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                                    color = winInk.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (canDelete) {
+                            UtaruIconBtn(
+                                onClick = { if (!busyAction) deleteChatTarget = chat },
+                                size = 30.dp,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = t(29),
+                                    tint = p.error,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Antigravity storage maintenance actions (for this project's Antigravity account)
+        if (projProfile != null && projProfile.provider == "antigravity") {
+            SettingsFieldset("${t(1237)} · ${projProfile.label}") {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    UtaruActionButton(
+                        enabled = !busyAction,
+                        onClick = {
+                            busyAction = true
+                            scope.launch {
+                                try {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "profiles/conversations",
+                                            tok,
+                                            JSONObject().put("profile", projProfile.id).put("action", "compact"),
+                                        )
+                                    }
+                                    reload()
+                                } finally {
+                                    busyAction = false
+                                }
+                            }
+                        },
+                    ) { Text(t(1238), style = MaterialTheme.typography.labelMedium) }
+                    UtaruActionButton(
+                        enabled = !busyAction,
+                        onClick = {
+                            busyAction = true
+                            scope.launch {
+                                try {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "profiles/conversations",
+                                            tok,
+                                            JSONObject().put("profile", projProfile.id).put("action", "undo"),
+                                        )
+                                    }
+                                    reload()
+                                } finally {
+                                    busyAction = false
+                                }
+                            }
+                        },
+                    ) { Text(t(1239), style = MaterialTheme.typography.labelMedium) }
+                    UtaruActionButton(
+                        danger = true,
+                        enabled = !busyAction,
+                        onClick = {
+                            busyAction = true
+                            scope.launch {
+                                try {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "profiles/conversations",
+                                            tok,
+                                            JSONObject().put("profile", projProfile.id).put("action", "delete-backups"),
+                                        )
+                                    }
+                                    reload()
+                                } finally {
+                                    busyAction = false
+                                }
+                            }
+                        },
+                    ) { Text(t(1240), style = MaterialTheme.typography.labelMedium) }
+                }
+
+                UtaruPanelCard(backgroundColor = p.buttons, cornerRadius = 8.dp, contentPadding = PaddingValues(10.dp)) {
+                    Text(t(1292), style = MaterialTheme.typography.labelMedium, color = p.buttonsInk.fg)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        UtaruInputField(value = olderThan, onValueChange = { olderThan = it }, placeholder = t(1294), modifier = Modifier.weight(1f))
+                        UtaruInputField(value = minSize, onValueChange = { minSize = it }, placeholder = t(1295), modifier = Modifier.weight(1f))
+                        UtaruInputField(value = keepRecent, onValueChange = { keepRecent = it.filter(Char::isDigit) }, placeholder = t(1296), modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        UtaruActionButton(
+                            enabled = !busyAction && (olderThan.isNotBlank() || minSize.isNotBlank()),
+                            onClick = {
+                                busyAction = true
+                                scope.launch {
+                                    try {
+                                        val body = JSONObject().put("profile", projProfile.id).put("action", "clean-preview")
+                                        if (olderThan.isNotBlank()) body.put("olderThan", olderThan.trim())
+                                        if (minSize.isNotBlank()) body.put("minSize", minSize.trim())
+                                        keepRecent.toIntOrNull()?.let { body.put("keepRecent", it) }
+                                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, body) }
+                                        previewNote = res?.optString("output", res.optString("summary", res.toString()))
+                                    } finally {
+                                        busyAction = false
+                                    }
+                                }
+                            },
+                        ) { Text(t(1293), style = MaterialTheme.typography.labelMedium) }
+                        UtaruActionButton(
+                            danger = true,
+                            enabled = !busyAction && (olderThan.isNotBlank() || minSize.isNotBlank()),
+                            onClick = {
+                                busyAction = true
+                                scope.launch {
+                                    try {
+                                        val body = JSONObject().put("profile", projProfile.id).put("action", "clean")
+                                        if (olderThan.isNotBlank()) body.put("olderThan", olderThan.trim())
+                                        if (minSize.isNotBlank()) body.put("minSize", minSize.trim())
+                                        keepRecent.toIntOrNull()?.let { body.put("keepRecent", it) }
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, body) }
+                                        previewNote = null
+                                        repo.refreshState()
+                                        reload()
+                                    } finally {
+                                        busyAction = false
+                                    }
+                                }
+                            },
+                        ) { Text(t(1292), style = MaterialTheme.typography.labelMedium) }
+                    }
+                    if (!previewNote.isNullOrBlank()) {
+                        Text(previewNote.orEmpty(), style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.buttonsInk.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    deleteChatTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteChatTarget = null },
+            containerColor = p.windows,
+            titleContentColor = winInk.fg,
+            textContentColor = winInk.fg,
+            title = { Text(t(29), style = MaterialTheme.typography.titleSmall) },
+            text = {
+                Text(
+                    text = if (isRu) "Удалить чат «${target.title}»?" else "Delete chat \"${target.title}\"?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = winInk.muted,
+                )
+            },
+            confirmButton = {
+                UtaruActionButton(
+                    danger = true,
+                    onClick = {
+                        val toDelete = target
+                        deleteChatTarget = null
+                        busyAction = true
+                        scope.launch {
+                            try {
+                                val prof = profileById[toDelete.profileId]
+                                if (toDelete.inProjectChats && toDelete.projectName != null) {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "chats/delete",
+                                            tok,
+                                            JSONObject()
+                                                .put("profile", toDelete.profileId)
+                                                .put("project", toDelete.projectName)
+                                                .put("id", toDelete.id)
+                                                .put("confirm", true),
+                                        )
+                                    }
+                                }
+                                if (prof?.provider == "antigravity" && convByKey.containsKey(toDelete.profileId to toDelete.id)) {
+                                    repo.runAuthed { b, tok ->
+                                        repo.api.post(
+                                            b,
+                                            "profiles/conversations",
+                                            tok,
+                                            JSONObject()
+                                                .put("profile", toDelete.profileId)
+                                                .put("action", "clean")
+                                                .put("ids", JSONArray().put(toDelete.id)),
+                                        )
+                                    }
+                                }
+                                repo.refreshState()
+                                reload()
+                            } finally {
+                                busyAction = false
+                            }
+                        }
+                    },
+                ) { Text(t(29), style = MaterialTheme.typography.bodySmall) }
+            },
+            dismissButton = {
+                UtaruActionButton(onClick = { deleteChatTarget = null }) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+        )
     }
 }
 
@@ -739,7 +1451,7 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
     val context = LocalContext.current
     val isRu = repo.i18n.code == "ru"
     val metrics = state.devMetrics
-    val modifiedCount = metrics.modifiedCount()
+    val modifiedCount = metrics.modifiedCount() + (if (!state.showAccountSideAccent) 1 else 0)
 
     // Action bar: Export to clipboard + Reset
     Row(
@@ -771,6 +1483,36 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
         ) {
             Text(if (isRu) "Сброс ($modifiedCount)" else "Reset ($modifiedCount)", style = MaterialTheme.typography.bodySmall)
         }
+    }
+
+    val accentChanged = !state.showAccountSideAccent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (accentChanged) p.selected else Color.Transparent)
+            .border(
+                width = if (accentChanged) 1.5.dp else 1.dp,
+                color = if (accentChanged) p.link else p.border.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(8.dp),
+            )
+            .clickable { repo.setShowAccountSideAccent(!state.showAccountSideAccent) }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = if (isRu) "Цветная подсветка аккаунтов по бокам" else "Account side accent bars",
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontWeight = if (accentChanged) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = if (accentChanged) p.selectedInk.fg else winInk.fg,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = state.showAccountSideAccent,
+            onCheckedChange = { repo.setShowAccountSideAccent(it) },
+        )
     }
 
     val grouped = remember {

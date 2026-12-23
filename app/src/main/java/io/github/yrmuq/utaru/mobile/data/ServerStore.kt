@@ -183,4 +183,12 @@ class ServerStore(context: Context) {
     var devModeUnlocked: Boolean
         get() = prefs.getBoolean("dev_mode_unlocked", false)
         set(value) = prefs.edit { putBoolean("dev_mode_unlocked", value) }
+
+    var showAccountSideAccent: Boolean
+        get() = prefs.getBoolean("dev_account_side_accent", true)
+        set(value) = prefs.edit { putBoolean("dev_account_side_accent", value) }
+
+    var botsCollapsed: Boolean
+        get() = prefs.getBoolean("bots_collapsed", false)
+        set(value) = prefs.edit { putBoolean("bots_collapsed", value) }
 }

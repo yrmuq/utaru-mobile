@@ -452,7 +452,7 @@ object IniThemeEngine {
         agentMessage = scheme.surfaceContainerLow,
         approval = scheme.surfaceContainerHigh,
         vaultApproval = scheme.tertiaryContainer,
-        code = scheme.surfaceContainerLowest,
+        code = if (isDark) scheme.surfaceContainerLowest else scheme.surfaceContainerHigh,
         input = scheme.surfaceContainerHigh,
         agentBordered = true,
         backgroundImageUrl = null,

@@ -296,7 +296,7 @@ private fun resolveLinkDestination(raw: String, projectName: String?): String? {
     if (dest.isEmpty()) return null
     val cleaned = dest.removePrefix("sandbox:").removePrefix("file://")
     return when {
-        cleaned.startsWith("/projects/") || cleaned.startsWith("/uploads/") || cleaned.startsWith("/shared/public/") -> cleaned
+        cleaned.startsWith("/projects/") || cleaned.startsWith("/uploads/") || cleaned.startsWith("/api/uploads/") || cleaned.startsWith("/shared/public/") -> cleaned
         dest.startsWith("https://") || dest.startsWith("http://") || dest.startsWith("mailto:") -> dest
         !projectName.isNullOrBlank() && !dest.contains("://") && !dest.startsWith("#") && !dest.startsWith("javascript:", true) -> {
             val rel = dest.removePrefix("./").trimStart('/')

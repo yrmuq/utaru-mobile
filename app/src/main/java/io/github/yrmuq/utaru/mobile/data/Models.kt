@@ -204,9 +204,18 @@ data class ChatFileRef(
     val kind: String = "",
     val mime: String = "",
     val url: String = "",
+    val data: String = "",
     val range: String = "",
     val size: Long? = null,
-)
+) {
+    fun isImageFile(): Boolean {
+        if (kind.equals("image", ignoreCase = true) || mime.startsWith("image/", ignoreCase = true)) return true
+        val probe = name.ifBlank { url }.substringBefore('?').lowercase()
+        return probe.endsWith(".png") || probe.endsWith(".jpg") || probe.endsWith(".jpeg") ||
+            probe.endsWith(".webp") || probe.endsWith(".gif") || probe.endsWith(".bmp") ||
+            probe.endsWith(".heic") || probe.endsWith(".heif") || probe.endsWith(".avif")
+    }
+}
 
 data class ChatMessage(
     val id: String,
@@ -625,13 +634,17 @@ object JsonParsers {
                 when (rawEl) {
                     is JSONObject -> ChatFileRef(
                         name = rawEl.optString("name"),
-                        kind = rawEl.optString("kind", rawEl.optString("type")),
+                        kind = rawEl.optString("kind").ifBlank { rawEl.optString("type") },
                         mime = rawEl.optString("mime"),
-                        url = rawEl.optString("url"),
+                        url = rawEl.optString("url").ifBlank { rawEl.optString("path") },
+                        data = rawEl.optString("data"),
                         range = rawEl.optString("range"),
                         size = if (rawEl.has("size") && !rawEl.isNull("size")) rawEl.optLong("size") else null,
                     )
-                    is String -> ChatFileRef(name = rawEl)
+                    is String -> ChatFileRef(
+                        name = rawEl.substringAfterLast('/'),
+                        url = if (rawEl.startsWith("/") || rawEl.startsWith("https://")) rawEl else "",
+                    )
                     else -> null
                 }
             }.filterNotNull()

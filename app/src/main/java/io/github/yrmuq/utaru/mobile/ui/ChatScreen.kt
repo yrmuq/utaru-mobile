@@ -27,9 +27,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,6 +121,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -424,12 +431,68 @@ internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldV
     return incoming.copy(text = nextText, selection = TextRange(nextCursor))
 }
 
+private data class GalleryItem(
+    val model: Any,
+    val downloadUrl: String? = null,
+    val label: String = "",
+)
+
+private val MD_IMAGE_REGEX = Regex("!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)")
+
+private fun resolveAttachmentImageUrl(f: ChatFileRef, baseUrl: String, projectName: String): String = when {
+    f.url.startsWith("https://") || f.url.startsWith("data:image/") -> f.url
+    f.url.startsWith("/") && baseUrl.isNotBlank() -> UtaruUrls.fileUrl(baseUrl, f.url).orEmpty()
+    f.name.isNotBlank() && baseUrl.isNotBlank() && f.isImageFile() -> UtaruUrls.uploadThumbnailUrl(baseUrl, projectName, f.name)
+    else -> ""
+}
+
+private fun resolveMarkdownImageUrl(dest: String, baseUrl: String, projectName: String): String? {
+    val d = dest.trim()
+    if (d.startsWith("https://") || d.startsWith("data:image/")) return d
+    if (baseUrl.isBlank()) return null
+    val cleaned = d.removePrefix("sandbox:").removePrefix("file://")
+    val local = when {
+        cleaned.startsWith("/projects/") || cleaned.startsWith("/uploads/") || cleaned.startsWith("/api/uploads/") || cleaned.startsWith("/shared/public/") -> cleaned
+        !d.contains("://") && !d.startsWith("#") && !d.startsWith("javascript:", true) && projectName.isNotBlank() -> {
+            val rel = d.removePrefix("./").trimStart('/')
+            if (rel.isNotEmpty() && !rel.contains("..")) "/projects/$projectName/$rel" else null
+        }
+        else -> null
+    }
+    return local?.let { UtaruUrls.fileUrl(baseUrl, it) }
+}
+
+private fun collectMessageGalleryItems(item: ChatMessage, baseUrl: String, projectName: String): List<GalleryItem> {
+    val result = mutableListOf<GalleryItem>()
+    val seenUrls = HashSet<String>()
+    MD_IMAGE_REGEX.findAll(item.text).forEach { m ->
+        val alt = m.groupValues[1]
+        val dest = m.groupValues[2]
+        val resolved = resolveMarkdownImageUrl(dest, baseUrl, projectName)
+        if (!resolved.isNullOrBlank() && seenUrls.add(resolved)) {
+            result.add(GalleryItem(model = resolved, downloadUrl = resolved.takeIf { it.startsWith("https://") }, label = alt))
+        }
+    }
+    item.files.forEach { f ->
+        if (!f.isImageFile()) return@forEach
+        val url = resolveAttachmentImageUrl(f, baseUrl, projectName)
+        val bytes = f.data.takeIf { it.isNotBlank() }?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+        val model: Any? = bytes ?: url.takeIf { it.isNotBlank() }
+        if (model != null) {
+            val dedupKey = url.ifBlank { "inline:${f.name}:${f.data.take(32)}" }
+            if (seenUrls.add(dedupKey)) {
+                result.add(GalleryItem(model = model, downloadUrl = url.takeIf { it.startsWith("https://") }, label = f.name))
+            }
+        }
+    }
+    return result
+}
+
 @Composable
 fun ChatScreen(
     state: AppUiState,
     repo: UtaruRepository,
     onOpenDiff: (String) -> Unit,
-    onOpenOrchestrator: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
@@ -482,7 +545,7 @@ fun ChatScreen(
     var interruptConfirmQueue by remember { mutableStateOf<QueueItem?>(null) }
     var rangeEditIdx by remember { mutableStateOf<Int?>(null) }
     var rangeEditText by remember { mutableStateOf("") }
-    var galleryImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    var galleryImages by remember { mutableStateOf<Pair<List<GalleryItem>, Int>?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     var recording by remember { mutableStateOf(false) }
@@ -811,6 +874,8 @@ fun ChatScreen(
         draft = TextFieldValue("")
         savedCursorSelection = null
         pendingCursorRestore = false
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
         attachments.clear()
         selectedSkills.clear()
         followBottom = true
@@ -886,7 +951,15 @@ fun ChatScreen(
                                         t = t,
                                         onLinkClick = { d, l -> openChatLink(d, l, false) },
                                         onSaveFile = { d, l -> openChatLink(d, l, true) },
-                                        onImageClick = { url -> galleryImages = listOf(url) to 0 },
+                                        onImageClick = { url ->
+                                            val all = collectMessageGalleryItems(entry.item, baseUrl.orEmpty(), active.projectName)
+                                            val idx = all.indexOfFirst { it.downloadUrl == url || it.model == url || (url.startsWith("inline:") && it.label == url.removePrefix("inline:")) }
+                                            if (all.isNotEmpty() && idx >= 0) {
+                                                galleryImages = all to idx
+                                            } else {
+                                                galleryImages = listOf(GalleryItem(model = url, downloadUrl = url.takeIf { it.startsWith("https://") })) to 0
+                                            }
+                                        },
                                         onEdit = { editMessageTarget = entry.item; editMessageText = entry.item.text },
                                         onFork = { scope.launch { repo.chatCommand("fork", JSONObject().put("itemId", entry.item.id)) } },
                                     )
@@ -911,7 +984,15 @@ fun ChatScreen(
                                         t = t,
                                         onLinkClick = { d, l -> openChatLink(d, l, false) },
                                         onSaveFile = { d, l -> openChatLink(d, l, true) },
-                                        onImageClick = { url -> galleryImages = listOf(url) to 0 },
+                                        onImageClick = { url ->
+                                            val all = entry.items.flatMap { collectMessageGalleryItems(it, baseUrl.orEmpty(), active.projectName) }
+                                            val idx = all.indexOfFirst { it.downloadUrl == url || it.model == url || (url.startsWith("inline:") && it.label == url.removePrefix("inline:")) }
+                                            if (all.isNotEmpty() && idx >= 0) {
+                                                galleryImages = all to idx
+                                            } else {
+                                                galleryImages = listOf(GalleryItem(model = url, downloadUrl = url.takeIf { it.startsWith("https://") })) to 0
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -1253,33 +1334,77 @@ fun ChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 attachments.forEachIndexed { idx, att ->
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(p.buttons)
-                                            .border(1.dp, p.border, RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(att.name, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-                                        if (att.kind in setOf("pdf", "audio", "video", "file")) {
-                                            Text(
-                                                text = att.range?.takeIf { it.isNotBlank() } ?: t(1312),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                                color = p.link,
-                                                modifier = Modifier.clickable {
-                                                    rangeEditIdx = idx
-                                                    rangeEditText = att.range.orEmpty()
+                                    val isImg = att.kind == "image" && !att.dataBase64.isNullOrBlank()
+                                    val imgBytes = remember(att.dataBase64) {
+                                        if (isImg) runCatching { Base64.decode(att.dataBase64, Base64.DEFAULT) }.getOrNull() else null
+                                    }
+                                    if (isImg && imgBytes != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    val draftImgs = attachments.mapNotNull { a ->
+                                                        if (a.kind == "image" && !a.dataBase64.isNullOrBlank()) {
+                                                            val b = runCatching { Base64.decode(a.dataBase64, Base64.DEFAULT) }.getOrNull()
+                                                            if (b != null) a to GalleryItem(model = b, downloadUrl = null, label = a.name) else null
+                                                        } else null
+                                                    }
+                                                    val start = draftImgs.indexOfFirst { it.first === att }.coerceAtLeast(0)
+                                                    if (draftImgs.isNotEmpty()) {
+                                                        galleryImages = draftImgs.map { it.second } to start
+                                                    }
                                                 },
+                                        ) {
+                                            AsyncImage(
+                                                model = imgBytes,
+                                                contentDescription = att.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(3.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.65f))
+                                                    .clickable { attachments.removeAt(idx) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(Icons.Rounded.Close, t(27), tint = Color.White, modifier = Modifier.size(12.dp))
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.buttons)
+                                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(att.name, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = p.buttonsInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+                                            if (att.kind in setOf("pdf", "audio", "video", "file")) {
+                                                Text(
+                                                    text = att.range?.takeIf { it.isNotBlank() } ?: t(1312),
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                                    color = p.link,
+                                                    modifier = Modifier.clickable {
+                                                        rangeEditIdx = idx
+                                                        rangeEditText = att.range.orEmpty()
+                                                    },
+                                                )
+                                            }
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                t(27),
+                                                tint = p.error,
+                                                modifier = Modifier.size(16.dp).clickable { attachments.removeAt(idx) },
                                             )
                                         }
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            t(27),
-                                            tint = p.error,
-                                            modifier = Modifier.size(16.dp).clickable { attachments.removeAt(idx) },
-                                        )
                                     }
                                 }
                                 selectedSkills.forEachIndexed { idx, skillPath ->
@@ -1583,14 +1708,6 @@ fun ChatScreen(
                                                         onClick = { modelSubmenu = "summary" },
                                                     )
                                                 }
-                                                if (profileObj?.provider == "antigravity" && !active.isDemo) {
-                                                    UtaruDivider()
-                                                    AnchoredPopupRow(
-                                                        label = t(1273),
-                                                        textColor = p.link,
-                                                        onClick = { showModelMenu = false; onOpenOrchestrator(profileObj.id) },
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -1819,9 +1936,9 @@ fun ChatScreen(
     }
 
     // Zoomable Image Gallery Dialog
-    galleryImages?.let { (urls, startIdx) ->
+    galleryImages?.let { (items, startIdx) ->
         ZoomableGalleryDialog(
-            urls = urls,
+            items = items,
             startIndex = startIdx,
             t = t,
             onDownload = { url ->
@@ -1970,13 +2087,11 @@ private fun WorkGroupCard(
                 UtaruActivityDot("working", activeColor = p.bgInk.fg, mutedColor = p.bgInk.muted)
             }
             Text(
-                text = if (group.cooked) {
-                    if (group.problem) t(380) else t(379)
-                } else phaseLabel.ifBlank { t(378) },
+                text = if (group.cooked) t(379) else phaseLabel.ifBlank { t(378) },
                 style = chatTypo.workTitle,
                 color = p.bgInk.muted,
                 modifier = Modifier.weight(1f),
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!group.cooked && phaseSec != null && phaseSec > 0) {
@@ -2349,22 +2464,21 @@ private fun AttachmentStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         item.files.forEach { f ->
-            val resolvedUrl = when {
-                f.url.startsWith("https://") || f.url.startsWith("data:image/") -> f.url
-                f.url.startsWith("/") && baseUrl.isNotBlank() -> UtaruUrls.fileUrl(baseUrl, f.url) ?: ""
-                f.name.isNotBlank() && baseUrl.isNotBlank() && f.kind == "image" -> UtaruUrls.uploadThumbnailUrl(baseUrl, projectName, f.name)
-                else -> ""
+            val resolvedUrl = resolveAttachmentImageUrl(f, baseUrl, projectName)
+            val inlineBytes = remember(f.data) {
+                if (f.data.isNotBlank() && f.isImageFile()) runCatching { Base64.decode(f.data, Base64.DEFAULT) }.getOrNull() else null
             }
-            if (f.kind == "image" && resolvedUrl.isNotBlank()) {
+            val imgModel: Any? = inlineBytes ?: resolvedUrl.takeIf { it.isNotBlank() }
+            if (f.isImageFile() && imgModel != null) {
                 AsyncImage(
-                    model = resolvedUrl,
+                    model = imgModel,
                     contentDescription = f.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(110.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                        .clickable { onImageClick(resolvedUrl) },
+                        .clickable { onImageClick(resolvedUrl.ifBlank { "inline:${f.name}" }) },
                 )
             } else {
                 Row(
@@ -2783,45 +2897,106 @@ private fun ScheduleDialog(
 
 @Composable
 private fun ZoomableGalleryDialog(
-    urls: List<String>,
+    items: List<GalleryItem>,
     startIndex: Int,
     t: I18n,
     onDownload: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val p = LocalUtaruColors.current
-    var idx by remember { mutableIntStateOf(startIndex.coerceIn(0, (urls.size - 1).coerceAtLeast(0))) }
-    var scale by remember(idx) { mutableFloatStateOf(1f) }
-    var offset by remember(idx) { mutableStateOf(Offset.Zero) }
+    if (items.isEmpty()) return
+    val initial = startIndex.coerceIn(0, items.lastIndex)
+    val pagerState = rememberPagerState(initialPage = initial, pageCount = { items.size })
+    var currentScale by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        currentScale = 1f
+    }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f))) {
-            val currentUrl = urls.getOrNull(idx).orEmpty()
-            AsyncImage(
-                model = currentUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(idx) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            offset = if (scale > 1f) offset + pan else Offset.Zero
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = currentScale <= 1.02f,
+                modifier = Modifier.fillMaxSize(),
+            ) { pageIdx ->
+                val item = items[pageIdx]
+                var scale by remember(pageIdx, pagerState.currentPage) { mutableFloatStateOf(1f) }
+                var offset by remember(pageIdx, pagerState.currentPage) { mutableStateOf(Offset.Zero) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(pageIdx) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.02f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                    if (pageIdx == pagerState.currentPage) currentScale = scale
+                                },
+                            )
                         }
-                    }
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-            )
+                        .pointerInput(pageIdx) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    if (pressedCount >= 2 || scale > 1.02f) {
+                                        val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                        scale = nextScale
+                                        offset = if (nextScale > 1.02f) offset + panChange else Offset.Zero
+                                        if (pageIdx == pagerState.currentPage) currentScale = nextScale
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = item.model,
+                        contentDescription = item.label.ifBlank { null },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
+                    )
+                }
+            }
+
+            if (items.size > 1) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${items.size}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+
+            val currentDownloadUrl = items.getOrNull(pagerState.currentPage)?.downloadUrl
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                UtaruActionButton(onClick = { onDownload(currentUrl) }) {
-                    Icon(Icons.Rounded.Download, t(2050), modifier = Modifier.size(16.dp))
+                if (!currentDownloadUrl.isNullOrBlank()) {
+                    UtaruActionButton(onClick = { onDownload(currentDownloadUrl) }) {
+                        Icon(Icons.Rounded.Download, t(2050), modifier = Modifier.size(16.dp))
+                    }
                 }
                 UtaruActionButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, t(741), modifier = Modifier.size(16.dp))

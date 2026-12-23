@@ -532,7 +532,10 @@ object ModelLabelFormatter {
     }
 
     fun sortModels(models: List<SelectOption>): List<SelectOption> {
-        return models.mapIndexed { idx, entry ->
+        return models.filterNot { entry ->
+            entry.id.contains("orchestrator", ignoreCase = true) ||
+                entry.label.contains("orchestrator", ignoreCase = true)
+        }.mapIndexed { idx, entry ->
             val formatted = format(entry.label.ifBlank { entry.id })
             val source = "$formatted ${entry.id}"
             val ver = versionExtractRegex.find(formatted)?.groupValues?.getOrNull(1)
