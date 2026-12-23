@@ -1085,50 +1085,60 @@ fun SidebarContent(
                         }
                     }
 
-                    UtaruDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        UtaruActionButton(
-                            enabled = listDialogName.isNotBlank(),
-                            accent = true,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                val name = listDialogName.trim()
-                                val emoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
-                                showNewListDialog = false
-                                renameListTarget = null
-                                showListEmojiPicker = false
-                                scope.launch {
-                                    if (renaming == null) {
-                                        val body = JSONObject().put("name", name).put("emoji", emoji ?: JSONObject.NULL)
-                                        repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, body) }
-                                    } else {
-                                        val body = JSONObject().put("id", renaming.id).put("name", name).put("emoji", emoji ?: JSONObject.NULL)
-                                        repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, body) }
+                    val hasChanges = if (renaming == null) {
+                        true
+                    } else {
+                        val normEmoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
+                        val origEmoji = renaming.emoji?.trim()?.takeIf { it.isNotEmpty() }
+                        listDialogName.trim() != renaming.name || normEmoji != origEmoji
+                    }
+
+                    if (hasChanges) {
+                        UtaruDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            UtaruActionButton(
+                                enabled = listDialogName.isNotBlank(),
+                                accent = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val name = listDialogName.trim()
+                                    val emoji = listDialogEmoji?.trim()?.takeIf { it.isNotEmpty() }
+                                    showNewListDialog = false
+                                    renameListTarget = null
+                                    showListEmojiPicker = false
+                                    scope.launch {
+                                        if (renaming == null) {
+                                            val body = JSONObject().put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists", tok, body) }
+                                        } else {
+                                            val body = JSONObject().put("id", renaming.id).put("name", name).put("emoji", emoji ?: JSONObject.NULL)
+                                            repo.runAuthed { b, tok -> repo.api.post(b, "project-lists/rename", tok, body) }
+                                        }
+                                        repo.refreshState()
                                     }
-                                    repo.refreshState()
-                                }
-                            },
-                        ) {
-                            Text(
-                                text = if (renaming == null) t(299) else t(14),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        UtaruActionButton(
-                            modifier = Modifier.weight(1f),
-                            onClick = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false },
-                        ) {
-                            Text(
-                                text = if (isRu) "Отменить" else t(12),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                },
+                            ) {
+                                Text(
+                                    text = if (renaming == null) t(299) else t(14),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            UtaruActionButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = { showNewListDialog = false; renameListTarget = null; showListEmojiPicker = false },
+                            ) {
+                                Text(
+                                    text = if (isRu) "Отменить" else t(12),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

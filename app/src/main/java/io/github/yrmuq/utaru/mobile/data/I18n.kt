@@ -66,6 +66,14 @@ class I18n(
         if (phase == null) return ""
         val kind = phase.kind.lowercase(Locale.ROOT).trim()
         val detail = phase.title.trim()
+        if (kind == "mcp") {
+            if (detail.isEmpty()) return invoke(1250)
+            return when (detail.lowercase(Locale.ROOT)) {
+                "working" -> invoke(378)
+                "waiting for input" -> invoke(1326)
+                else -> detail.take(56)
+            }
+        }
         if (kind == "tool" || kind == "command") {
             localizeToolDetail(detail)?.let { return it }
             val base = invoke(if (kind == "command") 1316 else 1250)

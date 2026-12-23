@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -278,61 +279,79 @@ fun AccountEditorDialog(
                     }
                 }
 
-                UtaruDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    UtaruActionButton(
-                        enabled = !saving && label.isNotBlank() && (!customColor || IniThemeEngine.hexRegex.matches(accent.trim())),
-                        accent = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val normalizedAccent = accent.trim().lowercase()
-                                val accentValue: Any = if (!customColor || normalizedAccent.equals(defaultProviderHex, ignoreCase = true)) {
-                                    JSONObject.NULL
-                                } else {
-                                    normalizedAccent
-                                }
-                                val body = JSONObject()
-                                    .put("label", label.trim())
-                                    .put("avatar", avatar ?: JSONObject.NULL)
-                                    .put("accent", accentValue)
-                                val res = if (editing == null) {
-                                    body.put("provider", provider)
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
-                                } else {
-                                    body.put("profile", editing.id)
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
-                                }
-                                saving = false
-                                if (res != null) {
-                                    repo.refreshState()
-                                    onSaved()
-                                }
-                            }
-                        },
-                    ) {
-                        Text(
-                            text = if (editing == null) t(299) else t(14),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                val hasChanges = if (editing == null) {
+                    true
+                } else {
+                    val normalizedAvatar = avatar?.trim()?.takeIf { it.isNotEmpty() }
+                    val initialAvatar = editing.avatar?.trim()?.takeIf { it.isNotEmpty() }
+                    val normalizedAccent = if (!customColor || accent.trim().equals(defaultProviderHex, ignoreCase = true)) {
+                        null
+                    } else {
+                        accent.trim().lowercase()
                     }
-                    UtaruActionButton(
-                        enabled = !saving,
-                        modifier = Modifier.weight(1f),
-                        onClick = onDismiss,
+                    val initialAccent = editing.accent?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()
+                    label.trim() != editing.label ||
+                        normalizedAvatar != initialAvatar ||
+                        normalizedAccent != initialAccent
+                }
+
+                if (hasChanges) {
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = if (isRu) "Отменить" else t(12),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        UtaruActionButton(
+                            enabled = !saving && label.isNotBlank() && (!customColor || IniThemeEngine.hexRegex.matches(accent.trim())),
+                            accent = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                saving = true
+                                scope.launch {
+                                    val normalizedAccent = accent.trim().lowercase()
+                                    val accentValue: Any = if (!customColor || normalizedAccent.equals(defaultProviderHex, ignoreCase = true)) {
+                                        JSONObject.NULL
+                                    } else {
+                                        normalizedAccent
+                                    }
+                                    val body = JSONObject()
+                                        .put("label", label.trim())
+                                        .put("avatar", avatar ?: JSONObject.NULL)
+                                        .put("accent", accentValue)
+                                    val res = if (editing == null) {
+                                        body.put("provider", provider)
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles", tok, body) }
+                                    } else {
+                                        body.put("profile", editing.id)
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles/edit", tok, body) }
+                                    }
+                                    saving = false
+                                    if (res != null) {
+                                        repo.refreshState()
+                                        onSaved()
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = if (editing == null) t(299) else t(14),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        UtaruActionButton(
+                            enabled = !saving,
+                            modifier = Modifier.weight(1f),
+                            onClick = onDismiss,
+                        ) {
+                            Text(
+                                text = if (isRu) "Отменить" else t(12),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -541,9 +560,16 @@ fun ProjectSettingsDialog(
     val selectedPlugins = remember { mutableStateListOf<String>() }
     var skillsWrite by remember { mutableStateOf(false) }
     var pluginsWrite by remember { mutableStateOf(false) }
+    var initialTools by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var initialSkills by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var initialPlugins by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var initialSkillsWrite by remember { mutableStateOf(false) }
+    var initialPluginsWrite by remember { mutableStateOf(false) }
     var policyLoaded by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var previewPlugin by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val isRu = t.code == "ru"
 
     val remote = state.state.remotes[project.name]
 
@@ -552,14 +578,38 @@ fun ProjectSettingsDialog(
         if (res != null) {
             catalog = res.optJSONObject("catalog")
             val pol = res.optJSONObject("policy")
-            selectedTools.clear(); selectedTools.addAll(pol?.optJSONArray("tools").toStringList())
-            selectedSkills.clear(); selectedSkills.addAll(pol?.optJSONArray("skills").toStringList())
-            selectedPlugins.clear(); selectedPlugins.addAll(pol?.optJSONArray("plugins").toStringList())
-            skillsWrite = pol?.optBoolean("skillsWrite", false) == true
-            pluginsWrite = pol?.optBoolean("pluginsWrite", false) == true
+            val loadedTools = pol?.optJSONArray("tools").toStringList()
+            val loadedSkills = pol?.optJSONArray("skills").toStringList()
+            val loadedPlugins = pol?.optJSONArray("plugins").toStringList()
+            val loadedSkillsWrite = pol?.optBoolean("skillsWrite", false) == true
+            val loadedPluginsWrite = pol?.optBoolean("pluginsWrite", false) == true
+            selectedTools.clear(); selectedTools.addAll(loadedTools)
+            selectedSkills.clear(); selectedSkills.addAll(loadedSkills)
+            selectedPlugins.clear(); selectedPlugins.addAll(loadedPlugins)
+            skillsWrite = loadedSkillsWrite
+            pluginsWrite = loadedPluginsWrite
+            initialTools = loadedTools.toSet()
+            initialSkills = loadedSkills.toSet()
+            initialPlugins = loadedPlugins.toSet()
+            initialSkillsWrite = loadedSkillsWrite
+            initialPluginsWrite = loadedPluginsWrite
             policyLoaded = true
         }
     }
+
+    val hasChanges = renameText.trim() != project.name ||
+        noteText.trim() != project.note ||
+        bindProfile != project.profile ||
+        bindList != project.list ||
+        (
+            policyLoaded && (
+                selectedTools.toSet() != initialTools ||
+                    selectedSkills.toSet() != initialSkills ||
+                    selectedPlugins.toSet() != initialPlugins ||
+                    skillsWrite != initialSkillsWrite ||
+                    pluginsWrite != initialPluginsWrite
+                )
+            )
 
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -794,6 +844,26 @@ fun ProjectSettingsDialog(
                                         subtitle = warnBadge.ifBlank { item.optString("description") },
                                         subtitleWarn = warnBadge.isNotBlank(),
                                         checked = key in selectedPlugins,
+                                        trailingAction = {
+                                            UtaruIconBtn(
+                                                onClick = {
+                                                    scope.launch {
+                                                        val pv = repo.runAuthed { b, tok ->
+                                                            repo.api.post(b, "plugins", tok, JSONObject().put("action", "preview").put("id", key))
+                                                        }
+                                                        if (pv != null) previewPlugin = label to pv
+                                                    }
+                                                },
+                                                size = 30.dp,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Visibility,
+                                                    contentDescription = t(966),
+                                                    tint = winInk.muted,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        },
                                     ) { checked ->
                                         if (checked) { if (key !in selectedPlugins) selectedPlugins.add(key) }
                                         else selectedPlugins.remove(key)
@@ -804,61 +874,82 @@ fun ProjectSettingsDialog(
                     }
                 }
 
-                UtaruDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                ) {
-                    UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
-                    UtaruActionButton(
-                        enabled = !saving && renameText.isNotBlank(),
-                        accent = true,
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                var targetName = project.name
-                                val trimmedRename = renameText.trim()
-                                if (trimmedRename != project.name) {
-                                    val renamed = repo.runAuthed { b, tok ->
-                                        repo.api.post(b, "projects/rename", tok, JSONObject().put("name", project.name).put("newName", trimmedRename))
+                if (hasChanges) {
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruActionButton(
+                            enabled = !saving && renameText.isNotBlank(),
+                            accent = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                saving = true
+                                scope.launch {
+                                    var targetName = project.name
+                                    val trimmedRename = renameText.trim()
+                                    if (trimmedRename != project.name) {
+                                        val renamed = repo.runAuthed { b, tok ->
+                                            repo.api.post(b, "projects/rename", tok, JSONObject().put("name", project.name).put("newName", trimmedRename))
+                                        }
+                                        if (renamed != null) targetName = trimmedRename
                                     }
-                                    if (renamed != null) targetName = trimmedRename
-                                }
-                                if (noteText.trim() != project.note) {
-                                    repo.runAuthed { b, tok ->
-                                        repo.api.post(b, "projects/note", tok, JSONObject().put("name", targetName).put("note", noteText.trim()))
+                                    if (noteText.trim() != project.note) {
+                                        repo.runAuthed { b, tok ->
+                                            repo.api.post(b, "projects/note", tok, JSONObject().put("name", targetName).put("note", noteText.trim()))
+                                        }
                                     }
-                                }
-                                if (bindProfile != project.profile || bindList != project.list) {
-                                    repo.runAuthed { b, tok ->
-                                        repo.api.post(
-                                            b,
-                                            "projects/bind",
-                                            tok,
-                                            JSONObject()
-                                                .put("name", targetName)
-                                                .put("profile", bindProfile ?: JSONObject.NULL)
-                                                .put("list", bindList ?: JSONObject.NULL),
-                                        )
+                                    if (bindProfile != project.profile || bindList != project.list) {
+                                        repo.runAuthed { b, tok ->
+                                            repo.api.post(
+                                                b,
+                                                "projects/bind",
+                                                tok,
+                                                JSONObject()
+                                                    .put("name", targetName)
+                                                    .put("profile", bindProfile ?: JSONObject.NULL)
+                                                    .put("list", bindList ?: JSONObject.NULL),
+                                            )
+                                        }
                                     }
-                                }
-                                if (policyLoaded) {
-                                    val polBody = JSONObject()
-                                        .put("tools", JSONArray(selectedTools))
-                                        .put("skills", JSONArray(selectedSkills))
-                                        .put("plugins", JSONArray(selectedPlugins))
-                                        .put("skillsWrite", skillsWrite)
-                                        .put("pluginsWrite", pluginsWrite)
-                                    repo.runAuthed { b, tok ->
-                                        repo.api.post(b, "policy", tok, JSONObject().put("project", targetName).put("policy", polBody))
+                                    if (policyLoaded) {
+                                        val polBody = JSONObject()
+                                            .put("tools", JSONArray(selectedTools))
+                                            .put("skills", JSONArray(selectedSkills))
+                                            .put("plugins", JSONArray(selectedPlugins))
+                                            .put("skillsWrite", skillsWrite)
+                                            .put("pluginsWrite", pluginsWrite)
+                                        repo.runAuthed { b, tok ->
+                                            repo.api.post(b, "policy", tok, JSONObject().put("project", targetName).put("policy", polBody))
+                                        }
                                     }
+                                    repo.refreshState()
+                                    saving = false
+                                    onDismiss()
                                 }
-                                repo.refreshState()
-                                saving = false
-                                onDismiss()
-                            }
-                        },
-                    ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
+                            },
+                        ) {
+                            Text(
+                                text = t(14),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        UtaruActionButton(
+                            enabled = !saving,
+                            modifier = Modifier.weight(1f),
+                            onClick = onDismiss,
+                        ) {
+                            Text(
+                                text = if (isRu) "Отменить" else t(12),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -885,6 +976,191 @@ fun ProjectSettingsDialog(
             onDismiss = { showDeleteConfirm = false },
         )
     }
+
+    previewPlugin?.let { (pvTitle, pv) ->
+        PluginPreviewDialog(
+            title = pvTitle,
+            preview = pv,
+            t = t,
+            onDismiss = { previewPlugin = null },
+        )
+    }
+}
+
+@Composable
+internal fun PluginPreviewDialog(
+    title: String,
+    preview: JSONObject,
+    t: io.github.yrmuq.utaru.mobile.data.I18n,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalUtaruColors.current
+    val winInk = p.windowInk
+    val hookCommands = remember(preview) { preview.optJSONArray("hookCommands").toObjectList() }
+    val mcpServers = remember(preview) { preview.optJSONArray("mcpServers").toObjectList() }
+    val pvFiles = remember(preview) { preview.optJSONArray("files").toObjectList() }
+    val hasHooks = preview.optBoolean("hasHooks")
+    val portableHooks = preview.optBoolean("portableHooks")
+    val hasMcp = preview.optBoolean("hasMcp")
+    val mcpNames = remember(preview) { preview.optJSONArray("mcpNames").toStringList() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 640.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = p.windows,
+            border = androidx.compose.foundation.BorderStroke(1.dp, p.border),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title.ifBlank { preview.optString("name", t(966)) },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    UtaruIconBtn(onClick = onDismiss, size = 30.dp) {
+                        Icon(Icons.Rounded.Close, t(27), tint = winInk.fg, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                if (hasHooks || hasMcp) {
+                    val badges = buildList {
+                        if (hasHooks) add(t(if (portableHooks) 1336 else 1290))
+                        if (hasMcp) {
+                            val suffix = if (mcpNames.isNotEmpty()) " (${mcpNames.joinToString(", ")})" else ""
+                            add(t(1291) + suffix)
+                        }
+                    }
+                    Text(
+                        text = badges.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = p.warning,
+                    )
+                }
+
+                UtaruDivider()
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (hookCommands.isNotEmpty()) {
+                        Text(
+                            text = t(1411),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.warning,
+                        )
+                        hookCommands.forEach { cmdObj ->
+                            val event = cmdObj.optString("event")
+                            val matcher = cmdObj.optString("matcher")
+                            val cmd = cmdObj.optString("command")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val header = listOf(event, matcher).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (header.isNotBlank()) {
+                                    Text(
+                                        text = header,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = p.inputInk.muted,
+                                    )
+                                }
+                                Text(
+                                    text = cmd,
+                                    style = UtaruMonoStyle.copy(fontSize = 11.5.sp),
+                                    color = p.inputInk.fg,
+                                )
+                            }
+                        }
+                    }
+
+                    if (mcpServers.isNotEmpty()) {
+                        Text(
+                            text = t(1412),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.link,
+                        )
+                        mcpServers.forEach { srv ->
+                            val srvName = srv.optString("name")
+                            val target = srv.optString("command").ifBlank { srv.optString("url") }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = srvName,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = p.inputInk.muted,
+                                )
+                                if (target.isNotBlank()) {
+                                    Text(
+                                        text = target,
+                                        style = UtaruMonoStyle.copy(fontSize = 11.5.sp),
+                                        color = p.inputInk.fg,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (pvFiles.isNotEmpty()) {
+                        pvFiles.forEach { f ->
+                            Text(
+                                text = f.optString("path"),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = winInk.fg,
+                            )
+                            Text(
+                                text = f.optString("text"),
+                                style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                                color = p.inputInk.fg,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.input)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .padding(9.dp),
+                            )
+                        }
+                    } else if (hookCommands.isEmpty() && mcpServers.isEmpty()) {
+                        val rules = preview.optString("rules", preview.optString("content"))
+                        Text(
+                            text = rules.ifBlank { preview.toString(2) },
+                            style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                            color = winInk.muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -893,6 +1169,7 @@ private fun PolicyToggleRow(
     subtitle: String = "",
     subtitleWarn: Boolean = false,
     checked: Boolean,
+    trailingAction: (@Composable () -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val p = LocalUtaruColors.current
@@ -914,6 +1191,7 @@ private fun PolicyToggleRow(
                 )
             }
         }
+        trailingAction?.invoke()
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

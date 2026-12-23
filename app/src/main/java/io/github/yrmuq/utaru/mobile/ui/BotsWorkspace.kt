@@ -525,6 +525,7 @@ fun BotSettingsDialog(
     val alerts = remember { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("alerts").toStringList()) } }
     var writable by remember { mutableStateOf(cfg.optBoolean("writable", true)) }
     var privateFiles by remember { mutableStateOf(cfg.optBoolean("privateFiles", false)) }
+    var webSearch by remember { mutableStateOf(cfg.optBoolean("webSearch", true)) }
     var saving by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -651,6 +652,10 @@ fun BotSettingsDialog(
                                 Text(t(1303), style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f))
                                 Switch(checked = privateFiles, onCheckedChange = { privateFiles = it })
                             }
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(t(1410), style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f))
+                                Switch(checked = webSearch, onCheckedChange = { webSearch = it })
+                            }
                         }
 
                         "alerts" -> {
@@ -689,6 +694,7 @@ fun BotSettingsDialog(
                                 .put("alerts", JSONArray(alerts))
                                 .put("writable", writable)
                                 .put("privateFiles", privateFiles)
+                                .put("webSearch", webSearch)
                             if (codexModel.isNotBlank()) nextCfg.put("codex", codexModel.trim())
                             if (codexEffort.isNotBlank()) nextCfg.put("codexEffort", codexEffort.trim())
                             if (agyModel.isNotBlank()) nextCfg.put("antigravity", agyModel.trim())

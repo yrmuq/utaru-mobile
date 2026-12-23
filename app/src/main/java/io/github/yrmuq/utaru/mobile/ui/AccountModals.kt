@@ -16,14 +16,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -55,6 +64,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * Account sign-in flow: starts POST profiles/login with view="utaru",
@@ -318,6 +331,113 @@ fun ChatRecoveryDialog(
     )
 }
 
+private data class SecurityEventGroup(
+    val id: Long,
+    val at: Long,
+    val unread: Boolean,
+    val stopped: Boolean,
+    val account: String,
+    val profile: String,
+    val project: String,
+    val chat: String?,
+    val title: String,
+    val bot: String?,
+    val tool: String,
+    val operation: String,
+    val times: List<Long>,
+)
+
+private fun JSONObject.optSqlFlag(key: String): Boolean = optInt(key, 0) != 0 || optBoolean(key, false)
+
+private fun formatSecurityTimestamp(atMs: Long): String {
+    if (atMs <= 0L) return ""
+    val evCal = Calendar.getInstance().apply { timeInMillis = atMs }
+    val nowCal = Calendar.getInstance()
+    val sameDay = evCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+        evCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd.MM HH:mm"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(atMs))
+}
+
+@Composable
+private fun SecurityFilterDropdown(
+    label: String,
+    selectedValue: String,
+    options: List<Pair<String, String>>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalUtaruColors.current
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selectedValue }?.second ?: label
+    val isActive = selectedValue.isNotEmpty()
+    val bg = if (isActive) p.selected else p.input
+    val ink = p.inkFor(bg)
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(bg)
+                .border(1.dp, p.border, RoundedCornerShape(9.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isActive) ink.fg else ink.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = ink.muted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(12.dp),
+            containerColor = p.submenu,
+            border = BorderStroke(1.dp, p.border),
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (selectedValue.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = p.submenuInk.fg,
+                    )
+                },
+                onClick = { expanded = false; onSelect("") },
+            )
+            options.forEach { (value, display) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = display,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (selectedValue == value) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = p.submenuInk.fg,
+                        )
+                    },
+                    onClick = { expanded = false; onSelect(value) },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun SecurityJournalDialog(
     repo: UtaruRepository,
@@ -328,120 +448,514 @@ fun SecurityJournalDialog(
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
+    val isRu = t.code == "ru"
     val scope = rememberCoroutineScope()
 
     var data by remember { mutableStateOf<JSONObject?>(null) }
+    val rawEvents = remember { mutableStateListOf<JSONObject>() }
+    var hasMore by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var actionBusy by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     var filterProfile by remember { mutableStateOf("") }
     var filterProject by remember { mutableStateOf("") }
     var filterTool by remember { mutableStateOf("") }
+    val expandedGroups = remember { mutableStateMapOf<Long, Boolean>() }
 
-    fun reload() {
+    fun fetchLog(action: String? = null, beforeId: Long? = null) {
         scope.launch {
-            val body = JSONObject()
-            if (filterProfile.isNotBlank()) body.put("profile", filterProfile)
-            if (filterProject.isNotBlank()) body.put("project", filterProject)
-            if (filterTool.isNotBlank()) body.put("tool", filterTool)
-            data = repo.runAuthed { b, tok -> repo.api.post(b, "security/log", tok, body) }
+            if (action != null) actionBusy = true else if (beforeId == null) loading = true
+            try {
+                val body = JSONObject()
+                if (filterProfile.isNotBlank()) body.put("profile", filterProfile)
+                if (filterProject.isNotBlank()) body.put("project", filterProject)
+                if (filterTool.isNotBlank()) body.put("tool", filterTool)
+                if (action != null) {
+                    body.put("action", action)
+                    body.put("through", data?.optLong("latest", 0L) ?: 0L)
+                }
+                if (beforeId != null) body.put("before", beforeId)
+                val res = repo.runAuthed { b, tok -> repo.api.post(b, "security/log", tok, body) }
+                if (res != null) {
+                    val page = res.optJSONArray("events").toObjectList()
+                    if (beforeId == null) {
+                        data = res
+                        rawEvents.clear()
+                        rawEvents.addAll(page)
+                    } else {
+                        rawEvents.addAll(page)
+                    }
+                    hasMore = page.size >= 200
+                    if (action != null) repo.refreshState()
+                }
+            } finally {
+                loading = false
+                actionBusy = false
+            }
         }
     }
-    LaunchedEffect(filterProfile, filterProject, filterTool) { reload() }
 
-    // Server returns { events, profiles, projects, tools, unread, latest } — NOT entries!
-    val events = remember(data) { data?.optJSONArray("events").toObjectList() }
+    LaunchedEffect(filterProfile, filterProject, filterTool) { fetchLog() }
+
     val latest = data?.optLong("latest", 0L) ?: 0L
-    val projects = remember(data) { data?.optJSONArray("projects").toObjectList() }
-    val tools = remember(data) { data?.optJSONArray("tools").toObjectList() }
+    val profileOptions = remember(data) {
+        data?.optJSONArray("profiles").toObjectList().mapNotNull { item ->
+            val id = item.optString("profile").trim()
+            val label = item.optString("account").trim().ifBlank { id }
+            if (id.isNotBlank()) id to label else null
+        }
+    }
+    val projectOptions = remember(data) {
+        data?.optJSONArray("projects").toObjectList().mapNotNull { item ->
+            val name = item.optString("project").ifBlank { item.optString("name", item.optString("id")) }.trim()
+            if (name.isNotBlank()) name to name else null
+        }
+    }
+    val toolOptions = remember(data) {
+        data?.optJSONArray("tools").toObjectList().mapNotNull { item ->
+            val name = item.optString("tool").ifBlank { item.optString("key", item.optString("name")) }.trim()
+            if (name.isNotBlank()) name to name else null
+        }
+    }
+
+    val groupedEvents = remember(rawEvents.toList()) {
+        val groups = mutableListOf<SecurityEventGroup>()
+        rawEvents.forEach { ev ->
+            val id = ev.optLong("id", 0L)
+            val at = ev.optLong("at", 0L)
+            val unread = ev.optSqlFlag("unread")
+            val stopped = ev.optSqlFlag("stopped")
+            val account = ev.optString("account").trim()
+            val profile = ev.optString("profile").trim()
+            val project = ev.optString("project").trim()
+            val chat = ev.optString("chat").trim().takeIf { it.isNotEmpty() }
+            val title = ev.optString("title").trim()
+            val bot = ev.optString("bot").trim().takeIf { it.isNotEmpty() }
+            val tool = ev.optString("tool").trim()
+            val operation = ev.optString("operation").trim()
+
+            val prev = groups.lastOrNull()
+            if (
+                prev != null &&
+                !stopped &&
+                !prev.stopped &&
+                prev.at - at in 0L..299_999L &&
+                prev.tool == tool &&
+                prev.operation == operation &&
+                prev.profile == profile &&
+                prev.chat == chat &&
+                prev.project == project
+            ) {
+                groups[groups.lastIndex] = prev.copy(
+                    unread = prev.unread || unread,
+                    times = prev.times + at,
+                )
+            } else {
+                groups.add(
+                    SecurityEventGroup(
+                        id = id,
+                        at = at,
+                        unread = unread,
+                        stopped = stopped,
+                        account = account,
+                        profile = profile,
+                        project = project,
+                        chat = chat,
+                        title = title,
+                        bot = bot,
+                        tool = tool,
+                        operation = operation,
+                        times = listOf(at),
+                    ),
+                )
+            }
+        }
+        groups
+    }
+
+    val showFilters = profileOptions.isNotEmpty() || projectOptions.isNotEmpty() || toolOptions.isNotEmpty() ||
+        filterProfile.isNotEmpty() || filterProject.isNotEmpty() || filterTool.isNotEmpty()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.95f).heightIn(max = 640.dp),
-            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 660.dp),
+            shape = RoundedCornerShape(16.dp),
             color = p.windows,
             border = BorderStroke(1.dp, p.border),
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(t(1113), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (latest > 0L) {
-                            UtaruActionButton(onClick = {
-                                scope.launch {
-                                    data = repo.runAuthed { b, tok -> repo.api.post(b, "security/log", tok, JSONObject().put("action", "read").put("through", latest)) }
-                                    repo.refreshState()
-                                }
-                            }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(1117), style = MaterialTheme.typography.labelSmall) }
-                            UtaruActionButton(danger = true, onClick = {
-                                scope.launch {
-                                    data = repo.runAuthed { b, tok -> repo.api.post(b, "security/log", tok, JSONObject().put("action", "clear").put("through", latest)) }
-                                    repo.refreshState()
-                                }
-                            }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(1118), style = MaterialTheme.typography.labelSmall) }
-                        }
-                        UtaruIconBtn(onClick = onDismiss) { Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp)) }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Clean header: title + close button only
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = t(1113),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    UtaruIconBtn(onClick = onDismiss, size = 32.dp) {
+                        Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(18.dp))
                     }
                 }
 
-                // Filters
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    UtaruActionButton(onClick = { filterProject = "" }, selected = filterProject.isEmpty()) { Text(t(1115), style = MaterialTheme.typography.labelSmall) }
-                    projects.forEach { pr ->
-                        val name = pr.optString("name", pr.optString("id"))
-                        UtaruActionButton(onClick = { filterProject = name }, selected = filterProject == name) { Text(name, style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-                if (tools.isNotEmpty()) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        UtaruActionButton(onClick = { filterTool = "" }, selected = filterTool.isEmpty()) { Text(t(1116), style = MaterialTheme.typography.labelSmall) }
-                        tools.forEach { tl ->
-                            val key = tl.optString("key", tl.optString("id", tl.optString("name")))
-                            UtaruActionButton(onClick = { filterTool = key }, selected = filterTool == key) { Text(tl.optString("name", key), style = MaterialTheme.typography.labelSmall) }
+                // Compact filter dropdowns (Account / Project / Tool)
+                if (showFilters) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (profileOptions.isNotEmpty() || filterProfile.isNotEmpty()) {
+                            SecurityFilterDropdown(
+                                label = t(1114),
+                                selectedValue = filterProfile,
+                                options = profileOptions,
+                                onSelect = { filterProfile = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (projectOptions.isNotEmpty() || filterProject.isNotEmpty()) {
+                            SecurityFilterDropdown(
+                                label = t(1115),
+                                selectedValue = filterProject,
+                                options = projectOptions,
+                                onSelect = { filterProject = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (toolOptions.isNotEmpty() || filterTool.isNotEmpty()) {
+                            SecurityFilterDropdown(
+                                label = t(1116),
+                                selectedValue = filterTool,
+                                options = toolOptions,
+                                onSelect = { filterTool = it },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
+
                 UtaruDivider()
 
+                // Events body
                 Column(
-                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (events.isEmpty()) {
-                        Text(t(1122), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    } else {
-                        events.forEach { ev ->
-                            val unread = ev.optBoolean("unread")
-                            val stopped = ev.optBoolean("stopped")
-                            val proj = ev.optString("project")
-                            val prof = ev.optString("profile")
-                            val chat = ev.optString("chat").takeIf { it.isNotBlank() }
-                            val bot = ev.optString("bot").takeIf { it.isNotBlank() }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .border(1.dp, if (unread) p.error else p.border, RoundedCornerShape(7.dp))
-                                    .padding(9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    when {
+                        loading && groupedEvents.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        "${ev.optString("tool")} · $proj",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = winInk.fg,
-                                    )
-                                    Text(
-                                        if (stopped) t(1121) else t(1120),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (stopped) p.error else p.warning,
-                                    )
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = p.link,
+                                )
+                            }
+                        }
+
+                        groupedEvents.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = winInk.muted.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(28.dp),
+                                )
+                                Text(
+                                    text = t(1122),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = winInk.muted,
+                                )
+                            }
+                        }
+
+                        else -> {
+                            val currentState = repo.ui.value.state
+                            groupedEvents.forEach { group ->
+                                val cardBg = if (group.unread) p.error.copy(alpha = 0.08f) else p.input
+                                val cardBorder = if (group.unread) p.error.copy(alpha = 0.6f) else p.border
+                                val cardInk = p.inkFor(p.input)
+                                val statusColor = if (group.stopped) p.error else p.warning
+                                val savedChat = currentState.projects
+                                    .firstOrNull { it.name == group.project }
+                                    ?.chats
+                                    ?.firstOrNull { it.id == group.chat && it.profile == group.profile }
+                                val liveSession = currentState.sessions.firstOrNull {
+                                    it.id == group.chat || (it.chat == group.chat && it.profile == group.profile)
                                 }
-                                if (bot != null || (prof.isNotBlank() && proj.isNotBlank())) {
-                                    UtaruActionButton(onClick = {
-                                        onDismiss()
-                                        if (bot != null) onJumpToBot(bot) else onJumpToChat(prof, proj, chat)
-                                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(1129), style = MaterialTheme.typography.labelSmall) }
+                                val botExists = group.bot != null && currentState.bots.any { it.id == group.bot }
+                                val canOpen = botExists || liveSession != null || savedChat != null ||
+                                    (group.profile.isNotBlank() && group.project.isNotBlank() && group.chat != null)
+
+                                val pathLabel = listOf(
+                                    group.account,
+                                    group.project,
+                                    savedChat?.title?.takeIf { it.isNotBlank() } ?: group.title,
+                                ).filter { it.isNotBlank() }.joinToString(" → ")
+                                val toolLabel = listOf(group.tool, group.operation)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    // Status + Timestamp
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(statusColor),
+                                        )
+                                        Text(
+                                            text = t(if (group.stopped) 1121 else 1120),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = statusColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        val timeLabel = formatSecurityTimestamp(group.at)
+                                        if (timeLabel.isNotEmpty()) {
+                                            Text(
+                                                text = timeLabel,
+                                                style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                                                color = cardInk.muted,
+                                            )
+                                        }
+                                    }
+
+                                    // Tool · Operation
+                                    if (toolLabel.isNotBlank()) {
+                                        Text(
+                                            text = toolLabel,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cardInk.fg,
+                                        )
+                                    }
+
+                                    // Account → Project → Chat
+                                    if (pathLabel.isNotBlank()) {
+                                        Text(
+                                            text = pathLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cardInk.muted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    // Collapsible repeated attempts (matching web 5-minute grouping)
+                                    if (group.times.size > 1) {
+                                        val isExpanded = expandedGroups[group.id] == true
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { expandedGroups[group.id] = !isExpanded }
+                                                    .padding(vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = cardInk.muted,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    text = "${t(1147)} × ${group.times.size}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cardInk.muted,
+                                                )
+                                            }
+                                            if (isExpanded) {
+                                                Column(
+                                                    modifier = Modifier.padding(start = 18.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    group.times.forEach { ts ->
+                                                        Text(
+                                                            text = formatSecurityTimestamp(ts),
+                                                            style = UtaruMonoStyle.copy(fontSize = 11.sp),
+                                                            color = cardInk.muted,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Jump to chat / bot action
+                                    if (canOpen) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                            horizontalArrangement = Arrangement.End,
+                                        ) {
+                                            UtaruActionButton(
+                                                onClick = {
+                                                    onDismiss()
+                                                    if (group.bot != null) {
+                                                        onJumpToBot(group.bot)
+                                                    } else {
+                                                        onJumpToChat(group.profile, group.project, group.chat)
+                                                    }
+                                                },
+                                                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                            ) {
+                                                Text(
+                                                    text = t(1129),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
+
+                            if (hasMore) {
+                                val lastId = rawEvents.lastOrNull()?.optLong("id", 0L) ?: 0L
+                                if (lastId > 0L) {
+                                    UtaruActionButton(
+                                        enabled = !actionBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = { fetchLog(beforeId = lastId) },
+                                    ) {
+                                        Text(
+                                            text = t(914),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Clean 50/50 bottom footer when there are recorded events
+                if (latest > 0L) {
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruActionButton(
+                            enabled = !actionBusy,
+                            modifier = Modifier.weight(1f),
+                            onClick = { fetchLog(action = "read") },
+                        ) {
+                            Text(
+                                text = t(1117),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        UtaruActionButton(
+                            enabled = !actionBusy,
+                            danger = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = { confirmClear = true },
+                        ) {
+                            Text(
+                                text = t(1118),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClear) {
+        Dialog(
+            onDismissRequest = { if (!actionBusy) confirmClear = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.86f),
+                shape = RoundedCornerShape(16.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = t(1118),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                    )
+                    Text(
+                        text = t(1119),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = winInk.muted,
+                    )
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruActionButton(
+                            enabled = !actionBusy,
+                            danger = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                confirmClear = false
+                                fetchLog(action = "clear")
+                            },
+                        ) {
+                            Text(
+                                text = if (isRu) "Очистить" else "Clear",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        UtaruActionButton(
+                            enabled = !actionBusy,
+                            modifier = Modifier.weight(1f),
+                            onClick = { confirmClear = false },
+                        ) {
+                            Text(
+                                text = if (isRu) "Отменить" else t(12),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

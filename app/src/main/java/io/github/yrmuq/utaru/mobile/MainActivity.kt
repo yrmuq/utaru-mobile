@@ -412,7 +412,7 @@ private fun UtaruWorkspaceShell(
                         if (!wide) sidebarOpen = true
                     }
                 },
-                onToggleArchived = { showArchived = !showArchived },
+                onSetArchived = { showArchived = it },
                 onAddAccount = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.ACCOUNT },
                 onAddProject = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.PROJECT },
                 onAddList = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.LIST },
@@ -650,10 +650,12 @@ private fun UtaruWorkspaceShell(
             onJumpToChat = { profId, projName, chatId ->
                 workspaceView = WorkspaceView.CHAT
                 repo.openChat(profId, projName, chatId)
+                if (!wide) sidebarOpen = false
             },
             onJumpToBot = { bid ->
                 selectedBotId = bid
                 workspaceView = WorkspaceView.BOT
+                if (!wide) sidebarOpen = false
             },
             onDismiss = { showSecurityJournal = false },
         )

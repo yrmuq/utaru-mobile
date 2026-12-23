@@ -1,6 +1,7 @@
 package io.github.yrmuq.utaru.mobile.ui
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,15 +24,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
@@ -72,7 +79,7 @@ fun UtaruTopBar(
     wideLayout: Boolean = false,
     showArchived: Boolean = false,
     onModeChange: (SidebarMode) -> Unit = {},
-    onToggleArchived: () -> Unit = {},
+    onSetArchived: (Boolean) -> Unit = {},
     onAddAccount: () -> Unit = {},
     onAddProject: () -> Unit = {},
     onAddList: () -> Unit = {},
@@ -92,7 +99,6 @@ fun UtaruTopBar(
     val baseUrl = repo.currentBaseUrl()
 
     var showModeMenu by remember { mutableStateOf(false) }
-    var showFilterMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
 
     val inOpenChat = !activeProjectName.isNullOrBlank()
@@ -132,7 +138,9 @@ fun UtaruTopBar(
                     DropdownMenu(
                         expanded = showModeMenu,
                         onDismissRequest = { showModeMenu = false },
-                        modifier = Modifier.background(p.submenu),
+                        shape = RoundedCornerShape(12.dp),
+                        containerColor = p.submenu,
+                        border = BorderStroke(1.dp, p.border),
                     ) {
                         DropdownMenuItem(
                             text = { Text(t(1178), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
@@ -145,44 +153,23 @@ fun UtaruTopBar(
                     }
                 }
 
-                // Filter menu (Chats mode only)
+                // Direct filter toggle: show/hide both all chats and archived chats at once
                 if (sidebarMode == SidebarMode.CHATS) {
-                    Box {
-                        UtaruIconBtn(
-                            onClick = { showFilterMenu = true },
-                            active = showArchived || state.showAllChats,
-                        ) {
-                            Icon(
-                                Icons.Rounded.FilterAlt,
-                                contentDescription = t(263),
-                                tint = headerInk.fg,
-                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showFilterMenu,
-                            onDismissRequest = { showFilterMenu = false },
-                            modifier = Modifier.background(p.submenu),
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Checkbox(checked = state.showAllChats, onCheckedChange = null)
-                                        Text(t(2006), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
-                                    }
-                                },
-                                onClick = { repo.updateShowAllChats(!state.showAllChats) },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Checkbox(checked = showArchived, onCheckedChange = null)
-                                        Text(t(1139), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg)
-                                    }
-                                },
-                                onClick = { onToggleArchived() },
-                            )
-                        }
+                    val filterActive = showArchived || state.showAllChats
+                    UtaruIconBtn(
+                        onClick = {
+                            val next = !filterActive
+                            repo.updateShowAllChats(next)
+                            onSetArchived(next)
+                        },
+                        active = filterActive,
+                    ) {
+                        Icon(
+                            Icons.Rounded.FilterAlt,
+                            contentDescription = t(263),
+                            tint = headerInk.fg,
+                            modifier = Modifier.size(m.sidebarHeaderIcon.dp),
+                        )
                     }
                 }
 
@@ -207,21 +194,55 @@ fun UtaruTopBar(
                         DropdownMenu(
                             expanded = showAddMenu,
                             onDismissRequest = { showAddMenu = false },
-                            modifier = Modifier.background(p.submenu),
+                            shape = RoundedCornerShape(12.dp),
+                            containerColor = p.submenu,
+                            border = BorderStroke(1.dp, p.border),
                         ) {
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.PersonAdd,
+                                        contentDescription = null,
+                                        tint = p.submenuInk.fg,
+                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                    )
+                                },
                                 text = { Text(t(10), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onAddAccount() },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.CreateNewFolder,
+                                        contentDescription = null,
+                                        tint = p.submenuInk.fg,
+                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                    )
+                                },
                                 text = { Text(t(9), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onAddProject() },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.PlaylistAdd,
+                                        contentDescription = null,
+                                        tint = p.submenuInk.fg,
+                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                    )
+                                },
                                 text = { Text(t(1212), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onAddList() },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.SmartToy,
+                                        contentDescription = null,
+                                        tint = p.submenuInk.fg,
+                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
+                                    )
+                                },
                                 text = { Text(t(804), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onCreateBot() },
                             )
@@ -392,6 +413,9 @@ fun UsageQuotaWidget(
                     if (profile.provider == "codex") {
                         resetPendingKey = UUID.randomUUID().toString()
                         resetDialog = true
+                        if (usage.availableResets == null) {
+                            scope.launch { repo.refreshUsage(profile.id, force = true) }
+                        }
                     }
                 },
             )
@@ -548,61 +572,112 @@ fun UsageQuotaWidget(
         )
     }
 
-    // Codex usage reset redemption dialog (with explicit confirmation + persisted idempotency key)
+    // Codex usage reset redemption dialog (unified rounded modal with Reset + Cancel)
     if (resetDialog) {
         val winInk = p.windowInk
         val resets = usage.availableResets ?: 0
-        AlertDialog(
+        val isRu = t.code == "ru"
+        Dialog(
             onDismissRequest = { if (!resetBusy) resetDialog = false },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(t(283, "name" to profile.label), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(t(284, "count" to resets), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    if (resets > 0) {
-                        Text(t(286, "name" to profile.label), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    } else {
-                        Text(t(290), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.88f),
+                shape = RoundedCornerShape(16.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = t(283, "name" to profile.label),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = winInk.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.input)
+                            .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isRu) "Доступно сбросов" else "Available resets",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.inputInk.muted,
+                        )
+                        Text(
+                            text = "$resets",
+                            style = UtaruMonoStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            color = if (resets > 0) p.inputInk.fg else p.inputInk.muted,
+                        )
+                    }
+                    Text(
+                        text = if (resets > 0) t(286, "name" to profile.label) else t(290),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = winInk.muted,
+                    )
+                    UtaruDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruActionButton(
+                            enabled = !resetBusy && resets > 0,
+                            accent = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val key = resetPendingKey ?: UUID.randomUUID().toString().also { resetPendingKey = it }
+                                resetBusy = true
+                                scope.launch {
+                                    val res = repo.runAuthed { b, tok -> repo.api.resetUsage(b, tok, profile.id, key) }
+                                    resetBusy = false
+                                    if (res != null) {
+                                        val outcome = res.optString("outcome")
+                                        val msg = when (outcome) {
+                                            "reset", "alreadyRedeemed", "redeemed" -> t(288)
+                                            "noCredit" -> t(290)
+                                            "nothingToReset" -> t(291)
+                                            else -> t(288)
+                                        }
+                                        repo.setNotice(msg)
+                                        repo.refreshUsage(profile.id, force = true)
+                                        resetDialog = false
+                                    } else {
+                                        repo.setNotice(t(282))
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = if (isRu) "Сбросить" else "Reset",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        UtaruActionButton(
+                            enabled = !resetBusy,
+                            modifier = Modifier.weight(1f),
+                            onClick = { resetDialog = false },
+                        ) {
+                            Text(
+                                text = if (isRu) "Отменить" else t(12),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                if (resets > 0) {
-                    UtaruActionButton(
-                        enabled = !resetBusy,
-                        accent = true,
-                        onClick = {
-                            val key = resetPendingKey ?: UUID.randomUUID().toString().also { resetPendingKey = it }
-                            resetBusy = true
-                            scope.launch {
-                                val res = repo.runAuthed { b, tok -> repo.api.resetUsage(b, tok, profile.id, key) }
-                                resetBusy = false
-                                if (res != null) {
-                                    val outcome = res.optString("outcome")
-                                    val msg = when (outcome) {
-                                        "redeemed" -> t(288)
-                                        "noCredit" -> t(290)
-                                        "nothingToReset" -> t(291)
-                                        else -> t(288)
-                                    }
-                                    repo.setNotice(msg)
-                                    repo.refreshUsage(profile.id, force = true)
-                                    resetDialog = false
-                                } else {
-                                    repo.setNotice(t(282))
-                                }
-                            }
-                        },
-                    ) { Text(t(285), style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            dismissButton = {
-                UtaruActionButton(enabled = !resetBusy, onClick = { resetDialog = false }) {
-                    Text(t(12), style = MaterialTheme.typography.bodySmall)
-                }
-            },
-        )
+            }
+        }
     }
 }

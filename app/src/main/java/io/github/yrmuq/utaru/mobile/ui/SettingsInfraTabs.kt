@@ -541,7 +541,7 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
     var editPkg by remember { mutableStateOf<Triple<String, String?, List<JSONObject>>?>(null) }
     var selectedFileIdx by remember { mutableIntStateOf(0) }
     var decodedDraft by remember { mutableStateOf("") }
-    var previewPlugin by remember { mutableStateOf<JSONObject?>(null) }
+    var previewPlugin by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
 
     fun decodeBase64Utf8(raw: String): String =
         runCatching { String(Base64.decode(raw, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault(raw)
@@ -747,7 +747,8 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                                 if (err.isBlank()) {
                                     UtaruActionButton(onClick = {
                                         scope.launch {
-                                            previewPlugin = repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "preview").put("id", id)) }
+                                            val pv = repo.runAuthed { b, tok -> repo.api.post(b, "plugins", tok, JSONObject().put("action", "preview").put("id", id)) }
+                                            if (pv != null) previewPlugin = name to pv
                                         }
                                     }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(966), style = MaterialTheme.typography.labelSmall) }
                                 }
@@ -978,34 +979,12 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
         )
     }
 
-    previewPlugin?.let { pv ->
-        val pvFiles = pv.optJSONArray("files").toObjectList()
-        AlertDialog(
-            onDismissRequest = { previewPlugin = null },
-            containerColor = p.windows,
-            titleContentColor = winInk.fg,
-            textContentColor = winInk.fg,
-            title = { Text(pv.optString("name", t(966)), style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (pvFiles.isNotEmpty()) {
-                        pvFiles.forEach { f ->
-                            Text(f.optString("path"), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
-                            Text(
-                                f.optString("text"),
-                                style = UtaruMonoStyle.copy(fontSize = 11.sp),
-                                color = p.inputInk.fg,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(p.input).padding(8.dp),
-                            )
-                        }
-                    } else {
-                        val rules = pv.optString("rules", pv.optString("content"))
-                        if (rules.isNotBlank()) Text(rules, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.fg)
-                        else Text(pv.toString(2), style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
-                    }
-                }
-            },
-            confirmButton = { UtaruActionButton(onClick = { previewPlugin = null }) { Text(t(27), style = MaterialTheme.typography.bodySmall) } },
+    previewPlugin?.let { (pvTitle, pv) ->
+        PluginPreviewDialog(
+            title = pvTitle,
+            preview = pv,
+            t = t,
+            onDismiss = { previewPlugin = null },
         )
     }
 }

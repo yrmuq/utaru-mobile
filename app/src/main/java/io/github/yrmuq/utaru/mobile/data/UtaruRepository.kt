@@ -147,6 +147,62 @@ class UtaruRepository(
     private var splitChatViewing = false
     private val liveMessages = LinkedHashMap<String, ChatMessage>()
     private val splitLiveMessages = LinkedHashMap<String, ChatMessage>()
+    private val draftCursorsLock = Any()
+    private val draftCursors = mutableMapOf<String, Pair<Int, Int>>()
+    private val chatCacheLock = Any()
+    private val chatSettingsCache = mutableMapOf<String, ChatSettings>()
+    private val chatMessagesCache = object : LinkedHashMap<String, List<ChatMessage>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ChatMessage>>?): Boolean = size > 25
+    }
+
+    private fun chatCacheKey(serverId: String, profileId: String, projectName: String, chatId: String?): String =
+        "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+
+    private fun profileSettingsCacheKey(serverId: String, profileId: String): String =
+        "$serverId|profile:$profileId"
+
+    private fun rememberChatSettings(
+        serverId: String,
+        profileId: String,
+        projectName: String,
+        chatId: String?,
+        settings: ChatSettings,
+    ) {
+        if (settings.models.isEmpty() && settings.modes.isEmpty()) return
+        val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
+        val profileKey = profileSettingsCacheKey(serverId, profileId)
+        synchronized(chatCacheLock) {
+            if (chatId != null) chatSettingsCache[chatKey] = settings
+            chatSettingsCache[profileKey] = settings
+        }
+        val serialized = JsonParsers.serializeChatSettings(settings).toString()
+        val now = System.currentTimeMillis()
+        scope.launch {
+            if (chatId != null) {
+                db.dao().saveDraft(DraftEntity(serverId, "__settings__|$chatKey", serialized, now))
+            }
+            db.dao().saveDraft(DraftEntity(serverId, "__settings__|$profileKey", serialized, now))
+        }
+    }
+
+    private suspend fun loadPersistedChatSettings(
+        serverId: String,
+        profileId: String,
+        projectName: String,
+        chatId: String?,
+    ): ChatSettings? {
+        val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
+        val profileKey = profileSettingsCacheKey(serverId, profileId)
+        val raw = (if (chatId != null) db.dao().loadDraft(serverId, "__settings__|$chatKey") else null)
+            ?: db.dao().loadDraft(serverId, "__settings__|$profileKey")
+            ?: return null
+        val parsed = runCatching { JsonParsers.parseChatSettings(JSONObject(raw)) }.getOrNull() ?: return null
+        synchronized(chatCacheLock) {
+            if (chatId != null) chatSettingsCache.putIfAbsent(chatKey, parsed)
+            chatSettingsCache.putIfAbsent(profileKey, parsed)
+        }
+        return parsed
+    }
 
     companion object {
         @Volatile
@@ -438,6 +494,11 @@ class UtaruRepository(
         val hasToken = !store.loadToken(serverId).isNullOrBlank()
         synchronized(messagesLock) { liveMessages.clear() }
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
+        synchronized(draftCursorsLock) { draftCursors.clear() }
+        synchronized(chatCacheLock) {
+            chatSettingsCache.clear()
+            chatMessagesCache.clear()
+        }
         _ui.update {
             it.copy(
                 activeServer = target,
@@ -507,6 +568,11 @@ class UtaruRepository(
         store.updateCursor(serverId, "")
         synchronized(messagesLock) { liveMessages.clear() }
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
+        synchronized(draftCursorsLock) { draftCursors.clear() }
+        synchronized(chatCacheLock) {
+            chatSettingsCache.clear()
+            chatMessagesCache.clear()
+        }
         _ui.update {
             it.copy(
                 authenticated = false,
@@ -643,13 +709,28 @@ class UtaruRepository(
         chatReconnectJob?.cancel()
         chatSocket?.close(1000, "Switching chat")
         chatSocket = null
-        synchronized(messagesLock) { liveMessages.clear() }
+        val serverId = _ui.value.activeServer?.id
+        val initialSettings = if (serverId != null) {
+            val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
+            val profileKey = profileSettingsCacheKey(serverId, profileId)
+            synchronized(chatCacheLock) {
+                (if (chatId != null) chatSettingsCache[chatKey] else null) ?: chatSettingsCache[profileKey]
+            }
+        } else null
+        val initialMessages = if (serverId != null && chatId != null) {
+            val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
+            synchronized(chatCacheLock) { chatMessagesCache[chatKey].orEmpty() }
+        } else emptyList()
+        synchronized(messagesLock) {
+            liveMessages.clear()
+            initialMessages.forEach { liveMessages[it.id] = it }
+        }
         _ui.update {
             it.copy(
                 activeChat = ActiveChatScope(profileId, projectName, chatId),
-                chatMessages = emptyList(),
+                chatMessages = initialMessages,
                 chatInfo = null,
-                chatSettings = null,
+                chatSettings = initialSettings,
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
                 chatQueuePaused = false,
@@ -665,7 +746,15 @@ class UtaruRepository(
         }
         openChatJob = scope.launch {
             val server = _ui.value.activeServer ?: return@launch
-            if (chatId != null) {
+            if (initialSettings == null) {
+                val persistedSettings = loadPersistedChatSettings(server.id, profileId, projectName, chatId)
+                if (persistedSettings != null) {
+                    _ui.update { st ->
+                        if (st.chatSettings == null) st.copy(chatSettings = persistedSettings) else st
+                    }
+                }
+            }
+            if (chatId != null && initialMessages.isEmpty()) {
                 val cached = db.dao().loadMessages(server.id, profileId, projectName, chatId)
                 if (cached.isNotEmpty()) {
                     val items = cached.map {
@@ -673,12 +762,15 @@ class UtaruRepository(
                             id = it.messageId,
                             role = it.role,
                             text = it.text,
+                            final = it.durationMs != null && it.durationMs > 0L,
                             sentAt = it.sentAt,
                             durationMs = it.durationMs,
                         )
                     }
-                    synchronized(messagesLock) { items.forEach { liveMessages[it.id] = it } }
-                    _ui.update { it.copy(chatMessages = items) }
+                    synchronized(messagesLock) {
+                        if (liveMessages.isEmpty()) items.forEach { liveMessages[it.id] = it }
+                    }
+                    _ui.update { st -> if (st.chatMessages.isEmpty()) st.copy(chatMessages = items) else st }
                 }
             }
             val session = runAuthed { base, tok -> api.startSession(base, tok, profileId, projectName, chatId) }
@@ -870,9 +962,28 @@ class UtaruRepository(
         db.dao().loadDraft(serverId, "$profileId/$projectName/${chatId ?: "new"}").orEmpty()
     }
 
+    fun loadDraftCursor(profileId: String, projectName: String, chatId: String?): Pair<Int, Int>? {
+        val serverId = _ui.value.activeServer?.id ?: return null
+        val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+        return synchronized(draftCursorsLock) { draftCursors[fullKey] }
+    }
+
+    fun saveDraftCursor(profileId: String, projectName: String, chatId: String?, start: Int, end: Int) {
+        val serverId = _ui.value.activeServer?.id ?: return
+        val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+        synchronized(draftCursorsLock) { draftCursors[fullKey] = start to end }
+    }
+
+    fun clearDraftCursor(profileId: String, projectName: String, chatId: String?) {
+        val serverId = _ui.value.activeServer?.id ?: return
+        val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+        synchronized(draftCursorsLock) { draftCursors.remove(fullKey) }
+    }
+
     fun saveDraft(profileId: String, projectName: String, chatId: String?, text: String) {
         val serverId = _ui.value.activeServer?.id ?: return
         val key = "$profileId/$projectName/${chatId ?: "new"}"
+        if (text.isEmpty()) clearDraftCursor(profileId, projectName, chatId)
         scope.launch {
             if (text.isEmpty()) db.dao().deleteDraft(serverId, key)
             else db.dao().saveDraft(DraftEntity(serverId, key, text, System.currentTimeMillis()))
@@ -947,6 +1058,28 @@ class UtaruRepository(
                 }
             }
             return JSONObject().put("ok", true)
+        }
+        if (action == "settings") {
+            val kind = extra.optString("kind")
+            val value = extra.optString("value")
+            var updatedSettings: ChatSettings? = null
+            _ui.update { st ->
+                val cs = st.chatSettings ?: return@update st
+                val next = when (kind) {
+                    "mode" -> cs.copy(modeCurrent = value)
+                    "effort" -> cs.copy(effortCurrent = value)
+                    "model" -> cs.copy(modelCurrent = value)
+                    "summary" -> cs.copy(summaryCurrent = value)
+                    else -> cs
+                }
+                updatedSettings = next
+                st.copy(chatSettings = next)
+            }
+            val serverId = _ui.value.activeServer?.id
+            val nextSettings = updatedSettings
+            if (serverId != null && nextSettings != null) {
+                rememberChatSettings(serverId, active.profileId, active.projectName, active.chatId, nextSettings)
+            }
         }
         val sessionId = active.sessionId ?: return null
         val payload = JSONObject(extra.toString()).put("id", sessionId)
@@ -1241,7 +1374,9 @@ class UtaruRepository(
 
     private fun applyChatPacket(packet: ChatPacket) {
         val list = synchronized(messagesLock) {
-            if (packet.full) liveMessages.clear()
+            if (packet.full && (packet.items.isNotEmpty() || packet.info?.connecting != true || liveMessages.isEmpty())) {
+                liveMessages.clear()
+            }
             packet.items.forEach { item ->
                 val prev = liveMessages[item.id]
                 liveMessages[item.id] = if (prev != null && !packet.full) {
@@ -1256,6 +1391,7 @@ class UtaruRepository(
             }
             liveMessages.values.toList()
         }
+        var latestMergedSettings: ChatSettings? = null
         _ui.update { state ->
             val resolvedChatId = packet.info?.chat?.takeIf { it.isNotBlank() }
             val updatedActive = if (resolvedChatId != null && state.activeChat != null && !state.activeChat.isDemo && state.activeChat.chatId != resolvedChatId) {
@@ -1263,11 +1399,13 @@ class UtaruRepository(
             } else {
                 state.activeChat
             }
+            val mergedSettings = JsonParsers.mergeChatSettings(state.chatSettings, packet.settings)
+            latestMergedSettings = mergedSettings
             state.copy(
                 activeChat = updatedActive,
                 chatMessages = list,
                 chatInfo = packet.info ?: state.chatInfo,
-                chatSettings = packet.settings ?: state.chatSettings,
+                chatSettings = mergedSettings,
                 chatApprovals = if (packet.full || packet.hasApprovals) packet.approvals else state.chatApprovals,
                 chatQueued = if (packet.full || packet.hasQueued) packet.queued else state.chatQueued,
                 chatQueuePaused = if (packet.full || packet.hasQueuePaused) packet.queuePaused else state.chatQueuePaused,
@@ -1282,7 +1420,15 @@ class UtaruRepository(
         val server = _ui.value.activeServer
         val active = _ui.value.activeChat
         val chatId = packet.info?.chat ?: active?.chatId
+        val settingsToCache = latestMergedSettings
+        if (server != null && active != null && !active.isDemo && settingsToCache != null &&
+            (settingsToCache.models.isNotEmpty() || settingsToCache.modes.isNotEmpty())
+        ) {
+            rememberChatSettings(server.id, active.profileId, active.projectName, chatId, settingsToCache)
+        }
         if (server != null && active != null && !active.isDemo && chatId != null && packet.info?.connecting != true && list.isNotEmpty()) {
+            val chatKey = chatCacheKey(server.id, active.profileId, active.projectName, chatId)
+            synchronized(chatCacheLock) { chatMessagesCache[chatKey] = list }
             scope.launch {
                 val entities = list.mapIndexed { idx, m ->
                     CachedMessageEntity(server.id, active.profileId, active.projectName, chatId, m.id, idx, m.role, m.text, m.sentAt, m.durationMs)

@@ -673,47 +673,109 @@ object JsonParsers {
         )
     }
 
+    fun parseChatSettings(s: JSONObject): ChatSettings {
+        val att = s.optJSONObject("attachments")
+        fun parseOptions(key: String): Pair<String, List<SelectOption>> {
+            val field = s.optJSONObject(key) ?: return "" to emptyList()
+            val cur = field.optString("current")
+            val vals = field.optJSONArray("values").toObjectList().map {
+                SelectOption(
+                    id = it.optString("id", it.optString("value")),
+                    label = it.optString("label", it.optString("name", it.optString("id"))),
+                    efforts = it.optJSONArray("efforts").toStringList(),
+                )
+            }
+            return cur to vals
+        }
+        val (modeCur, modeVals) = parseOptions("mode")
+        val (modelCur, modelVals) = parseOptions("model")
+        val (effortCur, effortVals) = parseOptions("effort")
+        val (summaryCur, summaryVals) = parseOptions("summary")
+        return ChatSettings(
+            provider = s.optString("provider"),
+            modeCurrent = modeCur,
+            modes = modeVals,
+            modelCurrent = modelCur,
+            models = modelVals,
+            effortCurrent = effortCur,
+            efforts = effortVals,
+            summaryCurrent = summaryCur,
+            summaries = summaryVals,
+            commands = s.optJSONArray("commands").toStringList(),
+            history = s.optBoolean("history"),
+            canFork = s.optBoolean("canFork"),
+            thinking = if (s.has("thinking") && !s.isNull("thinking")) s.optBoolean("thinking") else null,
+            attachmentsImage = att?.optBoolean("image", true) ?: true,
+            attachmentsText = att?.optBoolean("text", true) ?: true,
+            attachmentsPdf = att?.optBoolean("pdf", true) ?: true,
+            attachmentsAudio = att?.optBoolean("audio", true) ?: true,
+            attachmentsVideo = att?.optBoolean("video", true) ?: true,
+        )
+    }
+
+    fun serializeChatSettings(cs: ChatSettings): JSONObject {
+        fun encodeOptions(current: String, values: List<SelectOption>): JSONObject =
+            JSONObject()
+                .put("current", current)
+                .put(
+                    "values",
+                    JSONArray().apply {
+                        values.forEach { opt ->
+                            put(
+                                JSONObject()
+                                    .put("id", opt.id)
+                                    .put("label", opt.label)
+                                    .apply {
+                                        if (opt.efforts.isNotEmpty()) put("efforts", JSONArray(opt.efforts))
+                                    },
+                            )
+                        }
+                    },
+                )
+        return JSONObject()
+            .put("provider", cs.provider)
+            .put("mode", encodeOptions(cs.modeCurrent, cs.modes))
+            .put("model", encodeOptions(cs.modelCurrent, cs.models))
+            .put("effort", encodeOptions(cs.effortCurrent, cs.efforts))
+            .put("summary", encodeOptions(cs.summaryCurrent, cs.summaries))
+            .put("commands", JSONArray(cs.commands))
+            .put("history", cs.history)
+            .put("canFork", cs.canFork)
+            .apply { cs.thinking?.let { put("thinking", it) } }
+            .put(
+                "attachments",
+                JSONObject()
+                    .put("image", cs.attachmentsImage)
+                    .put("text", cs.attachmentsText)
+                    .put("pdf", cs.attachmentsPdf)
+                    .put("audio", cs.attachmentsAudio)
+                    .put("video", cs.attachmentsVideo),
+            )
+    }
+
+    fun mergeChatSettings(cached: ChatSettings?, incoming: ChatSettings?): ChatSettings? {
+        if (incoming == null) return cached
+        if (cached == null) return incoming
+        val keepModes = incoming.modes.isEmpty() && cached.modes.isNotEmpty()
+        val keepModels = incoming.models.isEmpty() && cached.models.isNotEmpty()
+        val keepSummaries = incoming.summaries.isEmpty() && cached.summaries.isNotEmpty()
+        return incoming.copy(
+            provider = incoming.provider.ifBlank { cached.provider },
+            modeCurrent = if (keepModes) cached.modeCurrent else incoming.modeCurrent,
+            modes = if (keepModes) cached.modes else incoming.modes,
+            modelCurrent = if (keepModels) cached.modelCurrent else incoming.modelCurrent,
+            models = if (keepModels) cached.models else incoming.models,
+            effortCurrent = if (keepModels) cached.effortCurrent else incoming.effortCurrent,
+            efforts = if (keepModels) cached.efforts else incoming.efforts,
+            summaryCurrent = if (keepSummaries) cached.summaryCurrent else incoming.summaryCurrent,
+            summaries = if (keepSummaries) cached.summaries else incoming.summaries,
+            commands = if (incoming.commands.isEmpty() && cached.commands.isNotEmpty()) cached.commands else incoming.commands,
+        )
+    }
+
     fun parseChatPacket(o: JSONObject): ChatPacket {
         val settingsObj = o.optJSONObject("settings")
-        val settings = settingsObj?.let { s ->
-            val att = s.optJSONObject("attachments")
-            fun parseOptions(key: String): Pair<String, List<SelectOption>> {
-                val field = s.optJSONObject(key) ?: return "" to emptyList()
-                val cur = field.optString("current")
-                val vals = field.optJSONArray("values").toObjectList().map {
-                    SelectOption(
-                        id = it.optString("id", it.optString("value")),
-                        label = it.optString("label", it.optString("name", it.optString("id"))),
-                        efforts = it.optJSONArray("efforts").toStringList(),
-                    )
-                }
-                return cur to vals
-            }
-            val (modeCur, modeVals) = parseOptions("mode")
-            val (modelCur, modelVals) = parseOptions("model")
-            val (effortCur, effortVals) = parseOptions("effort")
-            val (summaryCur, summaryVals) = parseOptions("summary")
-            ChatSettings(
-                provider = s.optString("provider"),
-                modeCurrent = modeCur,
-                modes = modeVals,
-                modelCurrent = modelCur,
-                models = modelVals,
-                effortCurrent = effortCur,
-                efforts = effortVals,
-                summaryCurrent = summaryCur,
-                summaries = summaryVals,
-                commands = s.optJSONArray("commands").toStringList(),
-                history = s.optBoolean("history"),
-                canFork = s.optBoolean("canFork"),
-                thinking = if (s.has("thinking") && !s.isNull("thinking")) s.optBoolean("thinking") else null,
-                attachmentsImage = att?.optBoolean("image", true) ?: true,
-                attachmentsText = att?.optBoolean("text", true) ?: true,
-                attachmentsPdf = att?.optBoolean("pdf", true) ?: true,
-                attachmentsAudio = att?.optBoolean("audio", true) ?: true,
-                attachmentsVideo = att?.optBoolean("video", true) ?: true,
-            )
-        }
+        val settings = settingsObj?.let(::parseChatSettings)
         val hasScheduled = o.has("scheduled") && !o.isNull("scheduled")
         val scheduled = if (hasScheduled) o.optJSONObject("scheduled") else null
         val hasPhase = o.has("phase")

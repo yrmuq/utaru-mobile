@@ -32,18 +32,16 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateTo
-import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -127,6 +125,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -566,8 +565,8 @@ fun ChatScreen(
     fun clampSelection(range: TextRange, textLength: Int): TextRange =
         TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
 
-    var showSkillsDialog by remember { mutableStateOf(false) }
     var availableSkills by remember { mutableStateOf<List<SkillItem>>(emptyList()) }
+    var skillsLoading by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var scheduleResponse by remember { mutableStateOf(ScheduleResponse()) }
     var editMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -587,6 +586,10 @@ fun ChatScreen(
 
     DisposableEffect(chatScopeKey) {
         onDispose {
+            if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
+                val sel = clampSelection(savedCursorSelection ?: draft.selection, draft.text.length)
+                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, sel.start, sel.end)
+            }
             runCatching { recorder?.stop() }
             runCatching { recorder?.release() }
             recorder = null
@@ -615,7 +618,11 @@ fun ChatScreen(
     LaunchedEffect(chatScopeKey) {
         if (active != null && !active.isDemo) {
             val loaded = repo.loadDraft(active.profileId, active.projectName, active.chatId)
-            draft = TextFieldValue(loaded, TextRange(loaded.length))
+            val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
+            val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.length) }
+                ?: TextRange(loaded.length)
+            draft = TextFieldValue(loaded, initialSel)
+            savedCursorSelection = initialSel
         }
     }
 
@@ -632,7 +639,13 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(composerFocused, pendingCursorRestore) {
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
+    var pendingClearFocusAfterImeHide by remember(chatScopeKey) { mutableStateOf(false) }
+
+    LaunchedEffect(composerFocused, pendingCursorRestore, imeBottomPx) {
         if (composerFocused && pendingCursorRestore) {
             savedCursorSelection?.let { saved ->
                 val clamped = clampSelection(saved, draft.text.length)
@@ -640,8 +653,10 @@ fun ChatScreen(
                     draft = draft.copy(selection = clamped)
                 }
             }
-            delay(180)
-            pendingCursorRestore = false
+            if (imeBottomPx > 0) {
+                delay(140)
+                pendingCursorRestore = false
+            }
         }
     }
 
@@ -666,7 +681,7 @@ fun ChatScreen(
         if (timeline.isNotEmpty() && !initialScrolled) {
             timeline.forEach { seenKeys.add(it.key) }
             followBottom = true
-            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+            listState.scrollToItem(bottomSentinelIndex)
             initialScrolled = true
         } else if (initialScrolled) {
             // Mark newly arrived user messages for smooth slide-up entrance
@@ -680,7 +695,7 @@ fun ChatScreen(
                 }
             }
             if (addedNew && followBottom && timeline.isNotEmpty()) {
-                listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+                listState.scrollToItem(bottomSentinelIndex)
             }
         }
     }
@@ -699,15 +714,9 @@ fun ChatScreen(
         btwCard?.second?.length,
     ) {
         if (initialScrolled && followBottom && timeline.isNotEmpty()) {
-            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+            listState.scrollToItem(bottomSentinelIndex)
         }
     }
-
-    val density = LocalDensity.current
-    val view = LocalView.current
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    var prevImeBottomPx by remember(chatScopeKey) { mutableIntStateOf(0) }
-    var pendingClearFocusAfterImeHide by remember(chatScopeKey) { mutableStateOf(false) }
 
     fun findActivityWindow(): android.view.Window? {
         var c: Context = context
@@ -737,22 +746,30 @@ fun ChatScreen(
         if (forceScrollSignal > 0 && timeline.isNotEmpty()) {
             followBottom = true
             if (imeBottomPx > 0 || pendingClearFocusAfterImeHide) {
-                listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+                listState.scrollToItem(bottomSentinelIndex)
             } else {
-                listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+                listState.animateScrollToItem(bottomSentinelIndex)
             }
         }
     }
 
-    // 3) Keep pinned to bottom as IME animates up/down while following; clear focus only after IME finishes hiding
+    // 3) Keep pinned to bottom as IME animates up/down while following; save cursor & clear focus when IME hides
     LaunchedEffect(imeBottomPx) {
         if (imeBottomPx > prevImeBottomPx) {
             pendingClearFocusAfterImeHide = false
         }
         if (imeBottomPx != prevImeBottomPx && followBottom && timeline.isNotEmpty()) {
-            listState.scrollToItem(bottomSentinelIndex, Int.MAX_VALUE)
+            listState.scrollToItem(bottomSentinelIndex)
         }
-        if (imeBottomPx == 0 && pendingClearFocusAfterImeHide) {
+        if (prevImeBottomPx > 0 && imeBottomPx == 0) {
+            val curSel = clampSelection(draft.selection, draft.text.length)
+            savedCursorSelection = curSel
+            if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
+                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, curSel.start, curSel.end)
+            }
+            pendingClearFocusAfterImeHide = false
+            focusManager.clearFocus(force = false)
+        } else if (imeBottomPx == 0 && pendingClearFocusAfterImeHide) {
             pendingClearFocusAfterImeHide = false
             focusManager.clearFocus(force = false)
         }
@@ -773,7 +790,11 @@ fun ChatScreen(
                             upwardDragPx += available.y
                             if (upwardDragPx >= hideKeyboardThresholdPx) {
                                 upwardDragPx = 0f
-                                savedCursorSelection = clampSelection(draft.selection, draft.text.length)
+                                val curSel = clampSelection(draft.selection, draft.text.length)
+                                savedCursorSelection = curSel
+                                if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
+                                    repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, curSel.start, curSel.end)
+                                }
                                 pendingCursorRestore = true
                                 currentHideKeyboardSmoothly()
                             }
@@ -992,7 +1013,7 @@ fun ChatScreen(
                         val slideOffsetPx = with(density) { 42.dp.toPx() } * slideAnim.value
                         Box(
                             modifier = Modifier
-                                .animateItem()
+                                .animateItem(fadeInSpec = null, fadeOutSpec = null)
                                 .widthIn(max = 830.dp)
                                 .fillMaxWidth()
                                 .graphicsLayer {
@@ -1152,7 +1173,7 @@ fun ChatScreen(
                                     .border(1.dp, p.border, CircleShape)
                                     .clickable {
                                         followBottom = true
-                                        scope.launch { listState.animateScrollToItem(bottomSentinelIndex, Int.MAX_VALUE) }
+                                        scope.launch { listState.animateScrollToItem(bottomSentinelIndex) }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1390,7 +1411,15 @@ fun ChatScreen(
                                 incoming
                             }
                         }
+                        val textChanged = next.text != draft.text
                         draft = next
+                        if (imeBottomPx > 0 || textChanged) {
+                            val clamped = clampSelection(next.selection, next.text.length)
+                            savedCursorSelection = clamped
+                            if (!active.isDemo && next.text.isNotEmpty()) {
+                                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, clamped.start, clamped.end)
+                            }
+                        }
                         if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)
                     },
                     attachments = attachments,
@@ -1421,11 +1450,20 @@ fun ChatScreen(
                     },
                     t = t,
                     onPickFiles = { filePicker.launch(arrayOf("*/*")) },
-                    onOpenSkills = {
+                    availableSkills = availableSkills,
+                    skillsLoading = skillsLoading,
+                    onLoadSkills = {
                         scope.launch {
-                            availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
-                            showSkillsDialog = true
+                            skillsLoading = true
+                            try {
+                                availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
+                            } finally {
+                                skillsLoading = false
+                            }
                         }
+                    },
+                    onToggleSkill = { path ->
+                        if (path in selectedSkills) selectedSkills.remove(path) else selectedSkills.add(path)
                     },
                     showScheduleButton = !active.isDemo && active.chatId != null,
                     schedulePending = state.chatScheduledPending,
@@ -1454,8 +1492,16 @@ fun ChatScreen(
                     },
                     onSubmit = { submitComposer(queue = false) },
                     focusRequester = composerFocusRequester,
+                    interceptTapWhenClosed = imeBottomPx == 0,
                     onComposerTap = {
                         pendingClearFocusAfterImeHide = false
+                        if (imeBottomPx == 0) {
+                            val targetSel = savedCursorSelection?.let { clampSelection(it, draft.text.length) }
+                                ?: TextRange(draft.text.length)
+                            draft = draft.copy(selection = targetSel)
+                            savedCursorSelection = targetSel
+                            pendingCursorRestore = true
+                        }
                         composerFocusRequester.requestFocus()
                         val window = findActivityWindow()
                         if (window != null) {
@@ -1484,44 +1530,6 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
                 )
-            }
-        }
-    }
-
-    // Skills picker dialog (dismiss by tapping outside or pressing Back)
-    if (showSkillsDialog) {
-        val winInk = p.windowInk
-        Dialog(onDismissRequest = { showSkillsDialog = false }) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = p.windows,
-                border = BorderStroke(1.dp, p.border),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = t(744),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = winInk.fg,
-                    )
-                    Column(
-                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                        availableSkills.forEach { sk ->
-                            val picked = sk.path in selectedSkills
-                            UtaruActionButton(
-                                onClick = { if (picked) selectedSkills.remove(sk.path) else selectedSkills.add(sk.path) },
-                                selected = picked,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                }
             }
         }
     }
@@ -2427,7 +2435,10 @@ private fun UtaruComposerBar(
     onSelectSummary: (String) -> Unit,
     t: I18n,
     onPickFiles: () -> Unit,
-    onOpenSkills: () -> Unit,
+    availableSkills: List<SkillItem> = emptyList(),
+    skillsLoading: Boolean = false,
+    onLoadSkills: () -> Unit = {},
+    onToggleSkill: (String) -> Unit = {},
     showScheduleButton: Boolean = true,
     schedulePending: Int = 0,
     scheduleMissed: Int = 0,
@@ -2438,6 +2449,7 @@ private fun UtaruComposerBar(
     onToggleVoice: () -> Unit = {},
     onSubmit: () -> Unit,
     focusRequester: FocusRequester? = null,
+    interceptTapWhenClosed: Boolean = false,
     onComposerTap: (() -> Unit)? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -2450,9 +2462,13 @@ private fun UtaruComposerBar(
     val isRu = t.code == "ru"
 
     var showAddMenu by remember { mutableStateOf(false) }
+    var addSubmenu by remember { mutableStateOf("root") }
+    var addDismissedAt by remember { mutableLongStateOf(0L) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var modeDismissedAt by remember { mutableLongStateOf(0L) }
     var showModelMenu by remember { mutableStateOf(false) }
     var modelSubmenu by remember { mutableStateOf("root") }
+    var modelDismissedAt by remember { mutableLongStateOf(0L) }
 
     Surface(
         modifier = modifier,
@@ -2579,7 +2595,7 @@ private fun UtaruComposerBar(
                 .fillMaxWidth()
                 .heightIn(min = 52.dp, max = 168.dp)
                 .let { base ->
-                    if (onComposerTap != null) {
+                    if (onComposerTap != null && !interceptTapWhenClosed) {
                         base.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -2588,29 +2604,42 @@ private fun UtaruComposerBar(
                     } else base
                 }
                 .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)
-            Box(modifier = inputContainerMod) {
-                if (draft.text.isEmpty()) {
-                    Text(
-                        text = when {
-                            recording -> t(1256)
-                            transcribing -> t(1280)
-                            else -> t(307)
-                        },
-                        style = composerTextStyle,
-                        color = p.inputInk.muted,
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 168.dp)) {
+                Box(modifier = inputContainerMod) {
+                    if (draft.text.isEmpty()) {
+                        Text(
+                            text = when {
+                                recording -> t(1256)
+                                transcribing -> t(1280)
+                                else -> t(307)
+                            },
+                            style = composerTextStyle,
+                            color = p.inputInk.muted,
+                        )
+                    }
+                    val textFieldMod = Modifier
+                        .fillMaxWidth()
+                        .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+                        .let { if (onFocusChanged != null) it.onFocusChanged { fs -> onFocusChanged(fs.isFocused) } else it }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        textStyle = composerTextStyle.copy(color = p.inputInk.fg),
+                        cursorBrush = SolidColor(p.inputInk.fg),
+                        modifier = textFieldMod,
                     )
                 }
-                val textFieldMod = Modifier
-                    .fillMaxWidth()
-                    .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
-                    .let { if (onFocusChanged != null) it.onFocusChanged { fs -> onFocusChanged(fs.isFocused) } else it }
-                BasicTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    textStyle = composerTextStyle.copy(color = p.inputInk.fg),
-                    cursorBrush = SolidColor(p.inputInk.fg),
-                    modifier = textFieldMod,
-                )
+                if (interceptTapWhenClosed && onComposerTap != null) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onComposerTap,
+                            ),
+                    )
+                }
             }
 
             // #web-chat-toolbar: [+] [Clock?] ... [ModeShield] [Model · Effort] [Send/Mic]
@@ -2620,32 +2649,127 @@ private fun UtaruComposerBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val composerTouch = (m.composerIcon + 12).dp
-                // [+] menu
+                // [+] menu with inline sliding Skills submenu
                 Box {
                     Box(
                         modifier = Modifier
                             .size(composerTouch)
                             .clip(CircleShape)
-                            .clickable { showAddMenu = true },
+                            .clickable {
+                                val now = SystemClock.uptimeMillis()
+                                if (showAddMenu) {
+                                    showAddMenu = false
+                                } else if (now - addDismissedAt > 250L) {
+                                    showModeMenu = false
+                                    showModelMenu = false
+                                    addSubmenu = "root"
+                                    showAddMenu = true
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.Add, t(746), tint = p.inputInk.fg, modifier = Modifier.size(m.composerIcon.dp))
                     }
                     AnchoredAbovePopup(
                         expanded = showAddMenu,
-                        onDismissRequest = { showAddMenu = false },
+                        onDismissRequest = {
+                            showAddMenu = false
+                            addDismissedAt = SystemClock.uptimeMillis()
+                        },
                         horizontalAnchor = PopupHorizontalAnchor.START,
+                        intrinsicWidth = false,
                     ) {
-                        AnchoredPopupRow(
-                            label = if (isRu) "Файлы" else "Files",
-                            leading = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
-                            onClick = { showAddMenu = false; onPickFiles() },
-                        )
-                        AnchoredPopupRow(
-                            label = t(744),
-                            leading = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
-                            onClick = { showAddMenu = false; onOpenSkills() },
-                        )
+                        AnimatedContent(
+                            targetState = addSubmenu,
+                            transitionSpec = {
+                                if (targetState != "root" && initialState == "root") {
+                                    (slideInHorizontally(tween(200)) { -it } + fadeIn(tween(150)))
+                                        .togetherWith(slideOutHorizontally(tween(200)) { it } + fadeOut(tween(150)))
+                                } else if (targetState == "root" && initialState != "root") {
+                                    (slideInHorizontally(tween(200)) { it } + fadeIn(tween(150)))
+                                        .togetherWith(slideOutHorizontally(tween(200)) { -it } + fadeOut(tween(150)))
+                                } else {
+                                    fadeIn(tween(150)).togetherWith(fadeOut(tween(150)))
+                                }
+                            },
+                            label = "addSubmenuSlide",
+                        ) { currentAddSubmenu ->
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(min = 160.dp, max = 280.dp)
+                                    .width(IntrinsicSize.Max),
+                            ) {
+                                when (currentAddSubmenu) {
+                                    "skills" -> {
+                                        if (skillsLoading && availableSkills.isEmpty()) {
+                                            Text(
+                                                text = t(1206),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = p.submenuInk.muted,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            )
+                                        } else if (availableSkills.isEmpty()) {
+                                            Text(
+                                                text = t(745),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = p.submenuInk.muted,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            )
+                                        } else {
+                                            availableSkills.forEach { sk ->
+                                                val picked = sk.path in selectedSkills
+                                                AnchoredPopupRow(
+                                                    label = sk.name,
+                                                    selected = picked,
+                                                    onClick = {
+                                                        showAddMenu = false
+                                                        onToggleSkill(sk.path)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        UtaruDivider()
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { addSubmenu = "root" }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = t(27),
+                                                tint = p.submenuInk.fg,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        AnchoredPopupRow(
+                                            label = if (isRu) "Файлы" else "Files",
+                                            leading = { Icon(Icons.Rounded.AttachFile, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                                            onClick = { showAddMenu = false; onPickFiles() },
+                                        )
+                                        AnchoredPopupRow(
+                                            label = t(744),
+                                            leading = { Icon(Icons.Rounded.Extension, null, tint = p.submenuInk.fg, modifier = Modifier.size(18.dp)) },
+                                            trailing = {
+                                                Icon(
+                                                    Icons.Rounded.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = p.submenuInk.muted,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                onLoadSkills()
+                                                addSubmenu = "skills"
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2691,14 +2815,26 @@ private fun UtaruComposerBar(
                             modifier = Modifier
                                 .size(composerTouch)
                                 .clip(CircleShape)
-                                .clickable { showModeMenu = true },
+                                .clickable {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (showModeMenu) {
+                                        showModeMenu = false
+                                    } else if (now - modeDismissedAt > 250L) {
+                                        showAddMenu = false
+                                        showModelMenu = false
+                                        showModeMenu = true
+                                    }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             UtaruModeShield(modeId = activeMode, surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
                         }
                         AnchoredAbovePopup(
                             expanded = showModeMenu,
-                            onDismissRequest = { showModeMenu = false },
+                            onDismissRequest = {
+                                showModeMenu = false
+                                modeDismissedAt = SystemClock.uptimeMillis()
+                            },
                             horizontalAnchor = PopupHorizontalAnchor.CENTER,
                         ) {
                             settings?.modes.orEmpty().forEach { opt ->
@@ -2742,12 +2878,25 @@ private fun UtaruComposerBar(
                             modifier = Modifier
                                 .widthIn(max = 200.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { modelSubmenu = "root"; showModelMenu = true }
+                                .clickable {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (showModelMenu) {
+                                        showModelMenu = false
+                                    } else if (now - modelDismissedAt > 250L) {
+                                        showAddMenu = false
+                                        showModeMenu = false
+                                        modelSubmenu = "root"
+                                        showModelMenu = true
+                                    }
+                                }
                                 .padding(horizontal = 8.dp, vertical = 7.dp),
                         )
                         AnchoredAbovePopup(
                             expanded = showModelMenu,
-                            onDismissRequest = { showModelMenu = false },
+                            onDismissRequest = {
+                                showModelMenu = false
+                                modelDismissedAt = SystemClock.uptimeMillis()
+                            },
                             horizontalAnchor = PopupHorizontalAnchor.CENTER,
                             intrinsicWidth = false,
                         ) {
@@ -3033,6 +3182,7 @@ private fun WheelNumberPicker(
     value: Int,
     range: IntRange,
     onValueChange: (Int) -> Unit,
+    syncKey: Any = Unit,
     padZero: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -3052,29 +3202,39 @@ private fun WheelNumberPicker(
     val wheelState = rememberLazyListState(initialFirstVisibleItemIndex = centerBase + clampedInitial)
     val itemHeight = 40.dp
     val itemHeightPx = with(density) { itemHeight.toPx() }
-    val decaySpec = rememberSplineBasedDecay<Float>()
-    val wheelEaseOut = remember { CubicBezierEasing(0.18f, 0.89f, 0.32f, 1.0f) }
+    val wheelDecelEasing = remember {
+        Easing { t ->
+            val u = 1f - t
+            1f - u * u * (0.4f + 0.6f * u)
+        }
+    }
 
-    val flingBehavior = remember(wheelState, itemHeightPx, decaySpec) {
+    val flingBehavior = remember(wheelState, itemHeightPx) {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
                 val currentOffsetPx = wheelState.firstVisibleItemScrollOffset.toFloat()
-                val rawDecayPx = decaySpec.calculateTargetValue(0f, initialVelocity)
-                val projectedPx = currentOffsetPx + rawDecayPx
+                val vItems = initialVelocity / itemHeightPx
+                val isFlick = abs(vItems) >= 2.5f
+                val decelItemsPerSec2 = 22f
+                val rawDecayItems = if (isFlick) {
+                    ((vItems * abs(vItems)) / (2f * decelItemsPerSec2)).coerceIn(-36f, 36f)
+                } else {
+                    0f
+                }
+                val projectedPx = currentOffsetPx + (rawDecayItems * itemHeightPx)
                 val targetSlotDelta = (projectedPx / itemHeightPx).roundToInt()
                 val snappedDeltaPx = (targetSlotDelta * itemHeightPx) - currentOffsetPx
                 val distancePx = abs(snappedDeltaPx)
                 if (distancePx < 0.5f) return 0f
 
-                val isFlick = abs(initialVelocity) > 150f
                 val durationMs = if (isFlick) {
-                    ((distancePx / abs(initialVelocity).coerceAtLeast(300f)) * 1850f)
+                    ((2.6f * distancePx / abs(initialVelocity).coerceAtLeast(1f)) * 1000f)
                         .toInt()
-                        .coerceIn(240, 1150)
+                        .coerceIn(240, 1450)
                 } else {
                     160
                 }
-                val easing = if (isFlick) wheelEaseOut else FastOutSlowInEasing
+                val easing = if (isFlick) wheelDecelEasing else FastOutSlowInEasing
 
                 var lastVal = 0f
                 AnimationState(initialValue = 0f).animateTo(
@@ -3084,6 +3244,7 @@ private fun WheelNumberPicker(
                     val delta = this.value - lastVal
                     val consumed = scrollBy(delta)
                     lastVal += consumed
+                    if (abs(delta - consumed) > 1f) cancelAnimation()
                 }
                 return 0f
             }
@@ -3107,6 +3268,7 @@ private fun WheelNumberPicker(
     }
 
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentValue by rememberUpdatedState(value)
     var lastEmitted by remember { mutableIntStateOf(value) }
     LaunchedEffect(centerIndex) {
         val nextVal = range.first + (centerIndex % count)
@@ -3117,12 +3279,12 @@ private fun WheelNumberPicker(
         }
     }
 
-    // Sync wheel if caller updates value programmatically (e.g., tapping Edit or switching tabs)
-    LaunchedEffect(value) {
-        val curVal = range.first + (centerIndex % count)
-        if (value != curVal && value in range) {
-            lastEmitted = value
-            wheelState.scrollToItem(centerBase + (value - range.first))
+    // Only jump programmatically on explicit external sync (tab switch or Edit tapped), never mid-fling!
+    LaunchedEffect(syncKey) {
+        val target = currentValue
+        if (target in range) {
+            lastEmitted = target
+            wheelState.scrollToItem(centerBase + (target - range.first))
         }
     }
 
@@ -3204,10 +3366,10 @@ private fun ScheduleDialog(
     var exactMinute by remember { mutableIntStateOf((initialResponse.serverWallMinute ?: 0).coerceIn(0, 59)) }
     var timerHours by remember { mutableIntStateOf(0) }
     var timerMinutes by remember { mutableIntStateOf(30) }
+    var editSyncNonce by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(TextFieldValue("")) }
     val scheduleAttachments = remember { mutableStateListOf<AttachmentDraft>() }
     val scheduleSkills = remember { mutableStateListOf<String>() }
-    var showScheduleSkillsDialog by remember { mutableStateOf(false) }
     var scheduleRangeIdx by remember { mutableStateOf<Int?>(null) }
     var scheduleRangeText by remember { mutableStateOf("") }
     var selMode by remember { mutableStateOf<String?>(null) }
@@ -3340,6 +3502,7 @@ private fun ScheduleDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val wheelSyncKey = "$kind:$editSyncNonce"
                         WheelNumberPicker(
                             value = if (kind == "time") exactHour else timerHours,
                             range = 0..23,
@@ -3347,6 +3510,7 @@ private fun ScheduleDialog(
                                 if (kind == "time") exactHour = next else timerHours = next
                                 formError = null
                             },
+                            syncKey = wheelSyncKey,
                             padZero = true,
                             modifier = Modifier.width(68.dp),
                         )
@@ -3367,6 +3531,7 @@ private fun ScheduleDialog(
                                 if (kind == "time") exactMinute = next else timerMinutes = next
                                 formError = null
                             },
+                            syncKey = wheelSyncKey,
                             padZero = true,
                             modifier = Modifier.width(68.dp),
                         )
@@ -3423,7 +3588,10 @@ private fun ScheduleDialog(
                     onSelectSummary = { selSummary = it },
                     t = t,
                     onPickFiles = { scheduleFilePicker.launch(arrayOf("*/*")) },
-                    onOpenSkills = { showScheduleSkillsDialog = true },
+                    availableSkills = availableSkills,
+                    onToggleSkill = { path ->
+                        if (path in scheduleSkills) scheduleSkills.remove(path) else scheduleSkills.add(path)
+                    },
                     showScheduleButton = false,
                     voiceAvailable = false,
                     onSubmit = { submitSchedule() },
@@ -3469,6 +3637,7 @@ private fun ScheduleDialog(
                                     val cal = Calendar.getInstance().apply { timeInMillis = item.runAt }
                                     exactHour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
                                     exactMinute = cal.get(Calendar.MINUTE).coerceIn(0, 59)
+                                    editSyncNonce += 1
                                     selMode = item.mode
                                     selModel = item.model
                                     selEffort = item.effort
@@ -3491,42 +3660,6 @@ private fun ScheduleDialog(
                                     }
                                 }
                             }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showScheduleSkillsDialog) {
-        Dialog(onDismissRequest = { showScheduleSkillsDialog = false }) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = p.windows,
-                border = BorderStroke(1.dp, p.border),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = t(744),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = winInk.fg,
-                    )
-                    Column(
-                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        if (availableSkills.isEmpty()) Text(t(745), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                        availableSkills.forEach { sk ->
-                            val picked = sk.path in scheduleSkills
-                            UtaruActionButton(
-                                onClick = { if (picked) scheduleSkills.remove(sk.path) else scheduleSkills.add(sk.path) },
-                                selected = picked,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text((if (picked) "✓ " else "") + sk.name, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
