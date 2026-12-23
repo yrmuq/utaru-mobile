@@ -636,29 +636,29 @@ private fun UtaruWorkspaceShell(
                 onDismiss = { settingsOpen = false; settingsActiveTab = null },
             )
         }
+
+        if (showSecurityJournal) {
+            SecurityJournalDialog(
+                repo = repo,
+                onJumpToChat = { profId, projName, chatId ->
+                    workspaceView = WorkspaceView.CHAT
+                    repo.openChat(profId, projName, chatId)
+                    if (!wide) sidebarOpen = false
+                },
+                onJumpToBot = { bid ->
+                    selectedBotId = bid
+                    workspaceView = WorkspaceView.BOT
+                    if (!wide) sidebarOpen = false
+                },
+                onDismiss = { showSecurityJournal = false },
+            )
+        }
     }
 
     // --- Unified Workspace Modals ---
 
     if (showThemeEditor) {
         ThemeEditorDialog(state = state, repo = repo, onDismiss = { showThemeEditor = false })
-    }
-
-    if (showSecurityJournal) {
-        SecurityJournalDialog(
-            repo = repo,
-            onJumpToChat = { profId, projName, chatId ->
-                workspaceView = WorkspaceView.CHAT
-                repo.openChat(profId, projName, chatId)
-                if (!wide) sidebarOpen = false
-            },
-            onJumpToBot = { bid ->
-                selectedBotId = bid
-                workspaceView = WorkspaceView.BOT
-                if (!wide) sidebarOpen = false
-            },
-            onDismiss = { showSecurityJournal = false },
-        )
     }
 
     if (showRecovery) {
