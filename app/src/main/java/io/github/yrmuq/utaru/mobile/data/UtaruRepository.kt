@@ -147,13 +147,22 @@ class UtaruRepository(
     private var splitChatViewing = false
     private val liveMessages = LinkedHashMap<String, ChatMessage>()
     private val splitLiveMessages = LinkedHashMap<String, ChatMessage>()
+    private data class CachedRunningChat(
+        val taskStartWallMs: Long,
+        val phase: ChatPhase? = null,
+    )
+
     private val draftCursorsLock = Any()
     private val draftCursors = mutableMapOf<String, Pair<Int, Int>>()
     private val chatCacheLock = Any()
     private val chatSettingsCache = mutableMapOf<String, ChatSettings>()
+    private val runningChatCache = mutableMapOf<String, CachedRunningChat>()
     private val chatMessagesCache = object : LinkedHashMap<String, List<ChatMessage>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ChatMessage>>?): Boolean = size > 25
     }
+
+    private fun isRunningSessionStatus(status: String?): Boolean =
+        status == "working" || status == "waiting" || status == "busy"
 
     private fun chatCacheKey(serverId: String, profileId: String, projectName: String, chatId: String?): String =
         "$serverId|$profileId/$projectName/${chatId ?: "new"}"
@@ -498,6 +507,7 @@ class UtaruRepository(
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
+            runningChatCache.clear()
         }
         _ui.update {
             it.copy(
@@ -572,6 +582,7 @@ class UtaruRepository(
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
+            runningChatCache.clear()
         }
         _ui.update {
             it.copy(
@@ -683,6 +694,21 @@ class UtaruRepository(
         }
         if (serverBotLayout != null) store.botLayout = serverBotLayout
 
+        val activeBusyKeys = snap.sessions
+            .filter { isRunningSessionStatus(it.status) && !it.project.isNullOrBlank() && !it.chat.isNullOrBlank() }
+            .map { chatCacheKey(server.id, it.profile, it.project!!, it.chat) }
+            .toSet()
+        synchronized(chatCacheLock) {
+            val serverPrefix = "${server.id}|"
+            val iter = runningChatCache.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (entry.key.startsWith(serverPrefix) && entry.key !in activeBusyKeys) {
+                    iter.remove()
+                }
+            }
+        }
+
         _ui.update {
             it.copy(
                 state = snap,
@@ -710,6 +736,25 @@ class UtaruRepository(
         chatSocket?.close(1000, "Switching chat")
         chatSocket = null
         val serverId = _ui.value.activeServer?.id
+        val liveBusySession = if (chatId != null) {
+            _ui.value.state.sessions.firstOrNull {
+                it.profile == profileId && it.project == projectName && it.chat == chatId && isRunningSessionStatus(it.status)
+            }
+        } else null
+        val initialRunning = if (serverId != null && chatId != null) {
+            val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
+            synchronized(chatCacheLock) {
+                if (liveBusySession != null) {
+                    runningChatCache[chatKey]
+                } else {
+                    runningChatCache.remove(chatKey)
+                    null
+                }
+            }
+        } else null
+        val initialElapsedMs = if (liveBusySession != null && initialRunning != null) {
+            (System.currentTimeMillis() - initialRunning.taskStartWallMs).coerceAtLeast(0L)
+        } else null
         val initialSettings = if (serverId != null) {
             val chatKey = chatCacheKey(serverId, profileId, projectName, chatId)
             val profileKey = profileSettingsCacheKey(serverId, profileId)
@@ -729,7 +774,7 @@ class UtaruRepository(
             it.copy(
                 activeChat = ActiveChatScope(profileId, projectName, chatId),
                 chatMessages = initialMessages,
-                chatInfo = null,
+                chatInfo = liveBusySession,
                 chatSettings = initialSettings,
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
@@ -737,8 +782,8 @@ class UtaruRepository(
                 chatScheduledPending = 0,
                 chatScheduledMissed = 0,
                 chatSteps = emptyList(),
-                chatPhase = null,
-                chatElapsedMs = null,
+                chatPhase = if (liveBusySession != null) initialRunning?.phase else null,
+                chatElapsedMs = initialElapsedMs,
                 chatTurnId = null,
                 chatConnection = "connecting",
                 pendingOpenChatSignal = if (fromNotification) it.pendingOpenChatSignal + 1 else it.pendingOpenChatSignal,
@@ -779,7 +824,20 @@ class UtaruRepository(
                     return@launch
                 }
             val activeScope = ActiveChatScope(profileId, projectName, session.chat ?: chatId, session.id)
-            _ui.update { it.copy(activeChat = activeScope, chatInfo = session) }
+            val sessionBusy = isRunningSessionStatus(session.status)
+            if (!sessionBusy && activeScope.chatId != null) {
+                synchronized(chatCacheLock) {
+                    runningChatCache.remove(chatCacheKey(server.id, profileId, projectName, activeScope.chatId))
+                }
+            }
+            _ui.update {
+                it.copy(
+                    activeChat = activeScope,
+                    chatInfo = session,
+                    chatElapsedMs = if (sessionBusy) it.chatElapsedMs else null,
+                    chatPhase = if (sessionBusy) it.chatPhase else null,
+                )
+            }
             connectChatSocket(session.id)
             refreshState()
         }
@@ -1421,6 +1479,23 @@ class UtaruRepository(
         val active = _ui.value.activeChat
         val chatId = packet.info?.chat ?: active?.chatId
         val settingsToCache = latestMergedSettings
+        if (server != null && active != null && !active.isDemo && chatId != null) {
+            val runKey = chatCacheKey(server.id, active.profileId, active.projectName, chatId)
+            val curInfo = _ui.value.chatInfo
+            if (isRunningSessionStatus(curInfo?.status)) {
+                val elapsedNow = _ui.value.chatElapsedMs
+                val startWall = if (elapsedNow != null) {
+                    System.currentTimeMillis() - elapsedNow
+                } else {
+                    synchronized(chatCacheLock) { runningChatCache[runKey]?.taskStartWallMs } ?: System.currentTimeMillis()
+                }
+                synchronized(chatCacheLock) {
+                    runningChatCache[runKey] = CachedRunningChat(startWall, _ui.value.chatPhase)
+                }
+            } else if (curInfo != null && curInfo.connecting != true) {
+                synchronized(chatCacheLock) { runningChatCache.remove(runKey) }
+            }
+        }
         if (server != null && active != null && !active.isDemo && settingsToCache != null &&
             (settingsToCache.models.isNotEmpty() || settingsToCache.modes.isNotEmpty())
         ) {

@@ -30,6 +30,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Easing
@@ -559,6 +560,7 @@ fun ChatScreen(
     var initialScrolled by remember(chatScopeKey) { mutableStateOf(false) }
     var followBottom by remember(chatScopeKey) { mutableStateOf(true) }
     var forceScrollSignal by remember(chatScopeKey) { mutableIntStateOf(0) }
+    var stopArmed by remember(chatScopeKey) { mutableStateOf(false) }
     val seenKeys = remember(chatScopeKey) { mutableSetOf<String>() }
     val animatingKeys = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
 
@@ -601,6 +603,16 @@ fun ChatScreen(
     val baseUrl = repo.currentBaseUrl()
     val profileObj = state.state.profiles.firstOrNull { it.id == active?.profileId }
     val isReadOnly = state.chatInfo?.writable == false
+
+    // Auto-collapse two-tap Stop pill back to timer-only after 4s or when task finishes
+    LaunchedEffect(stopArmed, isBusy) {
+        if (!isBusy) {
+            stopArmed = false
+        } else if (stopArmed) {
+            delay(4000)
+            stopArmed = false
+        }
+    }
 
     // Wall-clock anchored elapsed timer (never drifts)
     val elapsedStartMs = remember(isBusy, state.chatElapsedMs) {
@@ -784,6 +796,9 @@ fun ChatScreen(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput) {
+                    if (abs(available.y) > 2f) {
+                        stopArmed = false
+                    }
                     if (available.y > 0f) {
                         followBottom = false
                         if (currentImeBottomPx > 0 || composerFocused) {
@@ -1183,21 +1198,40 @@ fun ChatScreen(
 
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                             if (isBusy) {
-                                val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) }
+                                val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) } ?: 0
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
+                                        .clip(RoundedCornerShape(999.dp))
                                         .background(p.warning)
-                                        .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                                        .clickable { scope.launch { repo.chatCommand("cancel") } }
-                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            if (stopArmed) {
+                                                stopArmed = false
+                                                scope.launch { repo.chatCommand("cancel") }
+                                            } else {
+                                                stopArmed = true
+                                            }
+                                        }
+                                        .animateContentSize(animationSpec = tween(180))
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    if (elapsedSec != null) {
-                                        Text(formatElapsedClock(elapsedSec), style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp), color = p.warningInk.fg)
+                                    Text(
+                                        text = formatElapsedClock(elapsedSec),
+                                        style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.SemiBold),
+                                        color = p.warningInk.fg,
+                                        maxLines = 1,
+                                    )
+                                    if (stopArmed) {
+                                        Text(
+                                            text = t(313),
+                                            fontSize = m.chatOverlayText.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.warningInk.fg,
+                                            maxLines = 1,
+                                        )
                                     }
-                                    Text(t(313), fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Bold, color = p.warningInk.fg)
                                 }
                             }
                         }
@@ -1412,6 +1446,7 @@ fun ChatScreen(
                             }
                         }
                         val textChanged = next.text != draft.text
+                        if (textChanged) stopArmed = false
                         draft = next
                         if (imeBottomPx > 0 || textChanged) {
                             val clamped = clampSelection(next.selection, next.text.length)
@@ -1494,6 +1529,7 @@ fun ChatScreen(
                     focusRequester = composerFocusRequester,
                     interceptTapWhenClosed = imeBottomPx == 0,
                     onComposerTap = {
+                        stopArmed = false
                         pendingClearFocusAfterImeHide = false
                         if (imeBottomPx == 0) {
                             val targetSel = savedCursorSelection?.let { clampSelection(it, draft.text.length) }
@@ -1512,6 +1548,7 @@ fun ChatScreen(
                     },
                     onFocusChanged = { isFocused ->
                         composerFocused = isFocused
+                        if (isFocused) stopArmed = false
                         if (isFocused && pendingCursorRestore) {
                             pendingClearFocusAfterImeHide = false
                             savedCursorSelection?.let { saved ->

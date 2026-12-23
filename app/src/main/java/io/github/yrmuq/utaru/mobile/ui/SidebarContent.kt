@@ -1597,12 +1597,18 @@ private fun SidebarProjectBlock(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onToggleArchive() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        UtaruTreeCaret(expanded = archiveExpanded, color = sbInk.muted, size = 8.dp)
-                        Text(t(35, "count" to archivedChats.size), style = MaterialTheme.typography.labelSmall, color = sbInk.muted)
+                        UtaruTreeCaret(expanded = archiveExpanded, color = sbInk.muted, size = (m.sidebarRowIcon * 0.5f).coerceAtLeast(9f).dp)
+                        Text(
+                            text = t(35, "count" to archivedChats.size),
+                            fontSize = m.sidebarChatText.sp,
+                            color = sbInk.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     if (archiveExpanded) {
                         archivedChats.forEach { ch ->
@@ -1694,7 +1700,7 @@ private fun SidebarChatRow(
                     modifier = Modifier.weight(1f),
                 )
                 if (isForeign) {
-                    Text(t(31), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
+                    UtaruReadOnlyBadge()
                 }
             }
 

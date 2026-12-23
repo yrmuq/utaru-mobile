@@ -35,7 +35,7 @@ class UtaruBackgroundService : Service() {
         super.onCreate()
         NotificationHelper.ensureChannels(this)
         val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_SERVICE)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_utaru)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.notif_service_text))
             .setOngoing(true)

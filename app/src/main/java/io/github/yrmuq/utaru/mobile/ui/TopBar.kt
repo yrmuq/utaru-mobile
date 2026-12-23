@@ -243,7 +243,7 @@ fun UtaruTopBar(
                                         modifier = Modifier.size(m.sidebarRowIcon.dp),
                                     )
                                 },
-                                text = { Text(t(804), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
+                                text = { Text(if (t.code == "ru") "Новый бот" else "New bot", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onCreateBot() },
                             )
                         }
@@ -328,7 +328,7 @@ fun UtaruTopBar(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (activeChatReadOnly) {
-                        Text(t(31), style = MaterialTheme.typography.labelSmall, color = headerInk.muted)
+                        UtaruReadOnlyBadge()
                     }
                 }
 

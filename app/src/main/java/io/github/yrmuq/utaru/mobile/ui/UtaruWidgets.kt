@@ -460,6 +460,26 @@ fun SidebarToggleIcon(color: Color) {
 }
 
 @Composable
+fun UtaruReadOnlyBadge(modifier: Modifier = Modifier) {
+    val p = LocalUtaruColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(p.buttons)
+            .border(1.dp, p.border, RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "ro",
+            style = UtaruMonoStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+            color = p.buttonsInk.fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 fun UtaruDivider(modifier: Modifier = Modifier, alpha: Float = 1f) {
     val p = LocalUtaruColors.current
     Box(modifier = modifier.fillMaxWidth().height(1.dp).background(p.border.copy(alpha = alpha)))

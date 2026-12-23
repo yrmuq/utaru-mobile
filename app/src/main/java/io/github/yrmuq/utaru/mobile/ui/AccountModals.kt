@@ -361,7 +361,8 @@ private fun formatSecurityTimestamp(atMs: Long): String {
 
 @Composable
 private fun SecurityFilterDropdown(
-    label: String,
+    buttonLabel: String,
+    allLabel: String,
     selectedValue: String,
     options: List<Pair<String, String>>,
     onSelect: (String) -> Unit,
@@ -369,22 +370,20 @@ private fun SecurityFilterDropdown(
 ) {
     val p = LocalUtaruColors.current
     var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = options.firstOrNull { it.first == selectedValue }?.second ?: label
+    val selectedLabel = options.firstOrNull { it.first == selectedValue }?.second ?: buttonLabel
     val isActive = selectedValue.isNotEmpty()
     val bg = if (isActive) p.selected else p.input
     val ink = p.inkFor(bg)
 
     Box(modifier = modifier) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
                 .clip(RoundedCornerShape(9.dp))
                 .background(bg)
                 .border(1.dp, p.border, RoundedCornerShape(9.dp))
                 .clickable { expanded = true }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = selectedLabel,
@@ -392,13 +391,6 @@ private fun SecurityFilterDropdown(
                 color = if (isActive) ink.fg else ink.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = ink.muted,
-                modifier = Modifier.size(16.dp),
             )
         }
         DropdownMenu(
@@ -411,7 +403,7 @@ private fun SecurityFilterDropdown(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = label,
+                        text = allLabel,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = if (selectedValue.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
                         ),
@@ -606,37 +598,37 @@ fun SecurityJournalDialog(
                     }
                 }
 
-                // Compact filter dropdowns (Account / Project / Tool)
+                // Compact content-sized filter pills (Accounts / Projects / Tools)
                 if (showFilters) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (profileOptions.isNotEmpty() || filterProfile.isNotEmpty()) {
                             SecurityFilterDropdown(
-                                label = t(1114),
+                                buttonLabel = if (isRu) "Аккаунты" else "Accounts",
+                                allLabel = t(1114),
                                 selectedValue = filterProfile,
                                 options = profileOptions,
                                 onSelect = { filterProfile = it },
-                                modifier = Modifier.weight(1f),
                             )
                         }
                         if (projectOptions.isNotEmpty() || filterProject.isNotEmpty()) {
                             SecurityFilterDropdown(
-                                label = t(1115),
+                                buttonLabel = if (isRu) "Проекты" else "Projects",
+                                allLabel = t(1115),
                                 selectedValue = filterProject,
                                 options = projectOptions,
                                 onSelect = { filterProject = it },
-                                modifier = Modifier.weight(1f),
                             )
                         }
                         if (toolOptions.isNotEmpty() || filterTool.isNotEmpty()) {
                             SecurityFilterDropdown(
-                                label = t(1116),
+                                buttonLabel = if (isRu) "Инструменты" else "Tools",
+                                allLabel = t(1116),
                                 selectedValue = filterTool,
                                 options = toolOptions,
                                 onSelect = { filterTool = it },
-                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
