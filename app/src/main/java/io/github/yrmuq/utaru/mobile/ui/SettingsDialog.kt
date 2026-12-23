@@ -1691,9 +1691,9 @@ internal fun SettingsRow(
 internal fun SettingsSwitchRow(
     label: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
     enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
     UtaruSwitchRow(
         label = label,

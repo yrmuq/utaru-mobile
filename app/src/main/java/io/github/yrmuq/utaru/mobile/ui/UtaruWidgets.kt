@@ -638,7 +638,7 @@ fun UtaruModalDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    headerActions?.invoke()
+                    headerActions?.invoke(this)
                     UtaruIconBtn(onClick = onDismiss, size = 38.dp) {
                         Icon(
                             Icons.Rounded.Close,
