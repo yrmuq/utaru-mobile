@@ -179,6 +179,7 @@ import io.github.yrmuq.utaru.mobile.data.ApprovalItem
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
 import io.github.yrmuq.utaru.mobile.data.ChatFileRef
 import io.github.yrmuq.utaru.mobile.data.ChatMessage
+import io.github.yrmuq.utaru.mobile.data.ChatSettings
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.QueueItem
