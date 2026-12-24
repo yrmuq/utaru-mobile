@@ -331,13 +331,32 @@ private fun UtaruWorkspaceShell(
         // On phone, sidebar is the primary full-screen home view; on wide, shown alongside workspace
         var sidebarOpen by remember(wide) { mutableStateOf(true) }
 
-        // React to notification deep-links
+        // React to notification deep-links and Theme Demo requests
         LaunchedEffect(state.pendingOpenChatSignal) {
             if (state.pendingOpenChatSignal > 0) {
+                if (state.activeChat != null) {
+                    workspaceView = WorkspaceView.CHAT
+                    sidebarMode = SidebarMode.CHATS
+                    settingsOpen = false
+                    if (!wide) sidebarOpen = false
+                }
+                repo.consumeOpenChatSignal()
+            }
+        }
+
+        // Never leave a phone stranded on the empty chat screen with no open chat
+        LaunchedEffect(wide, workspaceView, state.activeChat, sidebarOpen) {
+            if (!wide && workspaceView == WorkspaceView.CHAT && state.activeChat == null && !sidebarOpen) {
+                sidebarOpen = true
+            }
+        }
+
+        val reloadEmptyChats: () -> Unit = {
+            repo.reloadChats()
+            if (!wide) {
                 workspaceView = WorkspaceView.CHAT
                 sidebarMode = SidebarMode.CHATS
-                settingsOpen = false
-                if (!wide) sidebarOpen = false
+                sidebarOpen = true
             }
         }
 
@@ -539,6 +558,7 @@ private fun UtaruWorkspaceShell(
                                     state = state,
                                     repo = repo,
                                     onOpenDiff = { diffProjectName = it },
+                                    onReloadEmpty = reloadEmptyChats,
                                     modifier = mod,
                                 )
                             }
@@ -565,6 +585,7 @@ private fun UtaruWorkspaceShell(
                                         state = state,
                                         repo = repo,
                                         onOpenDiff = { diffProjectName = it },
+                                        onReloadEmpty = reloadEmptyChats,
                                         modifier = Modifier.weight(1f - splitRatio).fillMaxHeight(),
                                     )
                                     // Draggable split divider (persisted!)
@@ -596,6 +617,7 @@ private fun UtaruWorkspaceShell(
                                     state = state,
                                     repo = repo,
                                     onOpenDiff = { diffProjectName = it },
+                                    onReloadEmpty = reloadEmptyChats,
                                     modifier = mod,
                                 )
                             }

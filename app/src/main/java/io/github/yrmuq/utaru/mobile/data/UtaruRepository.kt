@@ -596,6 +596,19 @@ class UtaruRepository(
         }
     }
 
+    fun consumeOpenChatSignal() {
+        _ui.update { if (it.pendingOpenChatSignal != 0) it.copy(pendingOpenChatSignal = 0) else it }
+    }
+
+    fun reloadChats() {
+        if (!_ui.value.authenticated) return
+        scope.launch {
+            if (!_ui.value.eventsConnected) connectEvents()
+            refreshState()
+            _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
+        }
+    }
+
     fun onAppPause() {
         appInForeground = false
         appPausedAtMs = System.currentTimeMillis()
@@ -1473,10 +1486,10 @@ class UtaruRepository(
             .filter { it.profile == profileId && it.project == projectName && it.chat == chatId }
             .map { it.id }
         val toStop = (listOfNotNull(activeSid) + matchingSessions).distinct()
+        if (activeSid != null) closeChatSocketQuietly("Restarting chat")
         for (sid in toStop) {
             runAuthed { base, tok -> api.stopSession(base, tok, sid) }
         }
-        if (activeSid != null) closeChat()
         refreshState()
         openChat(profileId, projectName, chatId)
     }

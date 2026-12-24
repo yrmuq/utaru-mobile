@@ -111,6 +111,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.ForkRight
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
@@ -534,6 +535,7 @@ fun ChatScreen(
     state: AppUiState,
     repo: UtaruRepository,
     onOpenDiff: (String) -> Unit,
+    onReloadEmpty: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val t = repo.i18n
@@ -1200,8 +1202,28 @@ fun ChatScreen(
 
     UtaruBackgroundBox(modifier = modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         if (active == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(t(11), style = MaterialTheme.typography.bodyMedium, color = p.bgInk.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    t(11),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = p.bgInk.muted,
+                    textAlign = TextAlign.Center,
+                )
+                UtaruIconBtn(
+                    onClick = { onReloadEmpty?.invoke() ?: repo.reloadChats() },
+                    size = 44.dp,
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = t(1061),
+                        tint = p.bgInk.muted,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
             return@UtaruBackgroundBox
         }
