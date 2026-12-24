@@ -1,5 +1,15 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -55,6 +65,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +93,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -1325,4 +1343,77 @@ fun UtaruSwitchRow(
             enabled = enabled,
         )
     }
+}
+
+private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val LOCAL_NETWORK_PREFS = "utaru_permissions"
+private const val LOCAL_NETWORK_REQUESTED_KEY = "local_network_requested"
+
+private fun hasLocalNetworkPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 37 ||
+        ContextCompat.checkSelfPermission(context, LOCAL_NETWORK_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+private fun openAppDetailsSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+@Composable
+fun LocalNetworkPermissionRow(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    if (Build.VERSION.SDK_INT < 37) return
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefs = remember(context) { context.getSharedPreferences(LOCAL_NETWORK_PREFS, Context.MODE_PRIVATE) }
+    var granted by remember(context) { mutableStateOf(hasLocalNetworkPermission(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = hasLocalNetworkPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        granted = isGranted || hasLocalNetworkPermission(context)
+    }
+
+    UtaruSwitchRow(
+        label = label,
+        checked = granted,
+        modifier = modifier,
+        onCheckedChange = { enable ->
+            val current = hasLocalNetworkPermission(context)
+            granted = current
+            if (!enable) {
+                openAppDetailsSettings(context)
+                return@UtaruSwitchRow
+            }
+            if (current) return@UtaruSwitchRow
+            val activity = context.findHostActivity()
+            val requestedBefore = prefs.getBoolean(LOCAL_NETWORK_REQUESTED_KEY, false)
+            val showRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, LOCAL_NETWORK_PERMISSION)
+            if (requestedBefore && !showRationale) {
+                openAppDetailsSettings(context)
+            } else {
+                prefs.edit { putBoolean(LOCAL_NETWORK_REQUESTED_KEY, true) }
+                launcher.launch(LOCAL_NETWORK_PERMISSION)
+            }
+        },
+    )
 }

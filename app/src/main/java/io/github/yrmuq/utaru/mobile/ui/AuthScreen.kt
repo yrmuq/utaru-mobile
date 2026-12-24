@@ -295,6 +295,8 @@ fun AuthScreen(
                     Text(hint.orEmpty(), style = MaterialTheme.typography.bodySmall, color = p.link)
                 }
 
+                LocalNetworkPermissionRow(label = t(2065))
+
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

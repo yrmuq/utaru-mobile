@@ -2286,6 +2286,7 @@ private fun SettingsMainTab(
                 }
             }
         }
+        LocalNetworkPermissionRow(label = t(2065))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UtaruActionButton(onClick = onAddServer, modifier = Modifier.weight(1f)) {
                 Text(t(2013), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
