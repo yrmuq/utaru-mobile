@@ -344,28 +344,17 @@ fun AuthScreen(
                     } else {
                         Spacer(Modifier.width(1.dp))
                     }
-                    Box {
-                        val langLabel = when (state.language) {
-                            "en" -> t(392)
-                            "ru" -> t(393)
-                            else -> t(4)
-                        }
-                        UtaruActionButton(onClick = { showLangMenu = true }) {
-                            Text("$langLabel ▾", style = MaterialTheme.typography.bodySmall)
-                        }
-                        DropdownMenu(
-                            expanded = showLangMenu,
-                            onDismissRequest = { showLangMenu = false },
-                            modifier = Modifier.background(p.submenu),
-                        ) {
-                            listOf("auto" to t(4), "en" to t(392), "ru" to t(393)).forEach { (code, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label, style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                    onClick = { showLangMenu = false; repo.updateLanguage(code) },
-                                )
-                            }
-                        }
+                    val langLabel = when (state.language) {
+                        "en" -> t(392)
+                        "ru" -> t(393)
+                        else -> t(4)
                     }
+                    UtaruPillDropdown(
+                        selectedLabel = langLabel,
+                        options = listOf("auto" to t(4), "en" to t(392), "ru" to t(393)),
+                        selectedValue = state.language,
+                        onSelect = { repo.updateLanguage(it) },
+                    )
                 }
             }
         }

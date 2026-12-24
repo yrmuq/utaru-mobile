@@ -1890,7 +1890,7 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                     }
                     Spacer(Modifier.weight(1f))
                     Text(t(1397), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Switch(
+                    UtaruPillSwitch(
                         checked = isExecutable,
                         onCheckedChange = { next ->
                             flushCurrentFile()
@@ -2480,14 +2480,11 @@ fun SettingsVaultTab(repo: UtaruRepository) {
             },
         ) {
             SettingsRow(t(578)) { UtaruInputField(value = mcpName, onValueChange = { mcpName = it }, placeholder = t(578)) }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                UtaruActionButton(onClick = { mcpKind = "remote" }, selected = mcpKind == "remote", modifier = Modifier.weight(1f)) {
-                    Text(t(229), style = MaterialTheme.typography.labelMedium)
-                }
-                UtaruActionButton(onClick = { mcpKind = "local" }, selected = mcpKind == "local", modifier = Modifier.weight(1f)) {
-                    Text(t(230), style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            UtaruGlidingTabDock(
+                tabs = listOf("remote" to t(229), "local" to t(230)),
+                selected = mcpKind,
+                onSelect = { mcpKind = it },
+            )
             if (mcpKind == "remote") {
                 SettingsRow("URL") { UtaruInputField(value = mcpUrl, onValueChange = { mcpUrl = it }, placeholder = "https://…") }
                 SettingsRow(t(232)) {
@@ -2614,14 +2611,11 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                 )
             }
             SettingsRow(t(581)) { UtaruInputField(value = sshUser, onValueChange = { sshUser = it }) }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                UtaruActionButton(onClick = { sshAuth = "password" }, selected = sshAuth == "password", modifier = Modifier.weight(1f)) {
-                    Text(t(594), style = MaterialTheme.typography.labelMedium)
-                }
-                UtaruActionButton(onClick = { sshAuth = "key" }, selected = sshAuth == "key", modifier = Modifier.weight(1f)) {
-                    Text(t(595), style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            UtaruGlidingTabDock(
+                tabs = listOf("password" to t(594), "key" to t(595)),
+                selected = sshAuth,
+                onSelect = { sshAuth = it },
+            )
             Text(if (sshAuth == "key") t(584) else t(583), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
             UtaruInputField(
                 value = sshSecret,

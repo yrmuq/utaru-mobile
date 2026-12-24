@@ -162,6 +162,10 @@ class UtaruRepository(
     @Volatile private var chatSocketGen: Long = 0L
     @Volatile private var chatLastMessageAtMs: Long = 0L
     @Volatile private var chatLastPacketAtMs: Long = 0L
+    @Volatile private var appInForeground: Boolean = true
+    @Volatile private var appPausedAtMs: Long = 0L
+    @Volatile private var chatReconnectSessionId: String? = null
+    @Volatile private var chatClosedByServer: Boolean = false
     private var splitReconnectJob: Job? = null
     private var openChatJob: Job? = null
     private var openSplitJob: Job? = null
@@ -592,16 +596,32 @@ class UtaruRepository(
         }
     }
 
+    fun onAppPause() {
+        appInForeground = false
+        appPausedAtMs = System.currentTimeMillis()
+        clearChatWatchdogs()
+        setChatViewing(false)
+        setSplitChatViewing(false)
+    }
+
     fun onAppResume() {
+        appInForeground = true
+        val awayMs = if (appPausedAtMs > 0L) System.currentTimeMillis() - appPausedAtMs else 0L
         if (!_ui.value.authenticated) return
         scope.launch {
             if (!_ui.value.eventsConnected) connectEvents()
-            refreshState()
-            _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
             val active = _ui.value.activeChat
             if (active != null && !active.isDemo && active.sessionId != null) {
-                syncChat()
+                val ws = chatSocket
+                if (ws == null || _ui.value.chatConnection != "open" || awayMs >= 15_000L) {
+                    forceReconnectChat(active.sessionId)
+                } else {
+                    startChatHeartbeat(active.sessionId, ws, chatSocketGen)
+                    syncChat()
+                }
             }
+            launch { refreshState() }
+            _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
         }
     }
 
@@ -1232,7 +1252,7 @@ class UtaruRepository(
         chatViewing = viewing
         val ws = chatSocket
         val sentViewing = ws?.send(JSONObject().put("viewing", viewing).toString()) == true
-        if (changed && viewing) {
+        if (changed && viewing && appInForeground && chatReconnectJob?.isActive != true) {
             if (sentViewing) syncChat()
             else _ui.value.activeChat?.takeIf { !it.isDemo }?.sessionId?.let { forceReconnectChat(it) }
         }
@@ -1332,12 +1352,31 @@ class UtaruRepository(
             }
             return true
         }
-        val sessionId = active.sessionId ?: return false
-        val ok = runAuthed { base, tok ->
+        var sessionId = active.sessionId ?: return false
+        var ok = runAuthed { base, tok ->
             api.sendPrompt(base, tok, sessionId, text, files, skills, queue)
             true
         } ?: false
-        if (ok) saveDraft(active.profileId, active.projectName, active.chatId, "")
+        if (!ok && active.chatId != null) {
+            val reattached = reattachActiveChat(active)
+            val freshSessionId = _ui.value.activeChat?.sessionId
+            if (reattached && !freshSessionId.isNullOrBlank()) {
+                sessionId = freshSessionId
+                ok = runAuthed { base, tok ->
+                    api.sendPrompt(base, tok, sessionId, text, files, skills, queue)
+                    true
+                } ?: false
+            }
+        }
+        if (ok) {
+            saveDraft(active.profileId, active.projectName, active.chatId, "")
+            val ws = chatSocket
+            if (ws == null || _ui.value.chatConnection != "open") {
+                forceReconnectChat(sessionId)
+            } else {
+                armChatSyncTimeout(sessionId, chatSocketGen, delayMs = 2_500L)
+            }
+        }
         return ok
     }
 
@@ -1613,21 +1652,26 @@ class UtaruRepository(
         chatSyncTimeoutJob = null
     }
 
-    private fun closeChatSocketQuietly(reason: String) {
+    private fun closeChatSocketOnly(reason: String) {
         chatSocketGen++
-        chatReconnectJob?.cancel()
-        chatReconnectJob = null
         clearChatWatchdogs()
         val old = chatSocket
         chatSocket = null
         old?.close(1000, reason)
     }
 
-    private fun armChatSyncTimeout(sessionId: String, gen: Long) {
+    private fun closeChatSocketQuietly(reason: String) {
+        chatReconnectJob?.cancel()
+        chatReconnectJob = null
+        chatReconnectSessionId = null
+        closeChatSocketOnly(reason)
+    }
+
+    private fun armChatSyncTimeout(sessionId: String, gen: Long, delayMs: Long = 5_000L) {
         chatSyncTimeoutJob?.cancel()
         chatSyncTimeoutJob = scope.launch {
-            delay(5_000)
-            if (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
+            delay(delayMs)
+            if (appInForeground && chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
                 forceReconnectChat(sessionId)
             }
         }
@@ -1635,11 +1679,12 @@ class UtaruRepository(
 
     private fun startChatHeartbeat(sessionId: String, ws: WebSocket, gen: Long) {
         chatHeartbeatJob?.cancel()
+        if (!appInForeground) return
         chatHeartbeatJob = scope.launch {
-            while (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
+            while (appInForeground && chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
                 val busy = isRunningSessionStatus(_ui.value.chatInfo?.status)
                 delay(if (busy) 8_000L else 18_000L)
-                if (chatSocketGen != gen || _ui.value.activeChat?.sessionId != sessionId) break
+                if (!appInForeground || chatSocketGen != gen || _ui.value.activeChat?.sessionId != sessionId) break
                 val now = System.currentTimeMillis()
                 // While busy, if no web-chat update arrived for 10s, request a full sync to catch any dropped frame
                 if (busy && now - chatLastPacketAtMs >= 10_000L) {
@@ -1660,7 +1705,7 @@ class UtaruRepository(
                 chatPongTimeoutJob?.cancel()
                 chatPongTimeoutJob = scope.launch {
                     delay(6_000)
-                    if (chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
+                    if (appInForeground && chatSocketGen == gen && _ui.value.activeChat?.sessionId == sessionId) {
                         forceReconnectChat(sessionId)
                     }
                 }
@@ -1681,39 +1726,58 @@ class UtaruRepository(
         }
     }
 
-    private suspend fun reattachActiveChat(active: ActiveChatScope) {
+    private suspend fun reattachActiveChat(active: ActiveChatScope, fromReconnect: Boolean = false): Boolean {
         val session = runAuthed { base, tok ->
             api.startSession(base, tok, active.profileId, active.projectName, active.chatId)
-        } ?: return
-        val current = _ui.value.activeChat ?: return
-        if (current.profileId != active.profileId || current.projectName != active.projectName || current.chatId != active.chatId) return
+        } ?: return false
+        val current = _ui.value.activeChat ?: return false
+        if (current.profileId != active.profileId || current.projectName != active.projectName || current.chatId != active.chatId) return false
         val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
         _ui.update { it.copy(activeChat = updated, chatInfo = session) }
-        connectChatSocket(session.id)
+        connectChatSocket(session.id, fromReconnect = fromReconnect)
+        return true
     }
 
     private fun forceReconnectChat(sessionId: String) {
         val active = _ui.value.activeChat?.takeIf { !it.isDemo && it.sessionId == sessionId } ?: return
         if (!_ui.value.authenticated) return
-        closeChatSocketQuietly("Force reconnect")
+        if (chatReconnectJob?.isActive == true && chatReconnectSessionId == sessionId) return
+        chatReconnectJob?.cancel()
+        chatReconnectSessionId = sessionId
+        closeChatSocketOnly("Force reconnect")
         _ui.update { it.copy(chatConnection = "reconnecting") }
-        chatReconnectJob = scope.launch {
+        var needsRetry = false
+        val job = scope.launch {
             val snap = runAuthed { base, tok -> api.chatSnapshot(base, tok, sessionId) }
             if (_ui.value.activeChat?.sessionId != sessionId) return@launch
             if (snap != null) {
                 applyChatPacket(snap)
-                connectChatSocket(sessionId)
+                connectChatSocket(sessionId, fromReconnect = true)
             } else {
-                reattachActiveChat(active)
+                val ok = reattachActiveChat(active, fromReconnect = true)
+                if (!ok && appInForeground && _ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
+                    needsRetry = true
+                }
+            }
+        }
+        chatReconnectJob = job
+        job.invokeOnCompletion {
+            if (chatReconnectJob === job) {
+                chatReconnectJob = null
+                chatReconnectSessionId = null
+            }
+            if (needsRetry && appInForeground && _ui.value.activeChat?.sessionId == sessionId && _ui.value.authenticated) {
+                scheduleChatReconnect(sessionId, missingSession = true)
             }
         }
     }
 
-    private fun connectChatSocket(sessionId: String) {
-        closeChatSocketQuietly("Reconnect")
+    private fun connectChatSocket(sessionId: String, fromReconnect: Boolean = false) {
+        if (fromReconnect) closeChatSocketOnly("Reconnect") else closeChatSocketQuietly("Reconnect")
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
         val gen = ++chatSocketGen
+        chatClosedByServer = false
         val now = System.currentTimeMillis()
         chatLastMessageAtMs = now
         chatLastPacketAtMs = now
@@ -1741,6 +1805,7 @@ class UtaruRepository(
                         applyChatPacket(JsonParsers.parseChatPacket(o))
                     }
                     "web-chat-closed" -> {
+                        chatClosedByServer = true
                         clearChatWatchdogs()
                         val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
                         _ui.update { it.copy(chatConnection = "closed", error = err ?: it.error) }
@@ -1757,7 +1822,7 @@ class UtaruRepository(
                     scope.launch { wipeServerCredentials(server.id) }
                 } else if (_ui.value.activeChat?.sessionId == sessionId) {
                     _ui.update { it.copy(chatConnection = "reconnecting") }
-                    scheduleChatReconnect(sessionId)
+                    scheduleChatReconnect(sessionId, missingSession = code == 1008 || chatClosedByServer)
                 }
             }
 
@@ -1921,16 +1986,33 @@ class UtaruRepository(
     }
 
     private fun scheduleChatReconnect(sessionId: String, missingSession: Boolean = false) {
+        if (!appInForeground) return
         chatReconnectJob?.cancel()
-        chatReconnectJob = scope.launch {
-            delay(1_400)
-            val active = _ui.value.activeChat
-            if (active != null && !active.isDemo && active.sessionId == sessionId && _ui.value.authenticated) {
-                if (missingSession) {
-                    reattachActiveChat(active)
-                } else {
-                    connectChatSocket(sessionId)
+        chatReconnectSessionId = sessionId
+        val job = scope.launch {
+            var attempt = 0
+            while (appInForeground && _ui.value.authenticated) {
+                val backoffMs = when (attempt++) {
+                    0 -> 1_400L
+                    1 -> 2_500L
+                    else -> 5_000L
                 }
+                delay(backoffMs)
+                val active = _ui.value.activeChat
+                if (active == null || active.isDemo || active.sessionId != sessionId || !appInForeground || !_ui.value.authenticated) break
+                if (missingSession) {
+                    if (reattachActiveChat(active, fromReconnect = true)) break
+                } else {
+                    connectChatSocket(sessionId, fromReconnect = true)
+                    break
+                }
+            }
+        }
+        chatReconnectJob = job
+        job.invokeOnCompletion {
+            if (chatReconnectJob === job) {
+                chatReconnectJob = null
+                chatReconnectSessionId = null
             }
         }
     }

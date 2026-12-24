@@ -1,6 +1,7 @@
 package io.github.yrmuq.utaru.mobile.ui
 
 import android.app.Activity
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -120,6 +121,7 @@ data class UtaruPalette(
     val codeInk: SurfaceInk get() = inkFor(code)
     val inputInk: SurfaceInk get() = inkFor(input)
     val accentInk: SurfaceInk get() = inkFor(accent)
+    val linkInk: SurfaceInk get() = inkFor(link)
     val successInk: SurfaceInk get() = inkFor(success)
     val warningInk: SurfaceInk get() = inkFor(warning)
     val errorInk: SurfaceInk get() = inkFor(error)
@@ -459,6 +461,49 @@ object IniThemeEngine {
         backgroundMode = "stretch",
         isSilverBuiltIn = false,
     )
+
+    fun toIni(p: UtaruPalette): String {
+        val entries = linkedMapOf(
+            "background" to p.background,
+            "header" to p.header,
+            "sidebar" to p.sidebar,
+            "windows" to p.windows,
+            "status" to p.status,
+            "menu" to p.menu,
+            "submenu" to p.submenu,
+            "buttons" to p.buttons,
+            "selected" to p.selected,
+            "light_text" to p.lightText,
+            "dark_text" to p.darkText,
+            "light_muted" to p.lightMuted,
+            "dark_muted" to p.darkMuted,
+            "accent" to p.accent,
+            "link" to p.link,
+            "border" to p.border,
+            "light_border" to p.lightBorder,
+            "dark_border" to p.darkBorder,
+            "success" to p.success,
+            "warning" to p.warning,
+            "error" to p.error,
+            "agent_message" to p.agentMessage,
+            "approval" to p.approval,
+            "vault_approval" to p.vaultApproval,
+            "code" to p.code,
+            "input" to p.input,
+        )
+        return buildString {
+            appendLine("theme = ${if (p.isDark) "Black" else "White"}")
+            entries.forEach { (key, color) ->
+                appendLine("$key = ${toHex(color)}")
+            }
+        }
+    }
+
+    fun exportMaterialYouIni(context: Context, dark: Boolean): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        return toIni(fromDynamicColorScheme(scheme, isDark = dark))
+    }
 
     fun toColorScheme(p: UtaruPalette): ColorScheme = if (p.isDark) {
         darkColorScheme(

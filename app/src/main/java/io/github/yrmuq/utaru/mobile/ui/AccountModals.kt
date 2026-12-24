@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -161,10 +162,11 @@ fun AccountLoginDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (profile.provider == "antigravity") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruActionButton(onClick = { startLogin("oauth") }, selected = method == "oauth") { Text(t(252), style = MaterialTheme.typography.labelSmall) }
-                        UtaruActionButton(onClick = { startLogin("code") }, selected = method == "code") { Text(t(250), style = MaterialTheme.typography.labelSmall) }
-                    }
+                    UtaruGlidingTabDock(
+                        tabs = listOf("oauth" to t(252), "code" to t(250)),
+                        selected = method,
+                        onSelect = { startLogin(it) },
+                    )
                 }
                 Text(stageLabel, style = MaterialTheme.typography.bodySmall, color = if (stage == "failed") p.error else winInk.muted)
                 if (pct in 0..100) {
@@ -457,24 +459,27 @@ private fun SecurityFilterDropdown(
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.firstOrNull { it.first == selectedValue }?.second ?: buttonLabel
     val isActive = selectedValue.isNotEmpty()
-    val bg = if (isActive) p.selected else p.input
-    val ink = p.inkFor(bg)
+    val highlighted = expanded || isActive
+    val bg = if (highlighted) p.link.copy(alpha = 0.16f) else p.menu
+    val borderColor = if (highlighted) p.link else Color.Transparent
+    val textColor = if (highlighted) p.link else p.menuInk.fg
 
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
+                .heightIn(min = 38.dp)
+                .clip(CircleShape)
                 .background(bg)
-                .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 8.dp, vertical = 7.dp),
+                .border(1.5.dp, borderColor, CircleShape)
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = selectedLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isActive) ink.fg else ink.muted,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -482,35 +487,41 @@ private fun SecurityFilterDropdown(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(24.dp),
             containerColor = p.submenu,
             border = BorderStroke(1.dp, p.border),
+            shadowElevation = 12.dp,
         ) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = allLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = if (selectedValue.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = p.submenuInk.fg,
-                    )
-                },
-                onClick = { expanded = false; onSelect("") },
-            )
-            options.forEach { (value, display) ->
-                DropdownMenuItem(
-                    text = {
+            Column(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                val allOptions = listOf("" to allLabel) + options
+                allOptions.forEach { (value, display) ->
+                    val active = selectedValue == value
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(if (active) p.link else Color.Transparent)
+                            .clickable {
+                                expanded = false
+                                onSelect(value)
+                            }
+                            .padding(horizontal = 15.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = display,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = if (selectedValue == value) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             ),
-                            color = p.submenuInk.fg,
+                            color = if (active) p.linkInk.fg else p.submenuInk.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    },
-                    onClick = { expanded = false; onSelect(value) },
-                )
+                    }
+                }
             }
         }
     }

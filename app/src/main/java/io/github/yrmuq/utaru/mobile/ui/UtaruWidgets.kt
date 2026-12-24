@@ -1,8 +1,13 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -11,6 +16,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +31,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,21 +44,31 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -54,16 +77,28 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val LegacyAnimalAvatars = setOf(
     "fox", "deer", "bear", "rabbit", "panda", "otter", "owl", "frog", "dog", "raccoon",
@@ -80,6 +115,12 @@ fun resolveAccountAccent(accent: String?, provider: String): Color =
     accent?.takeIf { IniThemeEngine.hexRegex.matches(it) }?.let { IniThemeEngine.parseHex(it) }
         ?: providerDefaultAccent(provider)
 
+private val LiquidStretchEasing = CubicBezierEasing(0.4f, 0f, 0.6f, 1f)
+private val LiquidSettleEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * UI Design 4.9: Flat solid pill for primary/selected/danger, hollow outlined pill for secondary.
+ */
 @Composable
 fun UtaruActionButton(
     onClick: () -> Unit,
@@ -93,27 +134,50 @@ fun UtaruActionButton(
 ) {
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
-    val resolvedPadding = padding ?: PaddingValues(horizontal = 13.dp, vertical = m.uiButtonPadV.dp)
-    val bg = when {
-        accent -> p.accent
-        selected -> p.selected
-        else -> p.buttons
-    }
+    val resolvedPadding = padding ?: PaddingValues(horizontal = 16.dp, vertical = m.uiButtonPadV.dp.coerceAtLeast(9.dp))
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "btnScale",
+    )
+    val isSolid = danger || accent || selected
+    val bg by animateColorAsState(
+        targetValue = when {
+            danger -> p.error
+            accent || selected -> p.link
+            pressed && enabled -> p.buttons
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "btnBg",
+    )
     val fg = when {
-        danger -> p.error
-        accent -> p.accentInk.fg
-        selected -> p.selectedInk.fg
-        else -> p.buttonsInk.fg
+        danger -> p.errorInk.fg
+        accent || selected -> p.linkInk.fg
+        else -> p.windowInk.fg
     }
-    val borderColor = if (danger) p.error else p.border
+    val borderStroke = if (isSolid) null else BorderStroke(1.5.dp, p.border)
+    val pressAlpha = if (isSolid && pressed && enabled) 0.88f else 1f
+
     Surface(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.5f)
-            .clip(RoundedCornerShape(7.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(7.dp),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = (if (enabled) 1f else 0.45f) * pressAlpha
+            }
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            ),
+        shape = CircleShape,
         color = bg,
-        border = BorderStroke(1.dp, borderColor),
+        border = borderStroke,
     ) {
         CompositionLocalProvider(LocalContentColor provides fg) {
             Row(
@@ -154,6 +218,10 @@ fun UtaruIconBtn(
     }
 }
 
+/**
+ * UI Design 4.5: Arc Soft Pill + visible outline at rest, accent-soft + accent border on focus.
+ * Full capsule for single-line inputs, 18dp rounded for multiline textareas.
+ */
 @Composable
 fun UtaruInputField(
     value: String,
@@ -165,21 +233,33 @@ fun UtaruInputField(
     maxLines: Int = if (singleLine) 1 else 8,
     enabled: Boolean = true,
     monospace: Boolean = false,
-    shape: Shape = RoundedCornerShape(7.dp),
-    horizontalPadding: Dp = 11.dp,
-    verticalPadding: Dp = if (singleLine) 10.dp else 9.dp,
+    shape: Shape = if (singleLine) CircleShape else RoundedCornerShape(18.dp),
+    horizontalPadding: Dp = 16.dp,
+    verticalPadding: Dp = if (singleLine) 10.dp else 10.dp,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalUtaruColors.current
     val ink = p.inputInk
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        targetValue = if (focused) p.link.copy(alpha = 0.16f) else p.input,
+        animationSpec = tween(durationMillis = 180),
+        label = "inpBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) p.link else p.border,
+        animationSpec = tween(durationMillis = 180),
+        label = "inpBorder",
+    )
     val textStyle = (if (monospace) UtaruMonoStyle else MaterialTheme.typography.bodyMedium).copy(color = ink.fg)
     Row(
         modifier = modifier
+            .heightIn(min = 40.dp)
             .clip(shape)
-            .background(p.input)
-            .border(1.dp, p.border, shape)
+            .background(bg)
+            .border(1.5.dp, borderColor, shape)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -199,7 +279,9 @@ fun UtaruInputField(
                 cursorBrush = SolidColor(p.link),
                 visualTransformation = visualTransformation,
                 keyboardOptions = keyboardOptions,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused },
             )
         }
         if (trailing != null) trailing()
@@ -712,6 +794,496 @@ fun UtaruConfirmDialog(
     }
 }
 
+/**
+ * UI Design 4.12: Pill Switch — solid vivid accent ON, outlined hollow + muted thumb OFF,
+ * with liquid stretchy glide animation matching the tab dock.
+ */
+@Composable
+fun UtaruPillSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val p = LocalUtaruColors.current
+    var gliding by remember { mutableStateOf(false) }
+    var lastChecked by remember { mutableStateOf(checked) }
+
+    LaunchedEffect(checked) {
+        if (checked != lastChecked) {
+            lastChecked = checked
+            gliding = true
+            delay(115)
+            gliding = false
+        }
+    }
+
+    val trackBg by animateColorAsState(
+        targetValue = if (checked) p.link else Color.Transparent,
+        animationSpec = tween(durationMillis = 360, easing = LiquidSettleEasing),
+        label = "swTrackBg",
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = if (checked) p.link else p.border,
+        animationSpec = tween(durationMillis = 360, easing = LiquidSettleEasing),
+        label = "swTrackBorder",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) p.linkInk.fg else p.windowInk.muted,
+        animationSpec = tween(durationMillis = if (gliding) 240 else 360),
+        label = "swThumbColor",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = when {
+            gliding -> 28.dp
+            checked -> 20.dp
+            else -> 18.dp
+        },
+        animationSpec = if (gliding) tween(120, easing = LiquidStretchEasing) else tween(360, easing = LiquidSettleEasing),
+        label = "swThumbW",
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (checked && !gliding) 20.dp else 18.dp,
+        animationSpec = tween(durationMillis = if (gliding) 120 else 360),
+        label = "swThumbH",
+    )
+    val thumbScaleY by animateFloatAsState(
+        targetValue = if (gliding) 0.91f else 1f,
+        animationSpec = if (gliding) tween(120, easing = LiquidStretchEasing) else tween(360, easing = LiquidSettleEasing),
+        label = "swThumbSy",
+    )
+    val thumbOffsetX by animateDpAsState(
+        targetValue = when {
+            checked && gliding -> 10.dp
+            !checked && gliding -> 8.dp
+            checked -> 22.dp
+            else -> 4.dp
+        },
+        animationSpec = if (gliding) tween(120, easing = LiquidStretchEasing) else tween(360, easing = LiquidSettleEasing),
+        label = "swThumbX",
+    )
+
+    val clickMod = if (onCheckedChange != null) {
+        Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            enabled = enabled,
+            onClick = { onCheckedChange(!checked) },
+        )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = 46.dp, height = 26.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(CircleShape)
+            .background(trackBg)
+            .border(2.dp, trackBorder, CircleShape)
+            .then(clickMod),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .size(width = thumbWidth, height = thumbHeight)
+                .graphicsLayer { scaleY = thumbScaleY }
+                .clip(CircleShape)
+                .background(thumbColor),
+        )
+    }
+}
+
+/**
+ * UI Design 3.1.1: 26dp filled capsule slider + semi-transparent inner ball that stretches right
+ * while dragging right and relaxes to a round circle when dragging left or stopping.
+ */
+@Composable
+fun UtaruPillSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+    activeTrackColor: Color? = null,
+) {
+    val p = LocalUtaruColors.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentRange by rememberUpdatedState(valueRange)
+
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    var dragging by remember { mutableStateOf(false) }
+    var stretchingRight by remember { mutableStateOf(false) }
+
+    val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+
+    val fillColor = activeTrackColor ?: p.link
+    val ballColor = p.inkFor(fillColor).fg.copy(alpha = 0.7f)
+
+    val trackScaleY by animateFloatAsState(
+        targetValue = if (dragging) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 160),
+        label = "slTrackSy",
+    )
+    val ballWidth by animateDpAsState(
+        targetValue = if (stretchingRight) 23.5.dp else 18.dp,
+        animationSpec = tween(durationMillis = 200, easing = LiquidSettleEasing),
+        label = "slBallW",
+    )
+    val ballHeight by animateDpAsState(
+        targetValue = if (stretchingRight) 16.dp else 18.dp,
+        animationSpec = tween(durationMillis = 200, easing = LiquidSettleEasing),
+        label = "slBallH",
+    )
+
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .onSizeChanged { trackWidthPx = it.width }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                var relaxJob: Job? = null
+                fun emitFromX(x: Float) {
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val f = (x / w).coerceIn(0f, 1f)
+                    val r = currentRange
+                    currentOnChange(r.start + (r.endInclusive - r.start) * f)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    dragging = true
+                    var lastX = down.position.x
+                    emitFromX(lastX)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val x = change.position.x
+                        val dx = x - lastX
+                        if (dx > 0.5f) {
+                            stretchingRight = true
+                            relaxJob?.cancel()
+                            relaxJob = scope.launch {
+                                delay(180)
+                                stretchingRight = false
+                            }
+                        } else if (dx < -0.5f) {
+                            relaxJob?.cancel()
+                            stretchingRight = false
+                        }
+                        lastX = x
+                        emitFromX(x)
+                        change.consume()
+                    }
+                    relaxJob?.cancel()
+                    dragging = false
+                    stretchingRight = false
+                    currentOnFinished?.invoke()
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val minFillPx = with(density) { 24.dp.toPx() }
+        val fillWidthDp = with(density) {
+            val totalW = trackWidthPx.toFloat().coerceAtLeast(minFillPx)
+            (minFillPx + (totalW - minFillPx) * fraction).toDp()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .graphicsLayer { scaleY = trackScaleY }
+                .clip(CircleShape)
+                .background(p.buttons)
+                .border(1.dp, p.border, CircleShape),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(fillWidthDp)
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(fillColor),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 3.dp)
+                        .size(width = ballWidth, height = ballHeight)
+                        .clip(CircleShape)
+                        .background(ballColor),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * UI Design 6.1: Soft Pill Compact Dropdown Menu (used everywhere except the chat composer).
+ * Auto-width pill trigger with rotating chevron; 24dp rounded popup with full-pill items
+ * and solid accent selected state (no checkmark).
+ */
+@Composable
+fun <T> UtaruPillDropdown(
+    selectedLabel: String,
+    options: List<Pair<T, String>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    fillMaxWidth: Boolean = false,
+    enabled: Boolean = true,
+    dividerBeforeIndex: Int? = null,
+    secondaryTriggerTextColor: Color? = null,
+) {
+    val p = LocalUtaruColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    val triggerBg by animateColorAsState(
+        targetValue = if (expanded) p.link.copy(alpha = 0.16f) else p.menu,
+        animationSpec = tween(durationMillis = 180),
+        label = "menuTriggerBg",
+    )
+    val triggerBorder by animateColorAsState(
+        targetValue = if (expanded) p.link else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "menuTriggerBorder",
+    )
+    val triggerFg by animateColorAsState(
+        targetValue = when {
+            !enabled -> p.menuInk.muted
+            expanded -> p.link
+            secondaryTriggerTextColor != null -> secondaryTriggerTextColor
+            else -> p.menuInk.fg
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "menuTriggerFg",
+    )
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "menuChevron",
+    )
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .let { if (fillMaxWidth) it.fillMaxWidth() else it }
+                .heightIn(min = 40.dp)
+                .alpha(if (enabled) 1f else 0.5f)
+                .clip(CircleShape)
+                .background(triggerBg)
+                .border(1.5.dp, triggerBorder, CircleShape)
+                .clickable(enabled = enabled) { expanded = !expanded }
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (fillMaxWidth) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = triggerFg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (fillMaxWidth) Modifier.weight(1f) else Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = triggerFg,
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRot },
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = p.submenu,
+            border = BorderStroke(1.dp, p.border),
+            shadowElevation = 12.dp,
+            modifier = Modifier.widthIn(min = 160.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                options.forEachIndexed { idx, (value, label) ->
+                    if (dividerBeforeIndex != null && idx == dividerBeforeIndex) {
+                        UtaruDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                    val active = value == selectedValue
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(if (active) p.link else Color.Transparent)
+                            .clickable {
+                                expanded = false
+                                onSelect(value)
+                            }
+                            .padding(horizontal = 15.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (active) p.linkInk.fg else p.submenuInk.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * UI Design 7: Arc Floating Dock tabs — compact outer capsule with liquid stretchy gliding accent pill.
+ */
+@Composable
+fun <T> UtaruGlidingTabDock(
+    tabs: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalUtaruColors.current
+    val density = LocalDensity.current
+    val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    var rowHeightPx by remember { mutableIntStateOf(0) }
+    val selectedIdx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+
+    val pillLeft = remember { Animatable(0f) }
+    val pillWidth = remember { Animatable(0f) }
+    val pillScaleY = remember { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    var prevIdx by remember { mutableIntStateOf(selectedIdx) }
+    val selectedBounds = bounds[selectedIdx]
+
+    LaunchedEffect(selectedIdx, selectedBounds) {
+        val target = selectedBounds ?: return@LaunchedEffect
+        val (toL, toW) = target
+        if (!initialized) {
+            pillLeft.snapTo(toL)
+            pillWidth.snapTo(toW)
+            pillScaleY.snapTo(1f)
+            prevIdx = selectedIdx
+            initialized = true
+            return@LaunchedEffect
+        }
+        if (selectedIdx == prevIdx) {
+            pillLeft.snapTo(toL)
+            pillWidth.snapTo(toW)
+            return@LaunchedEffect
+        }
+        val from = bounds[prevIdx]
+        prevIdx = selectedIdx
+        if (from == null) {
+            pillLeft.snapTo(toL)
+            pillWidth.snapTo(toW)
+            return@LaunchedEffect
+        }
+        val (fromL, fromW) = from
+        val dist = abs(toL - fromL)
+        val maxStretch = with(density) { 34.dp.toPx() }
+        val stretch = minOf(dist * 0.45f, maxStretch)
+        val midW = maxOf(fromW, toW) + stretch
+        val midL = if (toL > fromL) {
+            fromL + dist * 0.30f
+        } else {
+            (fromL + fromW - dist * 0.30f) - midW
+        }
+
+        coroutineScope {
+            launch { pillLeft.animateTo(midL, tween(115, easing = LiquidStretchEasing)) }
+            launch { pillWidth.animateTo(midW, tween(115, easing = LiquidStretchEasing)) }
+            launch { pillScaleY.animateTo(0.91f, tween(115, easing = LiquidStretchEasing)) }
+        }
+        coroutineScope {
+            launch { pillLeft.animateTo(toL, tween(360, easing = LiquidSettleEasing)) }
+            launch { pillWidth.animateTo(toW, tween(360, easing = LiquidSettleEasing)) }
+            launch { pillScaleY.animateTo(1f, tween(360, easing = LiquidSettleEasing)) }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(p.buttons)
+            .border(1.dp, p.border, CircleShape)
+            .horizontalScroll(rememberScrollState())
+            .padding(4.dp),
+    ) {
+        Box {
+            if (initialized && rowHeightPx > 0 && pillWidth.value > 0f) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(pillLeft.value.roundToInt(), 0) }
+                        .size(
+                            width = with(density) { pillWidth.value.toDp() },
+                            height = with(density) { rowHeightPx.toDp() },
+                        )
+                        .graphicsLayer { scaleY = pillScaleY.value }
+                        .clip(CircleShape)
+                        .background(p.link),
+                )
+            }
+            Row(
+                modifier = Modifier.onSizeChanged { rowHeightPx = it.height },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                tabs.forEachIndexed { idx, (id, label) ->
+                    val isSelected = id == selected
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) p.linkInk.fg else p.buttonsInk.muted,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "tabFg_$idx",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                val x = coords.positionInParent().x
+                                val w = coords.size.width.toFloat()
+                                if (bounds[idx]?.first != x || bounds[idx]?.second != w) {
+                                    bounds[idx] = x to w
+                                }
+                            }
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelect(id) },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            ),
+                            color = textColor,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun UtaruSwitchRow(
     label: String,
@@ -747,7 +1319,7 @@ fun UtaruSwitchRow(
                 )
             }
         }
-        Switch(
+        UtaruPillSwitch(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,
             enabled = enabled,

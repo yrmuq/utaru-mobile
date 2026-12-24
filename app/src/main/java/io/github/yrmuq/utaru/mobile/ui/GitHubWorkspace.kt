@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -808,10 +809,15 @@ fun GitHubProjectsView(
                         }
                     }
 
-                    // Equal-width segmented kind tabs with count badges
+                    // Arc Floating Dock segmented tabs with count badges
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(p.buttons)
+                            .border(1.dp, p.border, CircleShape)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         val tabs = listOf(
                             Triple("issues", "Issues", issuesCol),
@@ -825,24 +831,19 @@ fun GitHubProjectsView(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) p.selected else p.buttons)
-                                    .border(
-                                        1.dp,
-                                        if (selected) p.link.copy(alpha = 0.7f) else p.border,
-                                        RoundedCornerShape(10.dp),
-                                    )
+                                    .clip(CircleShape)
+                                    .background(if (selected) p.link else Color.Transparent)
                                     .clickable { activeKind = id }
-                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             ) {
                                 Text(
                                     label,
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     ),
-                                    color = if (selected) p.selectedInk.fg else p.buttonsInk.fg,
+                                    color = if (selected) p.linkInk.fg else p.buttonsInk.muted,
                                     maxLines = 1,
                                 )
                                 GhCountBadge(countText, tone)

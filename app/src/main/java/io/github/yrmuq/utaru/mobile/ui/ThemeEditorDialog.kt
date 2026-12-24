@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -334,8 +334,14 @@ fun ThemeEditorDialog(
             } else {
                 Text(themeName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg, modifier = Modifier.weight(1f))
             }
-            UtaruActionButton(onClick = { tone = "Black" }, selected = tone == "Black") { Text(t(556).ifBlank { t(5) }, style = MaterialTheme.typography.labelSmall) }
-            UtaruActionButton(onClick = { tone = "White" }, selected = tone == "White") { Text(t(557).ifBlank { t(6) }, style = MaterialTheme.typography.labelSmall) }
+            UtaruGlidingTabDock(
+                tabs = listOf(
+                    "Black" to t(556).ifBlank { t(5) },
+                    "White" to t(557).ifBlank { t(6) },
+                ),
+                selected = tone,
+                onSelect = { tone = it },
+            )
         }
 
         // Active color picker (HSV + hex)
@@ -365,11 +371,17 @@ fun ThemeEditorDialog(
                     modifier = Modifier.width(102.dp),
                 )
             }
+            val activeSwatch = IniThemeEngine.parseHex(colors[selectedRegion])
             Text("${t(415)} (${hue.toInt()}°)", style = MaterialTheme.typography.labelSmall, color = p.buttonsInk.muted)
-            Slider(value = hue, onValueChange = { hue = it; applyHsv() }, valueRange = 0f..360f)
+            UtaruPillSlider(
+                value = hue,
+                onValueChange = { hue = it; applyHsv() },
+                valueRange = 0f..360f,
+                activeTrackColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))),
+            )
             Text("S ${(sat * 100).toInt()}% · V ${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = p.buttonsInk.muted)
-            Slider(value = sat, onValueChange = { sat = it; applyHsv() }, valueRange = 0f..1f)
-            Slider(value = value, onValueChange = { value = it; applyHsv() }, valueRange = 0f..1f)
+            UtaruPillSlider(value = sat, onValueChange = { sat = it; applyHsv() }, valueRange = 0f..1f, activeTrackColor = activeSwatch)
+            UtaruPillSlider(value = value, onValueChange = { value = it; applyHsv() }, valueRange = 0f..1f, activeTrackColor = activeSwatch)
         }
 
         // 26 color regions grid
@@ -413,14 +425,11 @@ fun ThemeEditorDialog(
             onCheckedChange = { useBgImage = it; localError = null },
         )
         if (useBgImage) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                UtaruActionButton(onClick = { bgMode = "stretch" }, selected = bgMode == "stretch", modifier = Modifier.weight(1f)) {
-                    Text(t(560), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                UtaruActionButton(onClick = { bgMode = "tile" }, selected = bgMode == "tile", modifier = Modifier.weight(1f)) {
-                    Text(t(561), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            UtaruGlidingTabDock(
+                tabs = listOf("stretch" to t(560), "tile" to t(561)),
+                selected = bgMode,
+                onSelect = { bgMode = it },
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 UtaruActionButton(onClick = { imagePicker.launch("image/*") }) {
                     Text(t(563), style = MaterialTheme.typography.labelSmall)

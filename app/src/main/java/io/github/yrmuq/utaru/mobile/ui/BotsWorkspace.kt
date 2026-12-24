@@ -543,19 +543,22 @@ fun BotSettingsDialog(
                     Text(if (botId == null) t(804) else t(805), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
                     UtaruIconBtn(onClick = onDismiss) { Icon(Icons.Rounded.Close, t(918), tint = winInk.fg, modifier = Modifier.size(16.dp)) }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    listOf(
-                        "general" to t(816),
-                        "models" to t(817),
-                        "accounts" to t(818),
-                        "permissions" to t(820),
-                        "alerts" to t(821),
-                    ).forEach { (id, label) ->
-                        UtaruActionButton(onClick = { tab = id }, selected = tab == id) { Text(label, style = MaterialTheme.typography.labelMedium) }
-                    }
+                    UtaruGlidingTabDock(
+                        tabs = listOf(
+                            "general" to t(816),
+                            "models" to t(817),
+                            "accounts" to t(818),
+                            "permissions" to t(820),
+                            "alerts" to t(821),
+                        ),
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
                 }
                 UtaruDivider()
 
@@ -650,27 +653,19 @@ fun BotSettingsDialog(
                         }
 
                         "permissions" -> {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(t(951), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                                Switch(checked = writable, onCheckedChange = { writable = it })
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(t(1303), style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f))
-                                Switch(checked = privateFiles, onCheckedChange = { privateFiles = it })
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(t(1410), style = MaterialTheme.typography.bodySmall, color = winInk.fg, modifier = Modifier.weight(1f))
-                                Switch(checked = webSearch, onCheckedChange = { webSearch = it })
-                            }
+                            UtaruSwitchRow(label = t(951), checked = writable, onCheckedChange = { writable = it })
+                            UtaruSwitchRow(label = t(1303), checked = privateFiles, onCheckedChange = { privateFiles = it })
+                            UtaruSwitchRow(label = t(1410), checked = webSearch, onCheckedChange = { webSearch = it })
                         }
 
                         "alerts" -> {
                             listOf("completed" to t(848), "failed" to t(849), "approval" to t(850), "quota" to t(851)).forEach { (id, label) ->
                                 val on = id in alerts
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(label, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                                    Switch(checked = on, onCheckedChange = { if (it) { if (id !in alerts) alerts.add(id) } else alerts.remove(id) })
-                                }
+                                UtaruSwitchRow(
+                                    label = label,
+                                    checked = on,
+                                    onCheckedChange = { if (it) { if (id !in alerts) alerts.add(id) } else alerts.remove(id) },
+                                )
                             }
                         }
                     }
@@ -769,14 +764,8 @@ private fun BotTaskEditorDialog(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(t(907), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
-                }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(t(852), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
-                    Switch(checked = webhook, onCheckedChange = { webhook = it })
-                }
+                UtaruSwitchRow(label = t(907), checked = enabled, onCheckedChange = { enabled = it })
+                UtaruSwitchRow(label = t(852), checked = webhook, onCheckedChange = { webhook = it })
 
                 Text(t(862), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

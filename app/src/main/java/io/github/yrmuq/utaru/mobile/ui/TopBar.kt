@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -155,18 +156,40 @@ fun UtaruTopBar(
                     DropdownMenu(
                         expanded = showModeMenu,
                         onDismissRequest = { showModeMenu = false },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(24.dp),
                         containerColor = p.submenu,
                         border = BorderStroke(1.dp, p.border),
+                        shadowElevation = 12.dp,
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(t(1178), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showModeMenu = false; onModeChange(SidebarMode.CHATS) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t(8), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                            onClick = { showModeMenu = false; onModeChange(SidebarMode.PROJECTS) },
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            listOf(
+                                SidebarMode.CHATS to t(1178),
+                                SidebarMode.PROJECTS to t(8),
+                            ).forEach { (mode, label) ->
+                                val active = sidebarMode == mode
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CircleShape)
+                                        .background(if (active) p.link else Color.Transparent)
+                                        .clickable { showModeMenu = false; onModeChange(mode) }
+                                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (active) p.linkInk.fg else p.submenuInk.fg,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

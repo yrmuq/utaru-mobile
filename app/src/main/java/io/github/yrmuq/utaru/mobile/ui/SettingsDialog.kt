@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -84,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -1554,10 +1558,88 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
             color = if (accentChanged) p.selectedInk.fg else winInk.fg,
             modifier = Modifier.weight(1f),
         )
-        Switch(
+        UtaruPillSwitch(
             checked = state.showAccountSideAccent,
             onCheckedChange = { repo.setShowAccountSideAccent(it) },
         )
+    }
+
+    SettingsFieldset(if (isRu) "Экспорт тем Material You" else "Export Material You themes") {
+        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        Text(
+            text = if (supported) {
+                if (isRu) "Сохраняет текущую палитру Android в Загрузки (.ini) и копирует в буфер"
+                else "Saves current Android palette to Downloads (.ini) and copies to clipboard"
+            } else {
+                if (isRu) "Доступно на Android 12 и выше" else "Requires Android 12 or higher"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = winInk.muted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            UtaruActionButton(
+                enabled = supported,
+                onClick = {
+                    val ini = IniThemeEngine.exportMaterialYouIni(context, dark = false)
+                    if (ini != null) {
+                        val saved = saveIniToDownloads(context, "MaterialYouLight.ini", ini)
+                        copyTextToClipboard(
+                            context = context,
+                            label = "MaterialYouLight.ini",
+                            text = ini,
+                            copiedToast = if (saved) {
+                                if (isRu) "MaterialYouLight.ini сохранён в Загрузки и скопирован"
+                                else "MaterialYouLight.ini saved to Downloads & copied"
+                            } else {
+                                if (isRu) "Светлая тема (.ini) скопирована в буфер"
+                                else "Light theme (.ini) copied to clipboard"
+                            },
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    if (isRu) "Светлая (.ini)" else "Light (.ini)",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            UtaruActionButton(
+                enabled = supported,
+                accent = true,
+                onClick = {
+                    val ini = IniThemeEngine.exportMaterialYouIni(context, dark = true)
+                    if (ini != null) {
+                        val saved = saveIniToDownloads(context, "MaterialYouDark.ini", ini)
+                        copyTextToClipboard(
+                            context = context,
+                            label = "MaterialYouDark.ini",
+                            text = ini,
+                            copiedToast = if (saved) {
+                                if (isRu) "MaterialYouDark.ini сохранён в Загрузки и скопирован"
+                                else "MaterialYouDark.ini saved to Downloads & copied"
+                            } else {
+                                if (isRu) "Тёмная тема (.ini) скопирована в буфер"
+                                else "Dark theme (.ini) copied to clipboard"
+                            },
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    if (isRu) "Тёмная (.ini)" else "Dark (.ini)",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 
     val grouped = remember {
@@ -1661,6 +1743,26 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
     }
 }
 
+private fun saveIniToDownloads(context: android.content.Context, filename: String, content: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return runCatching {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, filename)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+        resolver.openOutputStream(uri)?.use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+        } ?: return false
+        values.clear()
+        values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        true
+    }.getOrDefault(false)
+}
+
 // ==================== SHARED WEB-MATCHED SETTINGS LAYOUT PRIMITIVES ====================
 
 @Composable
@@ -1681,7 +1783,7 @@ internal fun SettingsRow(
             color = winInk.fg,
             modifier = Modifier.weight(1.05f),
         )
-        Box(modifier = Modifier.weight(0.95f)) {
+        Box(modifier = Modifier.weight(0.95f), contentAlignment = Alignment.CenterEnd) {
             control()
         }
     }
@@ -1712,60 +1814,13 @@ internal fun SettingsDropdown(
     onSelect: (String) -> Unit,
     enabled: Boolean = true,
 ) {
-    val p = LocalUtaruColors.current
-    var expanded by remember { mutableStateOf(false) }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
-                .background(p.menu)
-                .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                .clickable(enabled = enabled) { expanded = true }
-                .padding(horizontal = 11.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = selectedLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (enabled) p.menuInk.fg else p.menuInk.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text("▾", fontSize = 11.sp, color = p.menuInk.muted, modifier = Modifier.padding(start = 6.dp))
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(12.dp),
-            containerColor = p.submenu,
-            border = BorderStroke(1.dp, p.border),
-            modifier = Modifier.widthIn(min = 180.dp),
-        ) {
-            options.forEach { (id, label) ->
-                val active = id == selectedId
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = if (active) p.selectedInk.fg else p.submenuInk.fg,
-                        )
-                    },
-                    modifier = if (active) Modifier.background(p.selected) else Modifier,
-                    onClick = {
-                        expanded = false
-                        onSelect(id)
-                    },
-                )
-            }
-        }
-    }
+    UtaruPillDropdown(
+        selectedLabel = selectedLabel,
+        options = options,
+        selectedValue = selectedId,
+        onSelect = onSelect,
+        enabled = enabled,
+    )
 }
 
 @Composable
@@ -1809,88 +1864,129 @@ private fun SettingsThemePicker(
         ?: customThemes.firstOrNull { it.id == selectedId }?.name
         ?: selectedId
 
+    val triggerBg by animateColorAsState(
+        targetValue = if (expanded) p.link.copy(alpha = 0.16f) else p.menu,
+        animationSpec = tween(durationMillis = 180),
+        label = "themeTriggerBg",
+    )
+    val triggerBorder by animateColorAsState(
+        targetValue = if (expanded) p.link else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "themeTriggerBorder",
+    )
+    val triggerFg by animateColorAsState(
+        targetValue = if (expanded) p.link else p.menuInk.fg,
+        animationSpec = tween(durationMillis = 180),
+        label = "themeTriggerFg",
+    )
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "themeChevron",
+    )
+
     SettingsRow(label) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(p.menu)
-                    .border(1.dp, p.border, RoundedCornerShape(9.dp))
-                    .clickable { expanded = true }
-                    .padding(horizontal = 11.dp, vertical = 10.dp),
+                    .heightIn(min = 40.dp)
+                    .clip(CircleShape)
+                    .background(triggerBg)
+                    .border(1.5.dp, triggerBorder, CircleShape)
+                    .clickable { expanded = !expanded }
+                    .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = selectedLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = p.menuInk.fg,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = triggerFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Text("▾", fontSize = 11.sp, color = p.menuInk.muted, modifier = Modifier.padding(start = 6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = triggerFg,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = chevronRot },
+                )
             }
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(24.dp),
                 containerColor = p.submenu,
                 border = BorderStroke(1.dp, p.border),
-                modifier = Modifier.widthIn(min = 190.dp),
+                shadowElevation = 12.dp,
+                modifier = Modifier.widthIn(min = 180.dp),
             ) {
-                builtInThemes.forEach { (id, name) ->
-                    val active = selectedId == id
-                    DropdownMenuItem(
-                        text = {
+                Column(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    builtInThemes.forEach { (id, name) ->
+                        val active = selectedId == id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(if (active) p.link else Color.Transparent)
+                                .clickable { expanded = false; onSelect(id) }
+                                .padding(horizontal = 15.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 name,
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 ),
-                                color = if (active) p.selectedInk.fg else p.submenuInk.fg,
+                                color = if (active) p.linkInk.fg else p.submenuInk.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                        modifier = if (active) Modifier.background(p.selected) else Modifier,
-                        onClick = { expanded = false; onSelect(id) },
-                    )
-                }
-                if (customThemes.isNotEmpty()) {
-                    UtaruDivider()
-                    customThemes.forEach { th ->
-                        val active = selectedId == th.id
-                        DropdownMenuItem(
-                            enabled = !th.legacy,
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        th.name,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        ),
-                                        color = if (th.legacy) p.submenuInk.muted else if (active) p.selectedInk.fg else p.submenuInk.fg,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (th.legacy) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .border(1.dp, p.error, CircleShape),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text("!", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.error)
-                                        }
+                        }
+                    }
+                    if (customThemes.isNotEmpty()) {
+                        UtaruDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        customThemes.forEach { th ->
+                            val active = selectedId == th.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(if (active) p.link else Color.Transparent)
+                                    .clickable(enabled = !th.legacy) { expanded = false; onSelect(th.id) }
+                                    .padding(horizontal = 15.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    th.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (th.legacy) p.submenuInk.muted else if (active) p.linkInk.fg else p.submenuInk.fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (th.legacy) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .border(1.dp, p.error, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("!", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.error)
                                     }
                                 }
-                            },
-                            modifier = if (active) Modifier.background(p.selected) else Modifier,
-                            onClick = { expanded = false; onSelect(th.id) },
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -2855,7 +2951,7 @@ private fun SoundChannelEditor(
                 color = winInk.muted,
                 modifier = Modifier.widthIn(min = 76.dp),
             )
-            Slider(
+            UtaruPillSlider(
                 value = sliderVol,
                 onValueChange = { sliderVol = it },
                 onValueChangeFinished = {

@@ -1188,7 +1188,12 @@ fun ChatScreen(
         forceScrollSignal += 1
         hideKeyboardSmoothly()
         scope.launch {
-            repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
+            val sent = repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
+            if (!sent && draft.text.isEmpty() && textToSend.isNotEmpty()) {
+                draft = TextFieldValue(textToSend, TextRange(textToSend.length))
+                if (attachments.isEmpty()) attachments.addAll(filesToSend)
+                if (selectedSkills.isEmpty()) selectedSkills.addAll(skillsToSend)
+            }
             followBottom = true
         }
     }

@@ -439,22 +439,25 @@ private fun AccountColorPickerDialog(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(if (isRu) "Оттенок" else "Hue", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Slider(
+                    UtaruPillSlider(
                         value = hue,
                         onValueChange = { hue = it; syncFromHsv() },
                         valueRange = 0f..360f,
+                        activeTrackColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))),
                     )
                     Text(if (isRu) "Насыщенность" else "Saturation", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Slider(
+                    UtaruPillSlider(
                         value = sat,
                         onValueChange = { sat = it; syncFromHsv() },
                         valueRange = 0f..1f,
+                        activeTrackColor = liveColor,
                     )
                     Text(if (isRu) "Яркость" else "Brightness", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Slider(
+                    UtaruPillSlider(
                         value = value,
                         onValueChange = { value = it; syncFromHsv() },
                         valueRange = 0f..1f,
+                        activeTrackColor = liveColor,
                     )
                 }
                 UtaruInputField(
@@ -640,23 +643,21 @@ fun ProjectSettingsDialog(
                         Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
                     }
                 }
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    listOf(
-                        "general" to t(1167),
-                        "tools" to t(574),
-                        "skills" to t(744),
-                        "plugins" to t(960),
-                    ).forEach { (id, label) ->
-                        UtaruActionButton(onClick = { tab = id }, selected = tab == id) {
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    UtaruGlidingTabDock(
+                        tabs = listOf(
+                            "general" to t(1167),
+                            "tools" to t(574),
+                            "skills" to t(744),
+                            "plugins" to t(960),
+                        ),
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
                 }
                 UtaruDivider()
 
@@ -1192,7 +1193,7 @@ private fun PolicyToggleRow(
             }
         }
         trailingAction?.invoke()
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        UtaruPillSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

@@ -173,8 +173,7 @@ class MainActivity : FragmentActivity() {
     override fun onPause() {
         super.onPause()
         appResumed = false
-        repo.setChatViewing(false)
-        repo.setSplitChatViewing(false)
+        repo.onAppPause()
     }
 
     override fun onDestroy() {
