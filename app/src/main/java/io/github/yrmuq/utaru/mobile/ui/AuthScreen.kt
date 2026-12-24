@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -156,6 +157,8 @@ fun AuthScreen(
                                     repo.selectServer(srv.id)
                                     serverUrl = srv.baseUrl
                                     username = srv.username
+                                    showTotp = false
+                                    totpCode = ""
                                     hint = null
                                 }
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -196,7 +199,11 @@ fun AuthScreen(
                         value = serverUrl,
                         onValueChange = { serverUrl = it; hint = null },
                         placeholder = "https://utaru.example.com",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            autoCorrectEnabled = false,
+                            capitalization = KeyboardCapitalization.None,
+                        ),
                     )
                 }
 
@@ -211,6 +218,10 @@ fun AuthScreen(
                     UtaruInputField(
                         value = username,
                         onValueChange = { username = it },
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            capitalization = KeyboardCapitalization.None,
+                        ),
                     )
                 }
 
@@ -219,6 +230,11 @@ fun AuthScreen(
                         value = password,
                         onValueChange = { password = it },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            capitalization = KeyboardCapitalization.None,
+                        ),
                         trailing = {
                             UtaruIconBtn(onClick = { showPassword = !showPassword }, size = 24.dp) {
                                 Icon(
@@ -238,6 +254,11 @@ fun AuthScreen(
                             value = confirmPassword,
                             onValueChange = { confirmPassword = it },
                             visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                capitalization = KeyboardCapitalization.None,
+                            ),
                         )
                     }
                     if (state.setupCodeRequired) {
@@ -245,6 +266,10 @@ fun AuthScreen(
                             UtaruInputField(
                                 value = setupCode,
                                 onValueChange = { setupCode = it },
+                                keyboardOptions = KeyboardOptions(
+                                    autoCorrectEnabled = false,
+                                    capitalization = KeyboardCapitalization.None,
+                                ),
                             )
                         }
                     }
@@ -255,7 +280,10 @@ fun AuthScreen(
                         UtaruInputField(
                             value = totpCode,
                             onValueChange = { totpCode = it },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                autoCorrectEnabled = false,
+                            ),
                         )
                     }
                 }
@@ -311,22 +339,17 @@ fun AuthScreen(
                         },
                         enabled = !state.busy && serverUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
                         accent = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         padding = PaddingValues(vertical = 8.dp, horizontal = 12.dp),
                     ) {
                         if (state.busy) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = p.accentInk.fg)
                         } else {
-                            Text(if (state.setupRequired) t(299) else t(37), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
-                        }
-                    }
-
-                    if (!state.setupRequired && !showTotp) {
-                        UtaruActionButton(
-                            onClick = { showTotp = true },
-                            padding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
-                        ) {
-                            Text(t(624), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                if (state.setupRequired) t(299) else t(37),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
