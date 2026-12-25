@@ -249,56 +249,60 @@ fun SettingsScreen(
                 if (activeTab == null) {
                     // Vertical row-by-row Settings tabs list
                     val devModCount = state.devMetrics.modifiedCount() + (if (!state.showAccountSideAccent) 1 else 0)
-                    Column(
+                    val settingsListWidthFraction = m.settingsListWidthPercent.coerceIn(70, 100) / 100f
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        tabs.forEachIndexed { idx, entry ->
-                            if (entry.id == "dev") {
-                                UtaruDivider(modifier = Modifier.padding(vertical = 6.dp))
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectTab(entry.id) }
-                                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Icon(
-                                    entry.icon,
-                                    contentDescription = null,
-                                    tint = if (entry.id == "dev" && devModCount > 0) p.link else winInk.muted,
-                                    modifier = Modifier.size((m.uiControlIcon + 2).dp),
-                                )
-                                Text(
-                                    text = entry.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = winInk.fg,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (entry.id == "dev" && devModCount > 0) {
+                        Column(modifier = Modifier.fillMaxWidth(settingsListWidthFraction)) {
+                            tabs.forEachIndexed { idx, entry ->
+                                if (entry.id == "dev") {
+                                    UtaruDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectTab(entry.id) }
+                                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(
+                                        entry.icon,
+                                        contentDescription = null,
+                                        tint = if (entry.id == "dev" && devModCount > 0) p.link else winInk.muted,
+                                        modifier = Modifier.size((m.uiControlIcon + 2).dp),
+                                    )
                                     Text(
-                                        text = "$devModCount",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = p.accentInk.fg,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(p.accent)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        text = entry.label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = winInk.fg,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (entry.id == "dev" && devModCount > 0) {
+                                        Text(
+                                            text = "$devModCount",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = p.accentInk.fg,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(p.accent)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = winInk.muted,
+                                        modifier = Modifier.size((m.uiControlIcon + 2).dp),
                                     )
                                 }
-                                Icon(
-                                    Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = winInk.muted,
-                                    modifier = Modifier.size((m.uiControlIcon + 2).dp),
-                                )
-                            }
-                            if (idx < tabs.lastIndex && tabs[idx + 1].id != "dev") {
-                                UtaruDivider(modifier = Modifier.padding(start = 52.dp), alpha = 0.55f)
+                                if (idx < tabs.lastIndex && tabs[idx + 1].id != "dev") {
+                                    UtaruDivider(modifier = Modifier.padding(start = 52.dp), alpha = 0.55f)
+                                }
                             }
                         }
                     }
@@ -1054,7 +1058,8 @@ private fun SettingsDataTab(
                                         if (minSize.isNotBlank()) body.put("minSize", minSize.trim())
                                         keepRecent.toIntOrNull()?.let { body.put("keepRecent", it) }
                                         val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/conversations", tok, body) }
-                                        previewNote = res?.optString("actionOutput").orEmpty()
+                                        previewNote = res?.optString("previewOutput").orEmpty()
+                                            .ifBlank { res?.optString("actionOutput").orEmpty() }
                                             .ifBlank { res?.optString("output", res.optString("summary", "")).orEmpty() }
                                     } finally {
                                         busyAction = false

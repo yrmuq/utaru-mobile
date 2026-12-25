@@ -93,7 +93,6 @@ fun AccountLoginDialog(
     var method by remember(profile.id) { mutableStateOf(if (profile.provider == "codex") "code" else "oauth") }
     var statusObj by remember(profile.id) { mutableStateOf<JSONObject?>(null) }
     var codeInput by remember(profile.id) { mutableStateOf("") }
-    var callbackInput by remember(profile.id) { mutableStateOf("") }
 
     fun startLogin(selectedMethod: String) {
         method = selectedMethod
@@ -130,21 +129,30 @@ fun AccountLoginDialog(
     }
 
     val stage = statusObj?.optString("stage").orEmpty()
-    val stageLabel = when (stage) {
-        "checking" -> t(80)
-        "downloading-installer" -> t(81)
-        "downloading" -> t(82)
-        "installing" -> t(83)
-        "opening", "starting" -> t(84)
-        "complete" -> t(353)
-        "failed" -> statusObj?.optString("error").orEmpty().ifBlank { t(354) }
-        else -> stage.ifBlank { t(84) }
-    }
     val authUrl = statusObj?.optString("authUrl").orEmpty()
     val deviceCode = statusObj?.optString("deviceCode").orEmpty()
     val needsCode = statusObj?.optString("input") == "code"
     val sessionId = statusObj?.optJSONObject("session")?.optString("id").orEmpty()
     val pct = statusObj?.optInt("percent", -1) ?: -1
+    val stageLabel = when (stage) {
+        "lookup" -> t(520)
+        "checking" -> t(80)
+        "bootstrap", "downloading-installer" -> t(81)
+        "download", "downloading" -> t(82)
+        "installing" -> t(83)
+        "opening", "starting" -> t(84)
+        "ready" -> when {
+            deviceCode.isNotBlank() -> t(522)
+            authUrl.isNotBlank() -> t(524)
+            else -> t(521)
+        }
+        "verifying" -> t(525)
+        "complete" -> t(523)
+        "failed" -> statusObj?.optString("error").orEmpty()
+            .ifBlank { statusObj?.optString("code").orEmpty() }
+            .ifBlank { t(354) }
+        else -> stage.ifBlank { t(84) }
+    }
 
     AlertDialog(
         onDismissRequest = {
@@ -169,7 +177,7 @@ fun AccountLoginDialog(
                     )
                 }
                 Text(stageLabel, style = MaterialTheme.typography.bodySmall, color = if (stage == "failed") p.error else winInk.muted)
-                if (pct in 0..100) {
+                if (pct in 0..100 && stage !in setOf("ready", "complete", "failed")) {
                     LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = p.link, trackColor = p.buttons)
                 }
                 if (deviceCode.isNotBlank()) {
@@ -202,18 +210,6 @@ fun AccountLoginDialog(
                             val code = codeInput.trim(); codeInput = ""
                             scope.launch {
                                 repo.runAuthed { b, tok -> repo.api.post(b, "sessions/login-code", tok, JSONObject().put("id", sessionId).put("code", code)) }
-                            }
-                        }) { Text(t(26), style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-                if (profile.provider == "codex" && sessionId.isNotBlank()) {
-                    Text(t(253), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UtaruInputField(value = callbackInput, onValueChange = { callbackInput = it }, placeholder = t(254), modifier = Modifier.weight(1f))
-                        UtaruActionButton(enabled = callbackInput.isNotBlank(), onClick = {
-                            val cb = callbackInput.trim(); callbackInput = ""
-                            scope.launch {
-                                repo.runAuthed { b, tok -> repo.api.post(b, "sessions/oauth", tok, JSONObject().put("id", sessionId).put("callback", cb)) }
                             }
                         }) { Text(t(26), style = MaterialTheme.typography.bodySmall) }
                     }

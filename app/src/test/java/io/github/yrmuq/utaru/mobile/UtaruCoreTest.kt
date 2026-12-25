@@ -214,13 +214,18 @@ class UtaruCoreTest {
     fun devMetricsTracksOverridesClampsAndExports() {
         val base = DevMetrics.Defaults
         assertEquals(0, base.modifiedCount())
-        val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999).withValue("chatWidthPercent", 50)
+        val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999)
+            .withValue("chatWidthPercent", 50).withValue("mainWidthPercent", 85).withValue("settingsListWidthPercent", 60)
         assertTrue(edited.isModified("topBarHeight"))
         assertTrue(edited.isModified("chatBodyText"))
         assertTrue(edited.isModified("chatWidthPercent"))
+        assertTrue(edited.isModified("mainWidthPercent"))
+        assertTrue(edited.isModified("settingsListWidthPercent"))
         assertEquals(20, edited.uiButtonPadV)
         assertEquals(70, edited.chatWidthPercent)
-        assertEquals(4, edited.modifiedCount())
+        assertEquals(85, edited.mainWidthPercent)
+        assertEquals(70, edited.settingsListWidthPercent)
+        assertEquals(6, edited.modifiedCount())
 
         val restored = DevMetrics.fromStorageJson(edited.toStorageJson())
         assertEquals(edited, restored)

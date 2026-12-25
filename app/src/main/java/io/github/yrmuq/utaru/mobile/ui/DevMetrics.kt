@@ -25,6 +25,7 @@ data class DevMetrics(
     val topBarBrandText: Int = 18,
     val topBarQuotaText: Int = 12,
     // Sidebar
+    val mainWidthPercent: Int = 100,
     val sidebarHeaderTitle: Int = 18,
     val sidebarHeaderIcon: Int = 22,
     val sidebarAccountAvatar: Int = 26,
@@ -47,6 +48,7 @@ data class DevMetrics(
     val composerModelText: Int = 14,
     val composerSendBtn: Int = 38,
     // General UI typography, icons & buttons
+    val settingsListWidthPercent: Int = 100,
     val uiTitleLarge: Int = 20,
     val uiTitleMedium: Int = 17,
     val uiTitleSmall: Int = 15,
@@ -73,6 +75,7 @@ data class DevMetrics(
             "topBarLogo" -> copy(topBarLogo = v)
             "topBarBrandText" -> copy(topBarBrandText = v)
             "topBarQuotaText" -> copy(topBarQuotaText = v)
+            "mainWidthPercent" -> copy(mainWidthPercent = v)
             "sidebarHeaderTitle" -> copy(sidebarHeaderTitle = v)
             "sidebarHeaderIcon" -> copy(sidebarHeaderIcon = v)
             "sidebarAccountAvatar" -> copy(sidebarAccountAvatar = v)
@@ -92,6 +95,7 @@ data class DevMetrics(
             "composerIcon" -> copy(composerIcon = v)
             "composerModelText" -> copy(composerModelText = v)
             "composerSendBtn" -> copy(composerSendBtn = v)
+            "settingsListWidthPercent" -> copy(settingsListWidthPercent = v)
             "uiTitleLarge" -> copy(uiTitleLarge = v)
             "uiTitleMedium" -> copy(uiTitleMedium = v)
             "uiTitleSmall" -> copy(uiTitleSmall = v)
@@ -140,6 +144,7 @@ data class DevMetrics(
             DevMetricDef("topBarQuotaText", "Верхняя панель", "Top bar", "Цифры и подписи квот", "Quota numbers & labels", "sp", Defaults.topBarQuotaText, 8, 20) { it.topBarQuotaText },
 
             // Sidebar
+            DevMetricDef("mainWidthPercent", "Боковая панель", "Sidebar", "Ширина главного экрана", "Main screen width", "%", Defaults.mainWidthPercent, 70, 100) { it.mainWidthPercent },
             DevMetricDef("sidebarHeaderTitle", "Боковая панель", "Sidebar", "Заголовок режима (Чаты/Проекты)", "Mode title (Chats/Projects)", "sp", Defaults.sidebarHeaderTitle, 12, 28) { it.sidebarHeaderTitle },
             DevMetricDef("sidebarHeaderIcon", "Боковая панель", "Sidebar", "Значки шапки сайдбара", "Sidebar header icons", "dp", Defaults.sidebarHeaderIcon, 14, 34) { it.sidebarHeaderIcon },
             DevMetricDef("sidebarAccountAvatar", "Боковая панель", "Sidebar", "Эмодзи аккаунта и бота в списке", "Account & bot emoji", "dp", Defaults.sidebarAccountAvatar, 16, 48) { it.sidebarAccountAvatar },
@@ -165,6 +170,7 @@ data class DevMetrics(
             DevMetricDef("composerSendBtn", "Панель ввода", "Composer", "Кнопка отправки / микрофона", "Send / Mic button", "dp", Defaults.composerSendBtn, 28, 56) { it.composerSendBtn },
 
             // General UI
+            DevMetricDef("settingsListWidthPercent", "Общий интерфейс", "General UI", "Ширина списка настроек", "Settings list width", "%", Defaults.settingsListWidthPercent, 70, 100) { it.settingsListWidthPercent },
             DevMetricDef("uiTitleLarge", "Общий интерфейс", "General UI", "Заголовки экранов и настроек", "Screen & settings titles", "sp", Defaults.uiTitleLarge, 14, 30) { it.uiTitleLarge },
             DevMetricDef("uiTitleMedium", "Общий интерфейс", "General UI", "Заголовки разделов и вкладок", "Section & tab titles", "sp", Defaults.uiTitleMedium, 12, 26) { it.uiTitleMedium },
             DevMetricDef("uiTitleSmall", "Общий интерфейс", "General UI", "Подзаголовки и карточки", "Subtitles & card titles", "sp", Defaults.uiTitleSmall, 11, 24) { it.uiTitleSmall },

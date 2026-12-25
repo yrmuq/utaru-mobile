@@ -156,6 +156,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -1229,14 +1230,37 @@ fun ChatScreen(
         }
 
         val chatWidthFraction = m.chatWidthPercent.coerceIn(70, 100) / 100f
+        var dockHeightPx by remember { mutableIntStateOf(0) }
+        var composerHeightPx by remember { mutableIntStateOf(0) }
+        val composerBottomPadDp = 10.dp
+        val composerPillHeightDp = with(density) { composerHeightPx.toDp() }
+        // Clip transcript at the composer pill's vertical midpoint so chat glides behind its rounded top corners
+        // while staying cleanly hidden below the pill without adding an opaque seam over themed backgrounds.
+        val transcriptClipBottomDp = if (composerHeightPx > 0) {
+            composerBottomPadDp + (composerPillHeightDp / 2f)
+        } else {
+            56.dp
+        }
+        val dockHeightDp = with(density) { dockHeightPx.toDp() }
+        val overlapHeightDp = (dockHeightDp - transcriptClipBottomDp).coerceAtLeast(0.dp)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Transcript area
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        LaunchedEffect(dockHeightPx) {
+            if (dockHeightPx > 0 && initialScrolled && followBottom && timeline.isNotEmpty()) {
+                listState.scrollToItem(bottomSentinelIndex)
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Transcript area extends behind the upper half of the floating composer
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = transcriptClipBottomDp),
+            ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(transcriptNestedScrollConnection),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp, start = 9.dp, end = 9.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = overlapHeightDp + 48.dp, start = 9.dp, end = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1361,111 +1385,112 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
 
-                // Transparent floating #web-chat-overlay row over transcript: [status] | [centered ↓ jump] | [amber Stop + timer]
-                // Hide the small floating status pill whenever the active WorkGroup card is visible on screen (single live status like web)
-                val activeWorkGroupKey = remember(timeline) {
-                    timeline.lastOrNull { it is TimelineEntry.WorkGroup && !it.cooked }?.key
+            // Transparent floating #web-chat-overlay row above the dock: [status] | [centered ↓ jump] | [amber Stop + timer]
+            // Hide the small floating status pill whenever the active WorkGroup card is visible on screen (single live status like web)
+            val activeWorkGroupKey = remember(timeline) {
+                timeline.lastOrNull { it is TimelineEntry.WorkGroup && !it.cooked }?.key
+            }
+            val isWorkGroupVisible by remember(activeWorkGroupKey) {
+                derivedStateOf {
+                    activeWorkGroupKey != null && listState.layoutInfo.visibleItemsInfo.any { it.key == activeWorkGroupKey }
                 }
-                val isWorkGroupVisible by remember(activeWorkGroupKey) {
-                    derivedStateOf {
-                        activeWorkGroupKey != null && listState.layoutInfo.visibleItemsInfo.any { it.key == activeWorkGroupKey }
-                    }
-                }
-                val connectionNotice = when {
-                    state.chatInfo?.connecting == true -> t(42)
-                    state.chatConnection == "reconnecting" -> t(1320)
-                    state.offlineMode -> t(1319)
-                    else -> ""
-                }
-                val statusNotice = when {
-                    connectionNotice.isNotBlank() -> connectionNotice
-                    isWorkGroupVisible -> ""
-                    state.chatInfo?.status == "waiting" -> t(1326)
-                    isBusy -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
-                    else -> ""
-                }
-                val showJump = !isAtBottom && !followBottom && timeline.isNotEmpty()
-                if (statusNotice.isNotBlank() || showJump || isBusy) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                            .widthIn(max = 830.dp)
-                            .fillMaxWidth(chatWidthFraction),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (statusNotice.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(p.windows)
-                                        .border(1.dp, p.border, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    if (isBusy) UtaruActivityDot("working", activeColor = p.windowInk.fg, mutedColor = p.windowInk.muted)
-                                    Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-
-                        if (showJump) {
-                            Box(
+            }
+            val connectionNotice = when {
+                state.chatInfo?.connecting == true -> t(42)
+                state.chatConnection == "reconnecting" -> t(1320)
+                state.offlineMode -> t(1319)
+                else -> ""
+            }
+            val statusNotice = when {
+                connectionNotice.isNotBlank() -> connectionNotice
+                isWorkGroupVisible -> ""
+                state.chatInfo?.status == "waiting" -> t(1326)
+                isBusy -> t.localizePhase(state.chatPhase).ifBlank { t(378) }
+                else -> ""
+            }
+            val showJump = !isAtBottom && !followBottom && timeline.isNotEmpty()
+            if (statusNotice.isNotBlank() || showJump || isBusy) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = dockHeightDp)
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .widthIn(max = 830.dp)
+                        .fillMaxWidth(chatWidthFraction),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (statusNotice.isNotBlank()) {
+                            Row(
                                 modifier = Modifier
-                                    .size(m.chatJumpBtn.dp)
-                                    .clip(CircleShape)
-                                    .background(p.input)
-                                    .border(1.dp, p.border, CircleShape)
-                                    .clickable {
-                                        followBottom = true
-                                        scope.launch { listState.animateScrollToItem(bottomSentinelIndex) }
-                                    },
-                                contentAlignment = Alignment.Center,
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(p.windows)
+                                    .border(1.dp, p.border, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size((m.chatJumpBtn * 0.56f).dp))
+                                if (isBusy) UtaruActivityDot("working", activeColor = p.windowInk.fg, mutedColor = p.windowInk.muted)
+                                Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                    }
 
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                            if (isBusy) {
-                                val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) } ?: 0
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(p.warning)
-                                        .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            if (stopArmed) {
-                                                stopArmed = false
-                                                scope.launch { repo.chatCommand("cancel") }
-                                            } else {
-                                                stopArmed = true
-                                            }
+                    if (showJump) {
+                        Box(
+                            modifier = Modifier
+                                .size(m.chatJumpBtn.dp)
+                                .clip(CircleShape)
+                                .background(p.input)
+                                .border(1.dp, p.border, CircleShape)
+                                .clickable {
+                                    followBottom = true
+                                    scope.launch { listState.animateScrollToItem(bottomSentinelIndex) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.ArrowDownward, t(374), tint = p.inputInk.fg, modifier = Modifier.size((m.chatJumpBtn * 0.56f).dp))
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        if (isBusy) {
+                            val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) } ?: 0
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(p.warning)
+                                    .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        if (stopArmed) {
+                                            stopArmed = false
+                                            scope.launch { repo.chatCommand("cancel") }
+                                        } else {
+                                            stopArmed = true
                                         }
-                                        .animateContentSize(animationSpec = tween(180))
-                                        .padding(horizontal = 13.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
+                                    }
+                                    .animateContentSize(animationSpec = tween(180))
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = formatElapsedClock(elapsedSec),
+                                    style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.SemiBold),
+                                    color = p.warningInk.fg,
+                                    maxLines = 1,
+                                )
+                                if (stopArmed) {
                                     Text(
-                                        text = formatElapsedClock(elapsedSec),
-                                        style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.SemiBold),
+                                        text = t(313),
+                                        fontSize = m.chatOverlayText.sp,
+                                        fontWeight = FontWeight.Bold,
                                         color = p.warningInk.fg,
                                         maxLines = 1,
                                     )
-                                    if (stopArmed) {
-                                        Text(
-                                            text = t(313),
-                                            fontSize = m.chatOverlayText.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = p.warningInk.fg,
-                                            maxLines = 1,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1473,10 +1498,12 @@ fun ChatScreen(
                 }
             }
 
-            // --- Dock below transcript ---
+            // --- Floating dock over transcript bottom ---
             Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onSizeChanged { dockHeightPx = it.height }
                     .padding(horizontal = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1804,7 +1831,8 @@ fun ChatScreen(
                     modifier = Modifier
                         .widthIn(max = 830.dp)
                         .fillMaxWidth(chatWidthFraction)
-                        .padding(bottom = 10.dp),
+                        .padding(bottom = composerBottomPadDp)
+                        .onSizeChanged { composerHeightPx = it.height },
                 )
             }
         }

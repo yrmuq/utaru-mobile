@@ -532,6 +532,12 @@ fun UsageQuotaWidget(
             }
         }
     }
+    val weeklyEmpty = remember(sortedWindows) {
+        sortedWindows.any { w ->
+            val l = w.label.trim().lowercase()
+            (l.endsWith("w") || l.endsWith("d") || l == "weekly") && w.remaining <= 0
+        }
+    }
 
     if (usage == null || (sortedWindows.isEmpty() && !usage.unavailable && usage.issue.isNullOrBlank())) {
         return
@@ -574,6 +580,9 @@ fun UsageQuotaWidget(
                 // Two stacked rows: 5h on top, weekly on bottom; bar on left, % + countdown on right
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     sortedWindows.take(2).forEach { w ->
+                        val label = w.label.trim().lowercase()
+                        val mutedByWeekly = weeklyEmpty && (label.endsWith("h") || label.endsWith("m"))
+                        val fillFraction = if (mutedByWeekly) 0f else (w.remaining / 100f).coerceIn(0f, 1f)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -588,7 +597,7 @@ fun UsageQuotaWidget(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxHeight()
-                                        .fillMaxWidth((w.remaining / 100f).coerceIn(0f, 1f))
+                                        .fillMaxWidth(fillFraction)
                                         .background(providerColor),
                                 )
                             }

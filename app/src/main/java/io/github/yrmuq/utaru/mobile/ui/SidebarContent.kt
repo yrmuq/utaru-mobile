@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -300,59 +301,69 @@ fun SidebarContent(
         }
     }
 
-    Column(
+    val mainWidthFraction = m.mainWidthPercent.coerceIn(70, 100) / 100f
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .background(p.sidebar)
             .navigationBarsPadding(),
     ) {
-        // Search bar
-        AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                UtaruInputField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = t(1235),
-                    shape = RoundedCornerShape(999.dp),
-                    horizontalPadding = 16.dp,
-                    modifier = Modifier.weight(1f),
-                    trailing = if (searchQuery.isNotEmpty()) {
-                        {
-                            UtaruIconBtn(onClick = { searchQuery = "" }, size = 20.dp) {
-                                Icon(Icons.Rounded.Close, t(27), tint = p.inputInk.muted, modifier = Modifier.size(13.dp))
-                            }
-                        }
-                    } else null,
-                )
-            }
-        }
+        val mainSideInset = (maxWidth * ((1f - mainWidthFraction) / 2f)).coerceAtLeast(0.dp)
 
-        // Main sidebar scroll content
-        if (mode == SidebarMode.PROJECTS) {
-            GitHubSidebarList(
-                repo = repo,
-                controller = githubController,
-                selectedRepo = selectedGithubRepo,
-                onSelectRepo = onSelectGithubRepo,
-                onOpenVault = { onOpenSettings("vault") },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-        } else {
-            LazyColumn(
-                state = sidebarListState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .nestedScroll(pullSearchConnection),
-                contentPadding = PaddingValues(8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Search bar
+            AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp + mainSideInset, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    UtaruInputField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = t(1235),
+                        shape = RoundedCornerShape(999.dp),
+                        horizontalPadding = 16.dp,
+                        modifier = Modifier.weight(1f),
+                        trailing = if (searchQuery.isNotEmpty()) {
+                            {
+                                UtaruIconBtn(onClick = { searchQuery = "" }, size = 20.dp) {
+                                    Icon(Icons.Rounded.Close, t(27), tint = p.inputInk.muted, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                        } else null,
+                    )
+                }
+            }
+
+            // Main sidebar scroll content
+            if (mode == SidebarMode.PROJECTS) {
+                GitHubSidebarList(
+                    repo = repo,
+                    controller = githubController,
+                    selectedRepo = selectedGithubRepo,
+                    onSelectRepo = onSelectGithubRepo,
+                    onOpenVault = { onOpenSettings("vault") },
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = mainSideInset),
+                )
+            } else {
+                LazyColumn(
+                    state = sidebarListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(pullSearchConnection),
+                    contentPadding = PaddingValues(
+                        start = 8.dp + mainSideInset,
+                        end = 8.dp + mainSideInset,
+                        top = 8.dp,
+                        bottom = 8.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                 // Recovery prompt banner if hidden chats detected
                 if (state.state.recoveryCount > 0) {
                     item(key = "recovery-banner") {
@@ -871,6 +882,7 @@ fun SidebarContent(
                     }
                 }
             }
+        }
         }
     }
 

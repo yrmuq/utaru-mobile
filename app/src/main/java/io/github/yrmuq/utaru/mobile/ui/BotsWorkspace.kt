@@ -64,17 +64,37 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.SelectOption
+import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 // Valid bot conversation memory window values in minutes (-1 = unlimited)
 private val botMemoryChoices = listOf(0, 15, 30, 60, 180, 360, 720, 1440, -1)
-private val botRetentionChoices = listOf("1d", "7d", "30d", "90d", "forever")
+private val botRetentionChoices = listOf("1d", "7d", "1m", "3m", "6m", "12m", "forever")
+private val botTtlChoices = listOf(0, 1, 6, 24, 72, 168)
+private val defaultBotAlerts = listOf("completed", "failed", "approval", "quota")
+private val agyVariantSuffixRegex = Regex("-(low|medium|high|xhigh|max)$")
+
+private data class BotModelOption(
+    val id: String,
+    val label: String,
+    val efforts: List<String>,
+)
+
+private data class BotModelCatalogState(
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val hasAccounts: Boolean = false,
+    val models: List<BotModelOption> = emptyList(),
+    val failedAccounts: List<String> = emptyList(),
+)
 
 @Composable
 fun BotChatWorkspace(
@@ -99,6 +119,8 @@ fun BotChatWorkspace(
     var showTaskEditor by remember { mutableStateOf<Pair<Boolean, JSONObject?>?>(null) } // (isNew, existingTask)
     var showLogs by remember { mutableStateOf<List<JSONObject>?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var confirmClearTaskId by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteTask by remember { mutableStateOf<Pair<String, String>?>(null) } // (taskId, taskName)
 
     fun reloadBot(taskId: String? = selectedTaskId) {
         scope.launch {
@@ -107,7 +129,8 @@ fun BotChatWorkspace(
             val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
             if (res != null) {
                 readData = res
-                val sel = res.optString("selected").takeIf { it.isNotBlank() }
+                val sel = res.optJSONObject("selected")?.optString("id")?.takeIf { it.isNotBlank() }
+                    ?: res.optString("selected").takeIf { it.isNotBlank() && !it.startsWith("{") }
                 if (sel != null) selectedTaskId = sel
             }
         }
@@ -115,10 +138,25 @@ fun BotChatWorkspace(
 
     LaunchedEffect(botId) { reloadBot(null) }
 
+    LaunchedEffect(botId, selectedTaskId) {
+        while (true) {
+            delay(3000)
+            val body = JSONObject().put("action", "read").put("id", botId)
+            val tid = selectedTaskId
+            if (!tid.isNullOrBlank()) body.put("taskId", tid)
+            val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
+            if (res != null) {
+                readData = res
+                val sel = res.optJSONObject("selected")?.optString("id")?.takeIf { it.isNotBlank() }
+                    ?: res.optString("selected").takeIf { it.isNotBlank() && !it.startsWith("{") }
+                if (sel != null && selectedTaskId.isNullOrBlank()) selectedTaskId = sel
+            }
+        }
+    }
+
     val botObj = readData?.optJSONObject("bot")
     val tabs = remember(readData) { readData?.optJSONArray("tabs").toObjectList() }
     val activeTab = tabs.firstOrNull { it.optString("id") == selectedTaskId } ?: tabs.firstOrNull()
-    val messages = remember(readData) { readData?.optJSONArray("messages").toObjectList() }
     val requests = remember(readData) { readData?.optJSONArray("requests").toObjectList() }
     val jobs = remember(readData) { readData?.optJSONArray("jobs").toObjectList() }
     val isPaused = botObj?.optBoolean("paused") ?: summary?.paused ?: false
@@ -224,7 +262,16 @@ fun BotChatWorkspace(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    UtaruActionButton(onClick = { showTaskEditor = false to activeTab }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
+                    UtaruActionButton(
+                        onClick = {
+                            scope.launch {
+                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "settings").put("id", botId)) }
+                                val fullTask = res?.optJSONArray("tasks")?.toObjectList()?.firstOrNull { it.optString("id") == tid }
+                                showTaskEditor = false to (fullTask ?: activeTab)
+                            }
+                        },
+                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                    ) {
                         Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp))
                         Text(t(861), style = MaterialTheme.typography.labelSmall)
                     }
@@ -241,19 +288,15 @@ fun BotChatWorkspace(
                             showLogs = arr.toObjectList()
                         }
                     }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(895), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(onClick = {
-                        scope.launch {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "clear").put("id", botId).put("taskId", tid)) }
-                            reloadBot(tid)
-                        }
-                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(danger = true, onClick = {
-                        scope.launch {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "removeTask").put("id", botId).put("taskId", tid)) }
-                            selectedTaskId = null
-                            reloadBot(null)
-                        }
-                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(908), style = MaterialTheme.typography.labelSmall) }
+                    UtaruActionButton(
+                        onClick = { confirmClearTaskId = tid },
+                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                    ) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
+                    UtaruActionButton(
+                        danger = true,
+                        onClick = { confirmDeleteTask = tid to activeTab.optString("name", tid) },
+                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                    ) { Text(t(908), style = MaterialTheme.typography.labelSmall) }
                 }
             }
 
@@ -261,13 +304,134 @@ fun BotChatWorkspace(
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (activeTab == null) {
                     item { Text(t(1144), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
-                } else if (messages.isEmpty() && jobs.isEmpty()) {
+                } else if (jobs.isEmpty() && requests.isEmpty()) {
                     item { Text(t(939), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
+                }
+
+                // Bot conversation jobs (each job carries user/trigger prompt + bot response or error)
+                items(jobs, key = { "job_${it.optString("id")}" }) { job ->
+                    val jid = job.optString("id")
+                    val jStat = job.optString("status")
+                    val promptText = job.optString("message").trim()
+                    val responseText = job.optString("response").trim()
+                    val errorText = job.optString("error").trim()
+                    val isPending = jStat in setOf("queued", "waiting")
+                    val isActiveJob = jStat == "running" || isPending
+
+                    Column(
+                        modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (promptText.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = p.accent,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .widthIn(max = 640.dp),
+                                ) {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        MarkdownContent(
+                                            markdown = promptText,
+                                            textColor = p.accentInk.fg,
+                                            baseStyle = chatTypo.body,
+                                            copiedLabel = t(43),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (responseText.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = p.agentMessage,
+                                    border = if (p.agentBordered) BorderStroke(1.dp, p.border) else null,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .widthIn(max = 640.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            UtaruBotAvatar(botAvatar, size = 18.dp)
+                                            Text(botTitle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = p.agentInk.muted)
+                                        }
+                                        MarkdownContent(
+                                            markdown = responseText,
+                                            textColor = p.agentInk.fg,
+                                            baseStyle = chatTypo.body,
+                                            copiedLabel = t(43),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (errorText.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.error.copy(alpha = 0.12f))
+                                    .border(1.dp, p.error.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                UtaruStatusDot(p.error, size = 8.dp)
+                                Text(errorText, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                            }
+                        }
+
+                        if (isActiveJob || (responseText.isBlank() && errorText.isBlank())) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.windows)
+                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                UtaruStatusDot(
+                                    when (jStat) {
+                                        "running" -> p.link
+                                        "completed" -> p.success
+                                        "failed", "cancelled" -> p.error
+                                        else -> p.warning
+                                    },
+                                    size = 8.dp,
+                                )
+                                Text(jStat, style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted, modifier = Modifier.weight(1f))
+                                if (isPending) {
+                                    UtaruActionButton(
+                                        danger = true,
+                                        onClick = {
+                                            scope.launch {
+                                                repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "cancel").put("id", botId).put("jobId", jid)) }
+                                                reloadBot()
+                                            }
+                                        },
+                                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    ) { Text(t(814), style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Inline Vault permission approval cards (action: "permission")
@@ -305,71 +469,6 @@ fun BotChatWorkspace(
                                     reloadBot()
                                 }
                             }) { Text(t(915), style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                }
-
-                // Messages
-                items(messages, key = { it.optString("id", it.toString().hashCode().toString()) }) { m ->
-                    val role = m.optString("role")
-                    val text = m.optString("text", m.optString("content"))
-                    val isUser = role == "user"
-                    Box(modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isUser) p.accent else p.agentMessage,
-                            border = if (!isUser && p.agentBordered) BorderStroke(1.dp, p.border) else null,
-                            modifier = Modifier
-                                .align(if (isUser) Alignment.CenterEnd else Alignment.CenterStart)
-                                .widthIn(max = 640.dp),
-                        ) {
-                            Box(modifier = Modifier.padding(11.dp)) {
-                                MarkdownContent(
-                                    markdown = text,
-                                    textColor = if (isUser) p.accentInk.fg else p.agentInk.fg,
-                                    baseStyle = chatTypo.body,
-                                    copiedLabel = t(43),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Active/recent jobs queue
-                if (jobs.isNotEmpty()) {
-                    items(jobs.take(10), key = { "job_${it.optString("id")}" }) { job ->
-                        val jid = job.optString("id")
-                        val jStat = job.optString("status")
-                        Row(
-                            modifier = Modifier
-                                .widthIn(max = 830.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(p.windows)
-                                .border(1.dp, p.border, RoundedCornerShape(7.dp))
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            UtaruStatusDot(
-                                when (jStat) {
-                                    "running" -> p.link
-                                    "completed" -> p.success
-                                    "failed" -> p.error
-                                    else -> p.warning
-                                },
-                                size = 8.dp,
-                            )
-                            Text(job.optString("message", jid), style = MaterialTheme.typography.bodySmall, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(jStat, style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted)
-                            if (jStat in setOf("running", "queued", "waiting")) {
-                                UtaruActionButton(danger = true, onClick = {
-                                    scope.launch {
-                                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "cancel").put("id", botId).put("jobId", jid)) }
-                                        reloadBot()
-                                    }
-                                }, padding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)) { Text(t(814), style = MaterialTheme.typography.labelSmall) }
-                            }
                         }
                     }
                 }
@@ -467,6 +566,43 @@ fun BotChatWorkspace(
         )
     }
 
+    confirmClearTaskId?.let { tid ->
+        UtaruConfirmDialog(
+            title = t(809),
+            message = t(858),
+            confirmLabel = t(809),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                confirmClearTaskId = null
+                scope.launch {
+                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "clear").put("id", botId).put("taskId", tid)) }
+                    reloadBot(tid)
+                }
+            },
+            onDismiss = { confirmClearTaskId = null },
+        )
+    }
+
+    confirmDeleteTask?.let { (tid, taskName) ->
+        UtaruConfirmDialog(
+            title = t(908),
+            message = if (t.code == "ru") "Удалить задачу «$taskName»?" else "Delete task \"$taskName\"?",
+            confirmLabel = t(908),
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                confirmDeleteTask = null
+                scope.launch {
+                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "removeTask").put("id", botId).put("taskId", tid)) }
+                    selectedTaskId = null
+                    reloadBot(null)
+                }
+            },
+            onDismiss = { confirmDeleteTask = null },
+        )
+    }
+
     if (showDeleteConfirm) {
         val winInk = p.windowInk
         AlertDialog(
@@ -505,31 +641,121 @@ fun BotSettingsDialog(
     val winInk = p.windowInk
     val scope = rememberCoroutineScope()
 
-    val cfg = initial.optJSONObject("config") ?: initial
-    var tab by remember { mutableStateOf("general") }
-    var name by remember { mutableStateOf(cfg.optString("name")) }
-    var alias by remember { mutableStateOf(cfg.optString("alias")) }
-    var avatar by remember { mutableStateOf(normalizeBotAvatar(cfg.opt("avatar"))) }
+    val cfg = remember(botId, initial) {
+        initial.optJSONObject("bot") ?: initial.optJSONObject("config") ?: initial
+    }
+    var tab by remember(botId, initial) { mutableStateOf("general") }
+    var name by remember(botId, initial) { mutableStateOf(cfg.optString("name")) }
+    var alias by remember(botId, initial) { mutableStateOf(cfg.optString("alias")) }
+    var avatar by remember(botId, initial) { mutableStateOf(normalizeBotAvatar(cfg.opt("avatar"))) }
     var showEmojiPicker by remember { mutableStateOf(false) }
     val isRu = t.code == "ru"
-    var instructions by remember { mutableStateOf(cfg.optString("instructions")) }
-    var memory by remember { mutableIntStateOf(cfg.optInt("memory", 60).takeIf { it in botMemoryChoices } ?: 60) }
-    var retention by remember { mutableStateOf(cfg.optString("retention", "30d")) }
-    var policy by remember { mutableStateOf(cfg.optString("policy", "wait")) }
-    var codexModel by remember { mutableStateOf(cfg.optString("codex")) }
-    var codexEffort by remember { mutableStateOf(cfg.optString("codexEffort")) }
-    var agyModel by remember { mutableStateOf(cfg.optString("antigravity")) }
-    var agyEffort by remember { mutableStateOf(cfg.optString("antigravityEffort")) }
-    var weeklyMin by remember { mutableStateOf(cfg.optInt("weekly", 10).toString()) }
-    var fiveMin by remember { mutableStateOf(cfg.optInt("five", 10).toString()) }
-    val accounts = remember { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("accounts").toStringList()) } }
-    val skills = remember { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("skills").toStringList()) } }
-    val grants = remember { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("grants").toStringList()) } }
-    val alerts = remember { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("alerts").toStringList()) } }
-    var writable by remember { mutableStateOf(cfg.optBoolean("writable", true)) }
-    var privateFiles by remember { mutableStateOf(cfg.optBoolean("privateFiles", false)) }
-    var webSearch by remember { mutableStateOf(cfg.optBoolean("webSearch", true)) }
+    var instructions by remember(botId, initial) { mutableStateOf(cfg.optString("instructions")) }
+    var memory by remember(botId, initial) { mutableIntStateOf(cfg.optInt("memory", 60).takeIf { it in botMemoryChoices } ?: 60) }
+    var retention by remember(botId, initial) {
+        mutableStateOf(cfg.optString("retention", "6m").takeIf { it in botRetentionChoices } ?: "6m")
+    }
+    var ttl by remember(botId, initial) { mutableIntStateOf(cfg.optInt("ttl", 0).takeIf { it in botTtlChoices } ?: 0) }
+    var policy by remember(botId, initial) {
+        mutableStateOf(cfg.optString("policy", "wait").takeIf { it in listOf("wait", "parallel", "worktree") } ?: "wait")
+    }
+    var codexModel by remember(botId, initial) { mutableStateOf(cfg.optString("codex")) }
+    var codexEffort by remember(botId, initial) { mutableStateOf(cfg.optString("codexEffort")) }
+    val (initialAgyModel, initialAgyEffort) = remember(botId, initial) {
+        val rawModel = cfg.optString("antigravity")
+        val rawEffort = cfg.optString("antigravityEffort")
+        val variant = agyVariantSuffixRegex.find(rawModel)
+        if (variant != null) {
+            rawModel.substring(0, variant.range.first) to rawEffort.ifBlank { variant.groupValues[1] }
+        } else {
+            rawModel to rawEffort
+        }
+    }
+    var agyModel by remember(botId, initial) { mutableStateOf(initialAgyModel) }
+    var agyEffort by remember(botId, initial) { mutableStateOf(initialAgyEffort) }
+    var weeklyMin by remember(botId, initial) { mutableStateOf(cfg.optInt("weekly", 5).toString()) }
+    var fiveMin by remember(botId, initial) { mutableStateOf(cfg.optInt("five", 15).toString()) }
+    val accounts = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("accounts").toStringList()) } }
+    val skills = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("skills").toStringList()) } }
+    val existingPlugins = remember(botId, initial) { cfg.optJSONObject("plugins") }
+    val grants = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("grants").toStringList()) } }
+    val alerts = remember(botId, initial) {
+        mutableStateListOf<String>().apply {
+            val savedAlerts = cfg.optJSONArray("alerts")
+            addAll(if (savedAlerts != null) savedAlerts.toStringList() else defaultBotAlerts)
+        }
+    }
+    var writable by remember(botId, initial) { mutableStateOf(cfg.optBoolean("writable", true)) }
+    var privateFiles by remember(botId, initial) { mutableStateOf(cfg.optBoolean("privateFiles", false)) }
+    var webSearch by remember(botId, initial) { mutableStateOf(cfg.optBoolean("webSearch", true)) }
     var saving by remember { mutableStateOf(false) }
+
+    var codexCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
+    var agyCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
+
+    fun loadProviderModels(provider: String) {
+        val matchingProfiles = state.state.profiles.filter { it.provider == provider && !it.deleting }
+        val setCatalog: (BotModelCatalogState) -> Unit = { next ->
+            if (provider == "codex") codexCatalog = next else agyCatalog = next
+        }
+        setCatalog(
+            (if (provider == "codex") codexCatalog else agyCatalog).copy(
+                loading = true,
+                hasAccounts = matchingProfiles.isNotEmpty(),
+            ),
+        )
+        scope.launch {
+            val merged = LinkedHashMap<String, BotModelOption>()
+            val failed = mutableListOf<String>()
+            for (prof in matchingProfiles) {
+                val res = repo.runAuthed { b, tok ->
+                    try {
+                        Result.success(repo.api.postArray(b, "bots", tok, JSONObject().put("action", "models").put("profile", prof.id)))
+                    } catch (e: UtaruException) {
+                        if (e.status == 401 && e.code == "UTR-006") throw e
+                        Result.failure(e)
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                val arr = res?.getOrNull()
+                if (arr == null) {
+                    val errCode = (res?.exceptionOrNull() as? UtaruException)?.code ?: "UTR-117"
+                    failed.add("${prof.label} ($errCode)")
+                    continue
+                }
+                for (item in arr.toObjectList()) {
+                    val id = item.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    val label = item.optString("label").ifBlank { id }
+                    val efforts = item.optJSONArray("efforts").toStringList()
+                    val prev = merged[id]
+                    val combinedEfforts = ((prev?.efforts.orEmpty()) + efforts).distinct()
+                    merged[id] = BotModelOption(id = id, label = label, efforts = combinedEfforts)
+                }
+            }
+            val sortedIds = ModelLabelFormatter.sortModels(
+                merged.values.map { SelectOption(it.id, it.label) },
+            ).map { it.id }
+            val sortedModels = sortedIds.mapNotNull { merged[it] }
+            setCatalog(
+                BotModelCatalogState(
+                    loading = false,
+                    loaded = true,
+                    hasAccounts = matchingProfiles.isNotEmpty(),
+                    models = sortedModels,
+                    failedAccounts = failed,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == "models") {
+            if (!codexCatalog.loaded && !codexCatalog.loading) loadProviderModels("codex")
+            if (!agyCatalog.loaded && !agyCatalog.loading) loadProviderModels("antigravity")
+        }
+    }
 
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -634,27 +860,133 @@ fun BotSettingsDialog(
                             Text(t(827), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 botRetentionChoices.forEach { r ->
-                                    UtaruActionButton(onClick = { retention = r }, selected = retention == r) { Text(r, style = MaterialTheme.typography.labelSmall) }
+                                    val label = when {
+                                        r == "forever" -> t(834)
+                                        r.endsWith("d") -> t(837, "count" to r.removeSuffix("d").toInt())
+                                        r.endsWith("m") -> t(838, "count" to r.removeSuffix("m").toInt())
+                                        else -> r
+                                    }
+                                    UtaruActionButton(onClick = { retention = r }, selected = retention == r) { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 }
                             }
 
                             Text(t(829), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 listOf("wait" to t(830), "parallel" to t(831), "worktree" to t(832)).forEach { (id, label) ->
-                                    UtaruActionButton(onClick = { policy = id }, selected = policy == id) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                    UtaruActionButton(
+                                        enabled = id != "worktree" || writable,
+                                        onClick = { policy = id },
+                                        selected = policy == id,
+                                    ) { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 }
                             }
                         }
 
                         "models" -> {
-                            Text("Codex · ${t(839)}", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            UtaruInputField(value = codexModel, onValueChange = { codexModel = it }, placeholder = t(1163))
-                            Text("Codex · ${t(1132)}", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            UtaruInputField(value = codexEffort, onValueChange = { codexEffort = it }, placeholder = "high")
-                            Text("Antigravity · ${t(839)}", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            UtaruInputField(value = agyModel, onValueChange = { agyModel = it }, placeholder = t(1163))
-                            Text("Antigravity · ${t(1132)}", style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            UtaruInputField(value = agyEffort, onValueChange = { agyEffort = it }, placeholder = "high")
+                            listOf(
+                                Triple("codex", "Codex", codexCatalog),
+                                Triple("antigravity", "Antigravity", agyCatalog),
+                            ).forEach { (provider, title, catalog) ->
+                                val currentModel = if (provider == "codex") codexModel else agyModel
+                                val currentEffort = if (provider == "codex") codexEffort else agyEffort
+                                val selectedItem = catalog.models.firstOrNull { it.id == currentModel }
+                                val modelOptions = buildList {
+                                    add("" to t(839))
+                                    if (currentModel.isNotBlank() && selectedItem == null) {
+                                        add(currentModel to ModelLabelFormatter.format(currentModel))
+                                    }
+                                    catalog.models.forEach { item ->
+                                        add(item.id to ModelLabelFormatter.format(item.label.ifBlank { item.id }))
+                                    }
+                                }
+                                val selectedModelLabel = modelOptions.firstOrNull { it.first == currentModel }?.second ?: t(839)
+
+                                val defaultModel = currentModel.isBlank()
+                                val availableEfforts = if (defaultModel) emptyList() else selectedItem?.efforts.orEmpty()
+                                val sortedEfforts = ModelLabelFormatter.sortEfforts(availableEfforts.map { SelectOption(it, it) }).map { it.id }
+                                val effortOptions = buildList {
+                                    add("" to t(1163))
+                                    if (!defaultModel && currentEffort.isNotBlank() && currentEffort !in sortedEfforts) {
+                                        add(currentEffort to t.localizeEffort(currentEffort))
+                                    }
+                                    sortedEfforts.forEach { level ->
+                                        add(level to t.localizeEffort(level))
+                                    }
+                                }
+                                val selectedEffortValue = if (defaultModel) "" else currentEffort
+                                val selectedEffortLabel = effortOptions.firstOrNull { it.first == selectedEffortValue }?.second ?: t(1163)
+                                val effortEnabled = !catalog.loading && !defaultModel && (sortedEfforts.isNotEmpty() || currentEffort.isNotBlank())
+
+                                val mismatch = catalog.loaded && currentModel.isNotBlank() && (
+                                    selectedItem == null || (currentEffort.isNotBlank() && currentEffort !in selectedItem.efforts)
+                                )
+                                val statusText = when {
+                                    catalog.loading -> t(1169)
+                                    catalog.failedAccounts.isNotEmpty() -> t(1170, "accounts" to catalog.failedAccounts.joinToString(", "))
+                                    catalog.loaded && catalog.models.isEmpty() -> t(1171)
+                                    mismatch -> t(1172)
+                                    else -> ""
+                                }
+
+                                UtaruPanelCard(
+                                    backgroundColor = p.buttons.copy(alpha = 0.45f),
+                                    cornerRadius = 10.dp,
+                                    contentPadding = PaddingValues(10.dp),
+                                ) {
+                                    Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
+                                    Text(t(308), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                    UtaruPillDropdown(
+                                        selectedLabel = selectedModelLabel,
+                                        options = modelOptions,
+                                        selectedValue = currentModel,
+                                        enabled = !catalog.loading,
+                                        fillMaxWidth = true,
+                                        onSelect = { picked ->
+                                            if (provider == "codex") {
+                                                codexModel = picked
+                                                codexEffort = ""
+                                            } else {
+                                                agyModel = picked
+                                                agyEffort = ""
+                                            }
+                                        },
+                                    )
+                                    Text(t(309), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                    UtaruPillDropdown(
+                                        selectedLabel = selectedEffortLabel,
+                                        options = effortOptions,
+                                        selectedValue = selectedEffortValue,
+                                        enabled = effortEnabled,
+                                        fillMaxWidth = true,
+                                        onSelect = { picked ->
+                                            if (defaultModel) return@UtaruPillDropdown
+                                            if (provider == "codex") codexEffort = picked else agyEffort = picked
+                                        },
+                                    )
+                                    if (statusText.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                statusText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (mismatch || catalog.failedAccounts.isNotEmpty()) p.warning else winInk.muted,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (!catalog.loading && catalog.hasAccounts) {
+                                                UtaruActionButton(
+                                                    onClick = { loadProviderModels(provider) },
+                                                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                                ) {
+                                                    Text(t(1061), style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         "accounts" -> {
@@ -680,7 +1012,14 @@ fun BotSettingsDialog(
                         }
 
                         "permissions" -> {
-                            UtaruSwitchRow(label = t(951), checked = writable, onCheckedChange = { writable = it })
+                            UtaruSwitchRow(
+                                label = t(951),
+                                checked = writable,
+                                onCheckedChange = { next ->
+                                    writable = next
+                                    if (!next && policy == "worktree") policy = "wait"
+                                },
+                            )
                             UtaruSwitchRow(label = t(1303), checked = privateFiles, onCheckedChange = { privateFiles = it })
                             UtaruSwitchRow(label = t(1410), checked = webSearch, onCheckedChange = { webSearch = it })
                         }
@@ -713,9 +1052,10 @@ fun BotSettingsDialog(
                                 .put("instructions", instructions.trim())
                                 .put("memory", memory)
                                 .put("retention", retention)
-                                .put("policy", policy)
-                                .put("weekly", weeklyMin.toIntOrNull() ?: 10)
-                                .put("five", fiveMin.toIntOrNull() ?: 10)
+                                .put("ttl", ttl)
+                                .put("policy", if (!writable && policy == "worktree") "wait" else policy)
+                                .put("weekly", weeklyMin.toIntOrNull()?.coerceIn(0, 100) ?: 5)
+                                .put("five", fiveMin.toIntOrNull()?.coerceIn(0, 100) ?: 15)
                                 .put("accounts", JSONArray(accounts))
                                 .put("skills", JSONArray(skills))
                                 .put("grants", JSONArray(grants))
@@ -723,10 +1063,11 @@ fun BotSettingsDialog(
                                 .put("writable", writable)
                                 .put("privateFiles", privateFiles)
                                 .put("webSearch", webSearch)
-                            if (codexModel.isNotBlank()) nextCfg.put("codex", codexModel.trim())
-                            if (codexEffort.isNotBlank()) nextCfg.put("codexEffort", codexEffort.trim())
-                            if (agyModel.isNotBlank()) nextCfg.put("antigravity", agyModel.trim())
-                            if (agyEffort.isNotBlank()) nextCfg.put("antigravityEffort", agyEffort.trim())
+                                .put("codex", codexModel.trim())
+                                .put("codexEffort", if (codexModel.isNotBlank()) codexEffort.trim() else "")
+                                .put("antigravity", agyModel.trim())
+                                .put("antigravityEffort", if (agyModel.isNotBlank()) agyEffort.trim() else "")
+                            if (existingPlugins != null) nextCfg.put("plugins", existingPlugins)
 
                             scope.launch {
                                 val body = JSONObject()
@@ -773,15 +1114,15 @@ private fun BotTaskEditorDialog(
     val scope = rememberCoroutineScope()
 
     val taskId = existing?.optString("id")?.takeIf { it.isNotBlank() }
-    var name by remember { mutableStateOf(existing?.optString("name").orEmpty()) }
-    var project by remember { mutableStateOf(existing?.optString("project").orEmpty().ifBlank { state.state.projects.firstOrNull()?.name.orEmpty() }) }
-    var enabled by remember { mutableStateOf(existing?.optBoolean("enabled", true) ?: true) }
-    var webhook by remember { mutableStateOf(existing?.optBoolean("webhook", false) ?: false) }
-    var trigger by remember { mutableStateOf(existing?.optString("trigger", "webhook").orEmpty().ifBlank { "webhook" }) }
-    var every by remember { mutableStateOf(existing?.optInt("every", 60)?.toString() ?: "60") }
-    var time by remember { mutableStateOf(existing?.optString("time", "09:00").orEmpty().ifBlank { "09:00" }) }
-    var message by remember { mutableStateOf(existing?.optString("message").orEmpty()) }
-    var webhookToken by remember { mutableStateOf(existing?.optString("token").orEmpty()) }
+    var name by remember(existing) { mutableStateOf(existing?.optString("name").orEmpty()) }
+    var project by remember(existing) { mutableStateOf(existing?.optString("project").orEmpty().ifBlank { state.state.projects.firstOrNull()?.name.orEmpty() }) }
+    var enabled by remember(existing) { mutableStateOf(existing?.optBoolean("enabled", true) ?: true) }
+    var webhook by remember(existing) { mutableStateOf(existing?.optBoolean("webhook", false) ?: false) }
+    var trigger by remember(existing) { mutableStateOf(existing?.optString("trigger", "webhook").orEmpty().ifBlank { "webhook" }) }
+    var every by remember(existing) { mutableStateOf(existing?.optInt("every", 60)?.toString() ?: "60") }
+    var time by remember(existing) { mutableStateOf(existing?.optString("time", "09:00").orEmpty().ifBlank { "09:00" }) }
+    var message by remember(existing) { mutableStateOf(existing?.optString("message").orEmpty()) }
+    var webhookToken by remember(existing) { mutableStateOf(existing?.optString("token").orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -850,6 +1191,12 @@ private fun BotTaskEditorDialog(
                     .put("webhook", webhook)
                     .put("trigger", trigger)
                     .put("message", message.trim())
+                existing?.optString("service")?.takeIf { it.isNotBlank() }?.let { taskObj.put("service", it) }
+                existing?.optString("date")?.takeIf { it.isNotBlank() }?.let { taskObj.put("date", it) }
+                existing?.optJSONArray("days")?.let { taskObj.put("days", it) }
+                existing?.optJSONObject("overrides")?.let { taskObj.put("overrides", it) }
+                if (existing?.has("combine") == true) taskObj.put("combine", existing.optBoolean("combine"))
+                if (existing?.has("latest") == true) taskObj.put("latest", existing.optBoolean("latest"))
                 if (trigger == "interval" || trigger == "delay") taskObj.put("every", every.toIntOrNull() ?: 60)
                 if (trigger == "schedule") taskObj.put("time", time.trim())
                 scope.launch {
