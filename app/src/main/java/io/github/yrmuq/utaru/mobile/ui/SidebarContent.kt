@@ -1308,7 +1308,6 @@ private fun SidebarBotsBlock(
                             UtaruBotAvatar(
                                 bot.avatar,
                                 size = m.sidebarAccountAvatar.dp,
-                                circular = false,
                             )
                             Text(
                                 text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
@@ -1347,14 +1346,13 @@ private fun SidebarBotsBlock(
                         .background(chipBg)
                         .border(1.dp, p.border, RoundedCornerShape(10.dp))
                         .clickable { onOpenBot(bot.id) }
-                        .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     UtaruBotAvatar(
                         bot.avatar,
-                        size = (m.sidebarBotAvatar * 0.54f).coerceIn(22f, 34f).dp,
-                        circular = false,
+                        size = m.sidebarAccountAvatar.dp,
                     )
                     Text(
                         text = bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },

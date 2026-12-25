@@ -1228,6 +1228,8 @@ fun ChatScreen(
             return@UtaruBackgroundBox
         }
 
+        val chatWidthFraction = m.chatWidthPercent.coerceIn(70, 100) / 100f
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Transcript area
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1240,7 +1242,7 @@ fun ChatScreen(
                 ) {
                     if (settings?.history == true) {
                         item(key = "load-history") {
-                            Box(modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(chatWidthFraction), contentAlignment = Alignment.Center) {
                                 UtaruActionButton(onClick = { scope.launch { repo.chatCommand("history") } }) {
                                     Text(t(317), style = MaterialTheme.typography.bodySmall)
                                 }
@@ -1262,7 +1264,7 @@ fun ChatScreen(
                             modifier = Modifier
                                 .animateItem(fadeInSpec = null, fadeOutSpec = null)
                                 .widthIn(max = 830.dp)
-                                .fillMaxWidth()
+                                .fillMaxWidth(chatWidthFraction)
                                 .graphicsLayer {
                                     translationY = slideOffsetPx
                                     alpha = 1f - (slideAnim.value * 0.65f)
@@ -1345,7 +1347,7 @@ fun ChatScreen(
                             .align(Alignment.TopCenter)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth()
+                            .fillMaxWidth(chatWidthFraction)
                             .clip(RoundedCornerShape(7.dp))
                             .background(p.status)
                             .border(1.dp, p.error, RoundedCornerShape(7.dp))
@@ -1390,7 +1392,7 @@ fun ChatScreen(
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 9.dp, vertical = 6.dp)
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth(),
+                            .fillMaxWidth(chatWidthFraction),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1486,7 +1488,7 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth()
+                            .fillMaxWidth(chatWidthFraction)
                             .clip(RoundedCornerShape(10.dp))
                             .background(p.input)
                             .border(1.dp, p.border, RoundedCornerShape(10.dp))
@@ -1533,7 +1535,7 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth()
+                            .fillMaxWidth(chatWidthFraction)
                             .clip(RoundedCornerShape(10.dp))
                             .background(p.windows)
                             .border(1.dp, p.link.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
@@ -1572,7 +1574,7 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth()
+                            .fillMaxWidth(chatWidthFraction)
                             .heightIn(max = 160.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1644,7 +1646,7 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .widthIn(max = 830.dp)
-                            .fillMaxWidth()
+                            .fillMaxWidth(chatWidthFraction)
                             .heightIn(max = 260.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1801,7 +1803,7 @@ fun ChatScreen(
                     },
                     modifier = Modifier
                         .widthIn(max = 830.dp)
-                        .fillMaxWidth()
+                        .fillMaxWidth(chatWidthFraction)
                         .padding(bottom = 10.dp),
                 )
             }

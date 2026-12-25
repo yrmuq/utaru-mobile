@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
@@ -121,7 +123,7 @@ fun BotChatWorkspace(
     val jobs = remember(readData) { readData?.optJSONArray("jobs").toObjectList() }
     val isPaused = botObj?.optBoolean("paused") ?: summary?.paused ?: false
     val botTitle = botObj?.optString("name")?.ifBlank { summary?.title } ?: summary?.title ?: t(1175)
-    val botAvatar = botObj?.optInt("avatar", summary?.avatar ?: 0) ?: summary?.avatar ?: 0
+    val botAvatar = normalizeBotAvatar(botObj?.opt("avatar") ?: summary?.avatar)
 
     UtaruBackgroundBox(modifier = modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -507,7 +509,9 @@ fun BotSettingsDialog(
     var tab by remember { mutableStateOf("general") }
     var name by remember { mutableStateOf(cfg.optString("name")) }
     var alias by remember { mutableStateOf(cfg.optString("alias")) }
-    var avatar by remember { mutableIntStateOf(cfg.optInt("avatar", 0)) }
+    var avatar by remember { mutableStateOf(normalizeBotAvatar(cfg.opt("avatar"))) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    val isRu = t.code == "ru"
     var instructions by remember { mutableStateOf(cfg.optString("instructions")) }
     var memory by remember { mutableIntStateOf(cfg.optInt("memory", 60).takeIf { it in botMemoryChoices } ?: 60) }
     var retention by remember { mutableStateOf(cfg.optString("retention", "30d")) }
@@ -573,19 +577,42 @@ fun BotSettingsDialog(
                             Text(t(824), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             UtaruInputField(value = alias, onValueChange = { alias = it }, placeholder = "bot-id")
                             Text(t(919), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                            BuiltInBotAvatars.chunked(5).forEach { row ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    row.forEach { idx ->
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (avatar == idx) p.selected else p.buttons)
-                                                .border(1.dp, if (avatar == idx) p.link else p.border, RoundedCornerShape(6.dp))
-                                                .clickable { avatar = idx }
-                                                .padding(4.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) { UtaruBotAvatar(idx, size = 34.dp) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.input)
+                                        .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                        .clickable { showEmojiPicker = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    UtaruBotAvatar(avatar, size = 28.dp)
+                                }
+                                UtaruActionButton(
+                                    onClick = { showEmojiPicker = true },
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                ) {
+                                    Text(
+                                        if (isRu) "Выбрать эмодзи" else "Choose emoji",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (avatar != "🤖") {
+                                    UtaruIconBtn(
+                                        onClick = { avatar = "🤖" },
+                                        size = 44.dp,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = t(27),
+                                            tint = winInk.muted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
                             }
@@ -715,6 +742,18 @@ fun BotSettingsDialog(
                 }
             }
         }
+    }
+
+    if (showEmojiPicker) {
+        EmojiPickerDialog(
+            currentEmoji = avatar,
+            isRu = isRu,
+            onSelect = { picked ->
+                avatar = normalizeBotAvatar(picked)
+                showEmojiPicker = false
+            },
+            onDismiss = { showEmojiPicker = false },
+        )
     }
 }
 

@@ -117,12 +117,21 @@ data class BotSummary(
     val id: String,
     val title: String,
     val alias: String = "",
-    val avatar: Int = 0,
+    val avatar: String = "🤖",
     val paused: Boolean = false,
     val approval: Boolean = false,
     val unread: Int = 0,
     val activity: String = "idle",
-) {
+)
+
+fun normalizeBotAvatar(raw: Any?): String {
+    val str = when (raw) {
+        null, JSONObject.NULL, is Number -> ""
+        is String -> raw.trim()
+        else -> raw.toString().trim()
+    }
+    return if (str.isEmpty() || str == "null" || str.all(Char::isDigit)) "🤖" else str
+} {
     val name: String get() = title
 }
 
@@ -532,7 +541,7 @@ object JsonParsers {
                 id = it.optString("id"),
                 title = it.optString("title").ifBlank { it.optString("name") },
                 alias = it.optString("alias"),
-                avatar = it.optInt("avatar"),
+                avatar = normalizeBotAvatar(it.opt("avatar")),
                 paused = it.optBoolean("paused") || it.optInt("paused") != 0,
                 approval = it.optBoolean("approval"),
                 unread = it.optInt("unread"),

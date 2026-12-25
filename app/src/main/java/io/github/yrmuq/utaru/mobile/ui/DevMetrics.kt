@@ -10,7 +10,7 @@ data class DevMetricDef(
     val groupEn: String,
     val labelRu: String,
     val labelEn: String,
-    val unit: String, // "sp" or "dp"
+    val unit: String, // "sp", "dp", or "%"
     val defaultValue: Int,
     val minValue: Int,
     val maxValue: Int,
@@ -23,9 +23,6 @@ data class DevMetrics(
     val topBarHeight: Int = 54,
     val topBarLogo: Int = 36,
     val topBarBrandText: Int = 18,
-    val topBarToggleBtn: Int = 38,
-    val topBarQuotaAvatar: Int = 22,
-    val topBarQuotaName: Int = 13,
     val topBarQuotaText: Int = 12,
     // Sidebar
     val sidebarHeaderTitle: Int = 18,
@@ -35,20 +32,16 @@ data class DevMetrics(
     val sidebarProjectText: Int = 17,
     val sidebarChatText: Int = 15,
     val sidebarRowIcon: Int = 20,
-    val sidebarBotAvatar: Int = 48,
     val sidebarBotText: Int = 15,
-    val sidebarFooterText: Int = 14,
     // Chat
-    val chatCapsuleText: Int = 14,
-    val chatCapsuleAvatar: Int = 22,
-    val chatCapsuleIcon: Int = 21,
+    val chatWidthPercent: Int = 100,
     val chatBodyText: Int = 15,
     val chatCodeText: Int = 13,
     val chatMetaText: Int = 13,
     val chatOverlayText: Int = 13,
     val chatJumpBtn: Int = 40,
     val chatImageHeight: Int = 260,
-    // Composer (already enlarged earlier — preserved as defaults)
+    // Composer
     val composerInputText: Int = 15,
     val composerIcon: Int = 24,
     val composerModelText: Int = 14,
@@ -79,9 +72,6 @@ data class DevMetrics(
             "topBarHeight" -> copy(topBarHeight = v)
             "topBarLogo" -> copy(topBarLogo = v)
             "topBarBrandText" -> copy(topBarBrandText = v)
-            "topBarToggleBtn" -> copy(topBarToggleBtn = v)
-            "topBarQuotaAvatar" -> copy(topBarQuotaAvatar = v)
-            "topBarQuotaName" -> copy(topBarQuotaName = v)
             "topBarQuotaText" -> copy(topBarQuotaText = v)
             "sidebarHeaderTitle" -> copy(sidebarHeaderTitle = v)
             "sidebarHeaderIcon" -> copy(sidebarHeaderIcon = v)
@@ -90,12 +80,8 @@ data class DevMetrics(
             "sidebarProjectText" -> copy(sidebarProjectText = v)
             "sidebarChatText" -> copy(sidebarChatText = v)
             "sidebarRowIcon" -> copy(sidebarRowIcon = v)
-            "sidebarBotAvatar" -> copy(sidebarBotAvatar = v)
             "sidebarBotText" -> copy(sidebarBotText = v)
-            "sidebarFooterText" -> copy(sidebarFooterText = v)
-            "chatCapsuleText" -> copy(chatCapsuleText = v)
-            "chatCapsuleAvatar" -> copy(chatCapsuleAvatar = v)
-            "chatCapsuleIcon" -> copy(chatCapsuleIcon = v)
+            "chatWidthPercent" -> copy(chatWidthPercent = v)
             "chatBodyText" -> copy(chatBodyText = v)
             "chatCodeText" -> copy(chatCodeText = v)
             "chatMetaText" -> copy(chatMetaText = v)
@@ -149,29 +135,22 @@ data class DevMetrics(
         val Definitions: List<DevMetricDef> = listOf(
             // TopBar
             DevMetricDef("topBarHeight", "Верхняя панель", "Top bar", "Высота верхней панели", "Top bar height", "dp", Defaults.topBarHeight, 36, 96) { it.topBarHeight },
-            DevMetricDef("topBarLogo", "Верхняя панель", "Top bar", "Логотип Utaru", "Utaru logo", "dp", Defaults.topBarLogo, 20, 64) { it.topBarLogo },
-            DevMetricDef("topBarBrandText", "Верхняя панель", "Top bar", "Надпись Utaru", "Utaru brand label", "sp", Defaults.topBarBrandText, 12, 30) { it.topBarBrandText },
-            DevMetricDef("topBarToggleBtn", "Верхняя панель", "Top bar", "Кнопка сайдбара", "Sidebar toggle button", "dp", Defaults.topBarToggleBtn, 26, 60) { it.topBarToggleBtn },
-            DevMetricDef("topBarQuotaAvatar", "Верхняя панель", "Top bar", "Аватар в квотах", "Quota card avatar", "dp", Defaults.topBarQuotaAvatar, 14, 42) { it.topBarQuotaAvatar },
-            DevMetricDef("topBarQuotaName", "Верхняя панель", "Top bar", "Имя аккаунта в квотах", "Quota account name", "sp", Defaults.topBarQuotaName, 9, 22) { it.topBarQuotaName },
+            DevMetricDef("topBarLogo", "Верхняя панель", "Top bar", "Аватар чата в шапке", "Header chat avatar", "dp", Defaults.topBarLogo, 20, 64) { it.topBarLogo },
+            DevMetricDef("topBarBrandText", "Верхняя панель", "Top bar", "Заголовок чата / проекта в шапке", "Header chat / project title", "sp", Defaults.topBarBrandText, 12, 30) { it.topBarBrandText },
             DevMetricDef("topBarQuotaText", "Верхняя панель", "Top bar", "Цифры и подписи квот", "Quota numbers & labels", "sp", Defaults.topBarQuotaText, 8, 20) { it.topBarQuotaText },
 
             // Sidebar
-            DevMetricDef("sidebarHeaderTitle", "Боковая панель", "Sidebar", "Заголовок режима (Чаты/Боты/GitHub)", "Mode title (Chats/Bots/GitHub)", "sp", Defaults.sidebarHeaderTitle, 12, 28) { it.sidebarHeaderTitle },
+            DevMetricDef("sidebarHeaderTitle", "Боковая панель", "Sidebar", "Заголовок режима (Чаты/Проекты)", "Mode title (Chats/Projects)", "sp", Defaults.sidebarHeaderTitle, 12, 28) { it.sidebarHeaderTitle },
             DevMetricDef("sidebarHeaderIcon", "Боковая панель", "Sidebar", "Значки шапки сайдбара", "Sidebar header icons", "dp", Defaults.sidebarHeaderIcon, 14, 34) { it.sidebarHeaderIcon },
-            DevMetricDef("sidebarAccountAvatar", "Боковая панель", "Sidebar", "Аватар аккаунта в списке", "Account avatar", "dp", Defaults.sidebarAccountAvatar, 16, 48) { it.sidebarAccountAvatar },
+            DevMetricDef("sidebarAccountAvatar", "Боковая панель", "Sidebar", "Эмодзи аккаунта и бота в списке", "Account & bot emoji", "dp", Defaults.sidebarAccountAvatar, 16, 48) { it.sidebarAccountAvatar },
             DevMetricDef("sidebarAccountText", "Боковая панель", "Sidebar", "Название аккаунта / группы", "Account / group title", "sp", Defaults.sidebarAccountText, 11, 26) { it.sidebarAccountText },
             DevMetricDef("sidebarProjectText", "Боковая панель", "Sidebar", "Название проекта", "Project title", "sp", Defaults.sidebarProjectText, 11, 24) { it.sidebarProjectText },
             DevMetricDef("sidebarChatText", "Боковая панель", "Sidebar", "Название чата в списке", "Chat row title", "sp", Defaults.sidebarChatText, 11, 24) { it.sidebarChatText },
             DevMetricDef("sidebarRowIcon", "Боковая панель", "Sidebar", "Значки в строках дерева", "Tree row icons", "dp", Defaults.sidebarRowIcon, 12, 32) { it.sidebarRowIcon },
-            DevMetricDef("sidebarBotAvatar", "Боковая панель", "Sidebar", "Портрет бота в списке", "Bot portrait", "dp", Defaults.sidebarBotAvatar, 24, 72) { it.sidebarBotAvatar },
             DevMetricDef("sidebarBotText", "Боковая панель", "Sidebar", "Название бота", "Bot name", "sp", Defaults.sidebarBotText, 11, 24) { it.sidebarBotText },
-            DevMetricDef("sidebarFooterText", "Боковая панель", "Sidebar", "Подвал (Настройки и версии CLI)", "Footer (Settings & CLI versions)", "sp", Defaults.sidebarFooterText, 10, 22) { it.sidebarFooterText },
 
             // Chat
-            DevMetricDef("chatCapsuleText", "Чат", "Chat", "Плавающая шапка чата — текст", "Floating header text", "sp", Defaults.chatCapsuleText, 10, 22) { it.chatCapsuleText },
-            DevMetricDef("chatCapsuleAvatar", "Чат", "Chat", "Плавающая шапка чата — аватар", "Floating header avatar", "dp", Defaults.chatCapsuleAvatar, 14, 38) { it.chatCapsuleAvatar },
-            DevMetricDef("chatCapsuleIcon", "Чат", "Chat", "Плавающая шапка чата — значки", "Floating header icons", "dp", Defaults.chatCapsuleIcon, 14, 34) { it.chatCapsuleIcon },
+            DevMetricDef("chatWidthPercent", "Чат", "Chat", "Ширина чата", "Chat width", "%", Defaults.chatWidthPercent, 70, 100) { it.chatWidthPercent },
             DevMetricDef("chatBodyText", "Чат", "Chat", "Текст сообщений чата", "Chat message text", "sp", Defaults.chatBodyText, 10, 26) { it.chatBodyText },
             DevMetricDef("chatCodeText", "Чат", "Chat", "Код и рабочие блоки", "Code & work blocks", "sp", Defaults.chatCodeText, 9, 22) { it.chatCodeText },
             DevMetricDef("chatMetaText", "Чат", "Chat", "Метаданные и время в чате", "Chat metadata & timestamps", "sp", Defaults.chatMetaText, 9, 20) { it.chatMetaText },

@@ -111,6 +111,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import io.github.yrmuq.utaru.mobile.data.UtaruUrls
+import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -121,8 +122,6 @@ import kotlin.math.roundToInt
 private val LegacyAnimalAvatars = setOf(
     "fox", "deer", "bear", "rabbit", "panda", "otter", "owl", "frog", "dog", "raccoon",
 )
-
-val BuiltInBotAvatars = (0..9).toList()
 
 fun providerDefaultAccent(provider: String): Color = when (provider.lowercase()) {
     "codex" -> Color(0xFF10A37F)
@@ -374,48 +373,18 @@ fun UtaruAccountAvatar(
 
 @Composable
 fun UtaruBotAvatar(
-    portrait: Int,
-    size: Dp = 31.dp,
+    avatar: String?,
+    size: Dp = 26.dp,
     modifier: Modifier = Modifier,
-    circular: Boolean = true,
 ) {
-    val idx = portrait.coerceIn(0, 9)
-    if (!circular) {
-        AsyncImage(
-            model = "file:///android_asset/avatars/bots/$idx.webp",
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = modifier.size(size),
-        )
-        return
-    }
-    val (scale, tx, ty) = when (idx) {
-        0 -> Triple(1.09f, 0.02f, -0.06f)
-        1 -> Triple(1.08f, 0.01f, -0.05f)
-        2 -> Triple(1.11f, 0.02f, -0.02f)
-        3 -> Triple(1.08f, -0.02f, -0.07f)
-        4 -> Triple(1.08f, 0f, -0.06f)
-        5 -> Triple(1.13f, 0f, 0f)
-        else -> Triple(1.13f, 0.02f, 0f)
-    }
+    val displayEmoji = normalizeBotAvatar(avatar)
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
-        AsyncImage(
-            model = "file:///android_asset/avatars/bots/$idx.webp",
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = size.toPx() * tx
-                    translationY = size.toPx() * ty
-                },
+        Text(
+            text = displayEmoji,
+            fontSize = (size.value * 0.78f).sp,
         )
     }
 }

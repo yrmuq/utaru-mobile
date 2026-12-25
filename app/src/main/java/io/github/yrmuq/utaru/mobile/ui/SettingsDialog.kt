@@ -82,17 +82,26 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -294,10 +303,75 @@ fun SettingsScreen(
                         }
                     }
                 } else {
+                    val isPackagesTab = activeTab == "skills" || activeTab == "plugins"
+                    val tabScrollState = rememberScrollState()
+                    val density = LocalDensity.current
+                    val focusManager = LocalFocusManager.current
+                    val keyboardController = LocalSoftwareKeyboardController.current
+                    val currentFocusManager by rememberUpdatedState(focusManager)
+                    val currentKeyboardController by rememberUpdatedState(keyboardController)
+
+                    var showPackagesSearch by remember(activeTab) { mutableStateOf(false) }
+                    var packagesSearch by remember(activeTab) { mutableStateOf("") }
+                    var pullDownAccumPx by remember(activeTab) { mutableFloatStateOf(0f) }
+                    var toggledInGesture by remember(activeTab) { mutableStateOf(false) }
+                    val pullToggleThresholdPx = with(density) { 195.dp.toPx() }
+
+                    val pullSearchConnection = remember(activeTab, pullToggleThresholdPx) {
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                                if (
+                                    isPackagesTab &&
+                                    source == NestedScrollSource.UserInput &&
+                                    tabScrollState.value == 0
+                                ) {
+                                    if (available.y > 0f && !toggledInGesture) {
+                                        pullDownAccumPx += available.y
+                                        if (pullDownAccumPx >= pullToggleThresholdPx) {
+                                            if (showPackagesSearch) {
+                                                showPackagesSearch = false
+                                                packagesSearch = ""
+                                                currentKeyboardController?.hide()
+                                                currentFocusManager.clearFocus(force = true)
+                                            } else {
+                                                showPackagesSearch = true
+                                            }
+                                            pullDownAccumPx = 0f
+                                            toggledInGesture = true
+                                        }
+                                    } else if (available.y < 0f) {
+                                        pullDownAccumPx = 0f
+                                    }
+                                }
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                pullDownAccumPx = 0f
+                                toggledInGesture = false
+                                return Velocity.Zero
+                            }
+
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                                pullDownAccumPx = 0f
+                                toggledInGesture = false
+                                return Velocity.Zero
+                            }
+                        }
+                    }
+
+                    BackHandler(enabled = isPackagesTab && showPackagesSearch) {
+                        showPackagesSearch = false
+                        packagesSearch = ""
+                        currentKeyboardController?.hide()
+                        currentFocusManager.clearFocus(force = true)
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .nestedScroll(pullSearchConnection)
+                            .verticalScroll(tabScrollState)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -310,8 +384,20 @@ fun SettingsScreen(
                                 onAddServer = { onDismiss(); repo.enterAddServerMode() },
                             )
                             "proxy" -> SettingsProxyTab(repo = repo)
-                            "skills" -> SettingsPackagesTab(kind = "skills", repo = repo)
-                            "plugins" -> SettingsPackagesTab(kind = "plugins", repo = repo)
+                            "skills" -> SettingsPackagesTab(
+                                kind = "skills",
+                                repo = repo,
+                                showSearch = showPackagesSearch,
+                                search = packagesSearch,
+                                onSearchChange = { packagesSearch = it },
+                            )
+                            "plugins" -> SettingsPackagesTab(
+                                kind = "plugins",
+                                repo = repo,
+                                showSearch = showPackagesSearch,
+                                search = packagesSearch,
+                                onSearchChange = { packagesSearch = it },
+                            )
                             "vault" -> SettingsVaultTab(repo = repo)
                             "security" -> SettingsSecurityTab(
                                 state = state,

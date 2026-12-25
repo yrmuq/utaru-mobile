@@ -4,6 +4,7 @@ import android.content.Intent
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import io.github.yrmuq.utaru.mobile.data.I18n
+import io.github.yrmuq.utaru.mobile.data.JsonParsers.optStringOrNull
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
@@ -211,13 +213,13 @@ fun SettingsProxyTab(repo: UtaruRepository) {
         else -> winInk.muted
     }
     val profiles = status?.optJSONArray("profiles").toObjectList()
-    val activeId = status?.optString("active").orEmpty()
-    val desiredId = status?.optString("desired").orEmpty()
+    val activeId = status?.optStringOrNull("active")?.takeIf { it.isNotBlank() }.orEmpty()
+    val desiredId = status?.optStringOrNull("desired")?.takeIf { it.isNotBlank() }.orEmpty()
     val currentProfile = profiles.firstOrNull { it.optString("id") == activeId }
         ?: profiles.firstOrNull { it.optString("id") == desiredId }
-    val version = status?.optString("version").orEmpty()
-    val latest = status?.optString("latest").orEmpty()
-    val previous = status?.optString("previous").orEmpty()
+    val version = status?.optStringOrNull("version")?.takeIf { it.isNotBlank() }.orEmpty()
+    val latest = status?.optStringOrNull("latest")?.takeIf { it.isNotBlank() }.orEmpty()
+    val previous = status?.optStringOrNull("previous")?.takeIf { it.isNotBlank() }.orEmpty()
     val serverBusy = busyAction != null || status?.optBoolean("busy") == true
     val settingsObj = status?.optJSONObject("settings") ?: JSONObject()
 
@@ -257,7 +259,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
             return
         }
 
-        val problem = status?.optString("problem").orEmpty()
+        val problem = status?.optStringOrNull("problem")?.takeIf { it.isNotBlank() }.orEmpty()
 
         // 1. Status & Core card
         SettingsFieldset("Xray-core") {
@@ -308,7 +310,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(version.ifBlank { t(1053) }, style = MaterialTheme.typography.labelMedium, color = winInk.muted)
                 if (latest.isNotBlank() && latest != version) {
@@ -1154,7 +1156,13 @@ private fun isLikelyBinaryBase64(b64: String): Boolean {
 }
 
 @Composable
-fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
+fun SettingsPackagesTab(
+    kind: String,
+    repo: UtaruRepository,
+    showSearch: Boolean = false,
+    search: String = "",
+    onSearchChange: (String) -> Unit = {},
+) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
@@ -1162,7 +1170,6 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
     val scope = rememberCoroutineScope()
     val manifest = if (kind == "skills") "SKILL.md" else "plugin.json"
 
-    var search by remember { mutableStateOf("") }
     var readOnly by remember(kind) { mutableStateOf(false) }
     var items by remember(kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var trashItems by remember(kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -1325,7 +1332,22 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(t(if (kind == "skills") 1389 else 962), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+        AnimatedVisibility(visible = showSearch) {
+            UtaruInputField(
+                value = search,
+                onValueChange = onSearchChange,
+                placeholder = t(1345),
+                shape = RoundedCornerShape(999.dp),
+                horizontalPadding = 16.dp,
+                trailing = if (search.isNotEmpty()) {
+                    {
+                        UtaruIconBtn(onClick = { onSearchChange("") }, size = 20.dp) {
+                            Icon(Icons.Rounded.Close, t(27), tint = p.inputInk.muted, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                } else null,
+            )
+        }
 
         if (readOnly) {
             UtaruPanelCard(
@@ -1337,8 +1359,6 @@ fun SettingsPackagesTab(kind: String, repo: UtaruRepository) {
                 Text(t(if (kind == "skills") 1390 else 1375), style = MaterialTheme.typography.bodySmall, color = p.warning)
             }
         }
-
-        UtaruInputField(value = search, onValueChange = { search = it }, placeholder = t(1345))
 
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!readOnly) {

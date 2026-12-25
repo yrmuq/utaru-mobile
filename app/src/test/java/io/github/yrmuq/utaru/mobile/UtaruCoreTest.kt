@@ -117,13 +117,16 @@ class UtaruCoreTest {
                 .put("projects", JSONArray())
                 .put("projectLists", JSONArray())
                 .put("sessions", JSONArray())
-                .put("bots", JSONArray().put(JSONObject().put("id", "b1").put("title", "Deployer").put("avatar", 3).put("paused", false)))
+                .put("bots", JSONArray()
+                    .put(JSONObject().put("id", "b1").put("title", "Deployer").put("avatar", 3).put("paused", false))
+                    .put(JSONObject().put("id", "b2").put("title", "Scout").put("avatar", "🦊").put("paused", false)))
                 .put("remotes", JSONObject().put("demo", JSONObject().put("status", "enabled").put("url", "https://r.example")))
                 .put("security", JSONObject().put("unread", 4))
                 .put("preferences", JSONObject().put("showAllChats", true)),
         )
         assertEquals("Deployer", state.bots[0].title)
-        assertEquals(3, state.bots[0].avatar)
+        assertEquals("🤖", state.bots[0].avatar)
+        assertEquals("🦊", state.bots[1].avatar)
         assertEquals("enabled", state.remotes["demo"]?.status)
         assertEquals(4, state.securityUnread)
 
@@ -209,11 +212,13 @@ class UtaruCoreTest {
     fun devMetricsTracksOverridesClampsAndExports() {
         val base = DevMetrics.Defaults
         assertEquals(0, base.modifiedCount())
-        val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999)
+        val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999).withValue("chatWidthPercent", 50)
         assertTrue(edited.isModified("topBarHeight"))
         assertTrue(edited.isModified("chatBodyText"))
+        assertTrue(edited.isModified("chatWidthPercent"))
         assertEquals(20, edited.uiButtonPadV)
-        assertEquals(3, edited.modifiedCount())
+        assertEquals(70, edited.chatWidthPercent)
+        assertEquals(4, edited.modifiedCount())
 
         val restored = DevMetrics.fromStorageJson(edited.toStorageJson())
         assertEquals(edited, restored)
