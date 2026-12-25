@@ -41,12 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -108,6 +113,7 @@ private val markdownParser: Parser by lazy {
 private const val RU_ALPHABET = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
 private const val RU_MARKER_PREFIX = "UTARURUMARKER"
 private const val INDENT_MARKER_PREFIX = "UTARUIND"
+private const val INLINE_CODE_TAG = "utaru-inline-code"
 private val RU_ITEM_REGEX = Regex("^([ \\t]*)([А-ЯЁ])\\.[ \\t]+(.*)$")
 private val LIST_HEADER_REGEX = Regex("^[ \\t]*(?:\\d+\\.|[-*+])[ \\t]+")
 private val TOP_LIST_REGEX = Regex("^(?:\\d+\\.|[-*+])[ \\t]+")
@@ -419,7 +425,7 @@ private fun RenderBlockChildren(
                     2 -> 1.15f
                     else -> 1.05f
                 }
-                Text(
+                MarkdownInlineText(
                     text = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick),
                     style = baseStyle.copy(
                         fontSize = (baseStyle.fontSize.value * scale).sp,
@@ -434,7 +440,7 @@ private fun RenderBlockChildren(
                 if (soleImage != null && soleImage.next == null) {
                     InlineMarkdownImage(soleImage, baseUrl, projectName, textColor, baseStyle, onImageClick)
                 } else {
-                    Text(
+                    MarkdownInlineText(
                         text = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick),
                         style = baseStyle,
                         color = textColor,
@@ -547,7 +553,7 @@ private fun RenderBlockChildren(
             else -> {
                 val inline = buildInlineAnnotated(child, baseStyle, projectName, onLinkClick)
                 if (inline.text.isNotBlank()) {
-                    Text(text = inline, style = baseStyle, color = textColor)
+                    MarkdownInlineText(text = inline, style = baseStyle, color = textColor)
                 }
             }
         }
@@ -697,7 +703,7 @@ private fun TableBlockView(
                         TableCell.Alignment.RIGHT -> TextAlign.End
                         else -> TextAlign.Start
                     }
-                    Text(
+                    MarkdownInlineText(
                         text = buildInlineAnnotated(cell, baseStyle, projectName, onLinkClick),
                         style = baseStyle.copy(
                             fontSize = (baseStyle.fontSize.value * 0.92f).sp,
@@ -717,6 +723,62 @@ private fun TableBlockView(
             if (idx < rows.lastIndex) HorizontalDivider(color = p.border, thickness = 1.dp)
         }
     }
+}
+
+@Composable
+private fun MarkdownInlineText(
+    text: AnnotatedString,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val codeRanges = remember(text) { text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length) }
+    if (codeRanges.isEmpty()) {
+        Text(text = text, style = style, color = color, modifier = modifier)
+        return
+    }
+    val codeBg = LocalUtaruColors.current.code
+    var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text = text,
+        style = style,
+        color = color,
+        onTextLayout = { layoutResult = it },
+        modifier = modifier.drawBehind {
+            val layout = layoutResult ?: return@drawBehind
+            val textLen = text.length
+            if (textLen == 0) return@drawBehind
+            val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            val padV = 1.dp.toPx()
+            for (range in codeRanges) {
+                if (range.end <= range.start || range.start >= textLen) continue
+                val s = range.start.coerceIn(0, textLen - 1)
+                val e = (range.end - 1).coerceIn(s, textLen - 1)
+                val firstLine = layout.getLineForOffset(s)
+                val lastLine = layout.getLineForOffset(e)
+                for (line in firstLine..lastLine) {
+                    val segStart = if (line == firstLine) s else layout.getLineStart(line)
+                    val lineEnd = (layout.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(segStart)
+                    val segEnd = if (line == lastLine) e else lineEnd
+                    if (segEnd < segStart || segStart >= textLen) continue
+                    val startBox = layout.getBoundingBox(segStart)
+                    val endBox = layout.getBoundingBox(segEnd.coerceAtMost(textLen - 1))
+                    val left = minOf(startBox.left, endBox.left).coerceAtLeast(0f)
+                    val right = maxOf(startBox.right, endBox.right).coerceAtMost(size.width)
+                    val top = layout.getLineTop(line) + padV
+                    val bottom = layout.getLineBottom(line) - padV
+                    if (right > left && bottom > top) {
+                        drawRoundRect(
+                            color = codeBg,
+                            topLeft = Offset(left, top),
+                            size = Size(right - left, bottom - top),
+                            cornerRadius = corner,
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -770,16 +832,17 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                 addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, length)
             }
             is Code -> {
+                val start = length
                 withStyle(
                     SpanStyle(
                         fontFamily = codeFont,
                         fontSize = baseStyle.fontSize,
                         color = codeFg,
-                        background = codeBg,
                     ),
                 ) {
                     append(" ${node.literal.orEmpty()} ")
                 }
+                addStringAnnotation(INLINE_CODE_TAG, "", start, length)
             }
             is Link -> {
                 val resolved = resolveLinkDestination(node.destination.orEmpty(), projectName)
