@@ -107,12 +107,45 @@ private val markdownParser: Parser by lazy {
 
 private const val RU_ALPHABET = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
 private const val RU_MARKER_PREFIX = "UTARURUMARKER"
+private const val INDENT_MARKER_PREFIX = "UTARUIND"
 private val RU_ITEM_REGEX = Regex("^([ \\t]*)([А-ЯЁ])\\.[ \\t]+(.*)$")
 private val LIST_HEADER_REGEX = Regex("^[ \\t]*(?:\\d+\\.|[-*+])[ \\t]+")
+private val TOP_LIST_REGEX = Regex("^(?:\\d+\\.|[-*+])[ \\t]+")
+private val NESTED_LIST_REGEX = Regex("^[ \\t]+(?:\\d+\\.|[-*+]|[А-ЯЁ]\\.)[ \\t]+")
+private val LEADING_WS_REGEX = Regex("^([ \\t\\u00A0\\u1680\\u2000-\\u200D\\u202F\\u205F\\u2060\\u3000\\uFEFF]+)(.*)$")
+private val LEADING_ASCII_WS_REGEX = Regex("^([ \\t]+)(.*)$")
+private val INDENT_TOKEN_REGEX = Regex("UTARUIND((?:[ST]\\d+)+)END")
+private val INDENT_PART_REGEX = Regex("([ST])(\\d+)")
+private val ZERO_WIDTH_REGEX = Regex("[\\u200B-\\u200D\\u2060\\uFEFF]")
+private val UNICODE_SPACE_REGEX = Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]")
 private val FENCE_OPEN_REGEX = Regex("^[ \\t]*(`{3,}|~{3,})")
 private val FENCE_CLOSE_ONLY_REGEX = Regex("^[ \\t]*[`~]+[ \\t]*$")
 private val INDENTED_CONT_REGEX = Regex("^[ \\t]{2,}\\S")
 private val RU_MARKER_REGEX = Regex("^UTARURUMARKER([А-ЯЁ])END\\s?")
+
+private fun encodeIndent(ws: String): String {
+    val sb = StringBuilder()
+    var i = 0
+    while (i < ws.length) {
+        val ch = ws[i]
+        var j = i + 1
+        while (j < ws.length && ws[j] == ch) j++
+        sb.append(if (ch == '\t') 'T' else 'S').append(j - i)
+        i = j
+    }
+    return sb.toString()
+}
+
+internal fun decodeIndentMarkers(text: String): String {
+    if (!text.contains(INDENT_MARKER_PREFIX)) return text
+    return INDENT_TOKEN_REGEX.replace(text) { m ->
+        INDENT_PART_REGEX.replace(m.groupValues[1]) { part ->
+            val unit = if (part.groupValues[1] == "T") "\t" else " "
+            val count = part.groupValues[2].toIntOrNull()?.coerceIn(0, 256) ?: 0
+            unit.repeat(count)
+        }
+    }
+}
 
 private data class RuRunItem(
     val indent: String,
@@ -137,7 +170,7 @@ private fun isNextRuLetter(prev: Char, next: Char): Boolean {
     return false
 }
 
-internal fun preprocessChatMarkdown(source: String): String {
+internal fun preprocessChatMarkdown(source: String, preserveLeadingWhitespace: Boolean = false): String {
     if (source.isEmpty()) return source
     val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     val out = ArrayList<String>(lines.size)
@@ -145,40 +178,50 @@ internal fun preprocessChatMarkdown(source: String): String {
     var fenceLen = 0
     var blankRun = 0
     var prevNonBlank = ""
+    var inList = false
     var i = 0
 
     while (i < lines.size) {
-        val line = lines[i]
-        val fenceMatch = FENCE_OPEN_REGEX.find(line)
+        val rawLine = lines[i]
+        val fenceMatch = FENCE_OPEN_REGEX.find(rawLine)
         if (fenceMatch != null) {
             val marker = fenceMatch.groupValues[1]
             if (fenceChar == null) {
                 fenceChar = marker[0]
                 fenceLen = marker.length
-            } else if (marker[0] == fenceChar && marker.length >= fenceLen && FENCE_CLOSE_ONLY_REGEX.matches(line)) {
+            } else if (marker[0] == fenceChar && marker.length >= fenceLen && FENCE_CLOSE_ONLY_REGEX.matches(rawLine)) {
                 fenceChar = null
                 fenceLen = 0
             }
             blankRun = 0
-            out.add(line)
-            prevNonBlank = line
+            inList = false
+            out.add(rawLine)
+            prevNonBlank = rawLine
             i++
             continue
         }
         if (fenceChar != null) {
-            out.add(line)
+            out.add(rawLine)
             i++
             continue
         }
+        val line = if (preserveLeadingWhitespace) {
+            val wsMatch = LEADING_WS_REGEX.matchEntire(rawLine)
+            if (wsMatch != null) {
+                val cleanedWs = UNICODE_SPACE_REGEX.replace(ZERO_WIDTH_REGEX.replace(wsMatch.groupValues[1], ""), " ")
+                cleanedWs + wsMatch.groupValues[2]
+            } else rawLine
+        } else rawLine
         if (line.isBlank()) {
             blankRun++
+            inList = false
             if (blankRun <= 1) out.add("")
             i++
             continue
         }
 
         val startMatch = RU_ITEM_REGEX.matchEntire(line)
-        if (startMatch != null) {
+        if (startMatch != null && (!preserveLeadingWhitespace || startMatch.groupValues[1].isEmpty() || inList)) {
             val startIndent = startMatch.groupValues[1]
             val startLetter = startMatch.groupValues[2][0]
             val run = mutableListOf(RuRunItem(startIndent, startLetter, startMatch.groupValues[3], blankBefore = false))
@@ -219,6 +262,7 @@ internal fun preprocessChatMarkdown(source: String): String {
                     }
                 }
                 blankRun = 0
+                inList = true
                 prevNonBlank = lines[j - 1]
                 i = j
                 continue
@@ -226,7 +270,22 @@ internal fun preprocessChatMarkdown(source: String): String {
         }
 
         blankRun = 0
-        out.add(line)
+        if (preserveLeadingWhitespace) {
+            val indentMatch = LEADING_ASCII_WS_REGEX.matchEntire(line)
+            if (indentMatch != null) {
+                if (inList && NESTED_LIST_REGEX.containsMatchIn(line)) {
+                    out.add(line)
+                } else {
+                    inList = false
+                    out.add("${INDENT_MARKER_PREFIX}${encodeIndent(indentMatch.groupValues[1])}END${indentMatch.groupValues[2]}")
+                }
+            } else {
+                inList = TOP_LIST_REGEX.containsMatchIn(line)
+                out.add(line)
+            }
+        } else {
+            out.add(line)
+        }
         prevNonBlank = line
         i++
     }
@@ -275,8 +334,8 @@ private fun collectRuLetterLists(parent: Node, markers: MutableMap<Node, String>
     }
 }
 
-private fun parseChatMarkdown(markdown: String): ParsedMarkdown {
-    val prepared = preprocessChatMarkdown(markdown)
+private fun parseChatMarkdown(markdown: String, preserveLeadingWhitespace: Boolean = false): ParsedMarkdown {
+    val prepared = preprocessChatMarkdown(markdown, preserveLeadingWhitespace)
     val doc = markdownParser.parse(prepared)
     val markers = HashMap<Node, String>()
     collectRuLetterLists(doc, markers)
@@ -321,8 +380,9 @@ fun MarkdownContent(
     onLinkClick: (String, String) -> Unit = { _, _ -> },
     onImageClick: ((String) -> Unit)? = null,
     copiedLabel: String = "Copied",
+    preserveLeadingWhitespace: Boolean = false,
 ) {
-    val parsed = remember(markdown) { parseChatMarkdown(markdown) }
+    val parsed = remember(markdown, preserveLeadingWhitespace) { parseChatMarkdown(markdown, preserveLeadingWhitespace) }
     val blankLineGap = remember(baseStyle.lineHeight, baseStyle.fontSize) {
         val raw = when {
             !baseStyle.lineHeight.isUnspecified -> baseStyle.lineHeight.value * 0.9f
@@ -691,7 +751,7 @@ private fun AnnotatedString.Builder.appendInlineChildren(
     var node = parent.firstChild
     while (node != null) {
         when (node) {
-            is Text -> append(node.literal.orEmpty())
+            is Text -> append(decodeIndentMarkers(node.literal.orEmpty()))
             is SoftLineBreak -> append("\n")
             is HardLineBreak -> append("\n")
             is Emphasis -> {
@@ -767,7 +827,7 @@ private fun collectPlainText(node: Node): String {
     var c = node.firstChild
     while (c != null) {
         when (c) {
-            is Text -> sb.append(c.literal.orEmpty())
+            is Text -> sb.append(decodeIndentMarkers(c.literal.orEmpty()))
             is Code -> sb.append(c.literal.orEmpty())
             else -> sb.append(collectPlainText(c))
         }

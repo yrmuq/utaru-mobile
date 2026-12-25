@@ -55,7 +55,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -577,12 +579,17 @@ fun UsageQuotaWidget(
     ) {
         when {
             sortedWindows.size >= 2 -> {
-                // Two stacked rows: 5h on top, weekly on bottom; bar on left, % + countdown on right
+                // Two stacked rows: 5h on top, weekly on bottom; fixed widths keep cards steady across %/timer updates
+                val pctWidth = (m.topBarQuotaText * 2.9f).dp
+                val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
+                val resetWidth = (resetFontSize * 6.4f).dp
+                val nowMs = System.currentTimeMillis()
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     sortedWindows.take(2).forEach { w ->
                         val label = w.label.trim().lowercase()
                         val mutedByWeekly = weeklyEmpty && (label.endsWith("h") || label.endsWith("m"))
                         val fillFraction = if (mutedByWeekly) 0f else (w.remaining / 100f).coerceIn(0f, 1f)
+                        val countdown = w.resetAt?.takeIf { it > nowMs }?.let { t.formatResetCountdown(it) }.orEmpty()
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -603,59 +610,71 @@ fun UsageQuotaWidget(
                             }
                             Text(
                                 text = "${w.remaining}%",
+                                style = TextStyle(fontFeatureSettings = "tnum"),
                                 fontSize = m.topBarQuotaText.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = ink.fg,
                                 lineHeight = (m.topBarQuotaText + 1).sp,
+                                textAlign = TextAlign.End,
                                 maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.width(pctWidth),
                             )
-                            w.resetAt?.let { ra ->
-                                if (ra > System.currentTimeMillis()) {
-                                    Text(
-                                        text = t.formatResetCountdown(ra),
-                                        fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
-                                        color = ink.muted,
-                                        lineHeight = (m.topBarQuotaText + 1).sp,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
+                            Text(
+                                text = countdown,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                fontSize = resetFontSize.sp,
+                                color = ink.muted,
+                                lineHeight = (m.topBarQuotaText + 1).sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(resetWidth),
+                            )
                         }
                     }
                 }
             }
 
             sortedWindows.size == 1 -> {
-                // Single window (no 5h): % + countdown above bar
+                // Single window (no 5h): % + countdown above bar with fixed width
                 val w = sortedWindows.first()
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val singleWidth = (m.topBarQuotaText * 9.2f).dp
+                val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
+                val countdown = w.resetAt?.takeIf { it > System.currentTimeMillis() }?.let { t.formatResetCountdown(it) }.orEmpty()
+                Column(
+                    modifier = Modifier.width(singleWidth),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "${w.remaining}%",
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                             fontSize = m.topBarQuotaText.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = ink.fg,
                             lineHeight = (m.topBarQuotaText + 1).sp,
                             maxLines = 1,
+                            softWrap = false,
                         )
-                        w.resetAt?.let { ra ->
-                            if (ra > System.currentTimeMillis()) {
-                                Text(
-                                    text = t.formatResetCountdown(ra),
-                                    fontSize = (m.topBarQuotaText - 1).coerceAtLeast(8).sp,
-                                    color = ink.muted,
-                                    lineHeight = (m.topBarQuotaText + 1).sp,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+                        Text(
+                            text = countdown,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            fontSize = resetFontSize.sp,
+                            color = ink.muted,
+                            lineHeight = (m.topBarQuotaText + 1).sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Box(
                         modifier = Modifier
-                            .width(68.dp)
+                            .fillMaxWidth()
                             .height(5.dp)
                             .clip(RoundedCornerShape(2.5.dp))
                             .background(trackBg),

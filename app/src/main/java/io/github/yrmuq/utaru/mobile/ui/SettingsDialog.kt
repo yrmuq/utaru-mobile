@@ -273,7 +273,7 @@ fun SettingsScreen(
                                     Icon(
                                         entry.icon,
                                         contentDescription = null,
-                                        tint = if (entry.id == "dev" && devModCount > 0) p.link else winInk.muted,
+                                        tint = if (entry.id == "dev" && devModCount > 0) p.warning else p.link,
                                         modifier = Modifier.size((m.uiControlIcon + 2).dp),
                                     )
                                     Text(
@@ -286,10 +286,10 @@ fun SettingsScreen(
                                         Text(
                                             text = "$devModCount",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = p.accentInk.fg,
+                                            color = p.warningInk.fg,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
-                                                .background(p.accent)
+                                                .background(p.warning)
                                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
@@ -2479,6 +2479,13 @@ private fun PermissionsResetDialog(repo: UtaruRepository, onDismiss: () -> Unit)
 
 // ==================== SECURITY TAB ====================
 
+private data class SecurityConfirm(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val onConfirm: () -> Unit,
+)
+
 @Composable
 private fun SettingsSecurityTab(
     state: AppUiState,
@@ -2498,6 +2505,7 @@ private fun SettingsSecurityTab(
     var credEditMode by remember { mutableStateOf<String?>(null) }
     var showTotpDialog by remember { mutableStateOf(false) }
     var showPermissionsDialog by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<SecurityConfirm?>(null) }
 
     var retention by remember { mutableStateOf("30") }
     var autoStop by remember { mutableStateOf(false) }
@@ -2535,16 +2543,33 @@ private fun SettingsSecurityTab(
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            UtaruActionButton(onClick = { repo.logout(remoteRevoke = true) }, modifier = Modifier.weight(1f)) {
+            UtaruActionButton(
+                onClick = {
+                    pendingConfirm = SecurityConfirm(
+                        title = t(617),
+                        message = if (isRu) "Выйти из аккаунта на этом устройстве?" else "Sign out on this device?",
+                        confirmLabel = t(617),
+                        onConfirm = { repo.logout(remoteRevoke = true) },
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
                 Text(t(617), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             UtaruActionButton(
                 danger = true,
                 onClick = {
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.logoutAll(b, tok) }
-                        repo.logout(remoteRevoke = false)
-                    }
+                    pendingConfirm = SecurityConfirm(
+                        title = t(618),
+                        message = if (isRu) "Завершить все сеансы и отключить все устройства?" else "Sign out everywhere and disconnect all devices?",
+                        confirmLabel = t(618),
+                        onConfirm = {
+                            scope.launch {
+                                repo.runAuthed { b, tok -> repo.api.logoutAll(b, tok) }
+                                repo.logout(remoteRevoke = false)
+                            }
+                        },
+                    )
                 },
                 modifier = Modifier.weight(1f),
             ) { Text(t(618), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -2590,7 +2615,6 @@ private fun SettingsSecurityTab(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
         }
-        Text(t(1153), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             UtaruActionButton(accent = true, onClick = {
                 val body = JSONObject()
@@ -2667,10 +2691,17 @@ private fun SettingsSecurityTab(
                         UtaruActionButton(
                             danger = true,
                             onClick = {
-                                scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "auth/sessions/revoke", tok, JSONObject().put("id", sid)) }
-                                    reload()
-                                }
+                                pendingConfirm = SecurityConfirm(
+                                    title = t(642),
+                                    message = if (isRu) "Отключить сеанс «$ua»?" else "Disconnect session \"$ua\"?",
+                                    confirmLabel = t(642),
+                                    onConfirm = {
+                                        scope.launch {
+                                            repo.runAuthed { b, tok -> repo.api.post(b, "auth/sessions/revoke", tok, JSONObject().put("id", sid)) }
+                                            reload()
+                                        }
+                                    },
+                                )
                             },
                             padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         ) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
@@ -2710,13 +2741,21 @@ private fun SettingsSecurityTab(
                             color = winInk.muted,
                         )
                     }
+                    val devName = d.optString("name", did)
                     UtaruActionButton(
                         danger = true,
                         onClick = {
-                            scope.launch {
-                                repo.runAuthed { b, tok -> repo.api.post(b, "auth/devices/revoke", tok, JSONObject().put("id", did)) }
-                                reload()
-                            }
+                            pendingConfirm = SecurityConfirm(
+                                title = t(642),
+                                message = if (isRu) "Отключить устройство «$devName»?" else "Disconnect device \"$devName\"?",
+                                confirmLabel = t(642),
+                                onConfirm = {
+                                    scope.launch {
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "auth/devices/revoke", tok, JSONObject().put("id", did)) }
+                                        reload()
+                                    }
+                                },
+                            )
                         },
                         padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                     ) { Text(t(642), style = MaterialTheme.typography.labelSmall) }
@@ -2727,6 +2766,22 @@ private fun SettingsSecurityTab(
 
     if (showPermissionsDialog) {
         PermissionsResetDialog(repo = repo, onDismiss = { showPermissionsDialog = false })
+    }
+
+    pendingConfirm?.let { confirm ->
+        UtaruConfirmDialog(
+            title = confirm.title,
+            message = confirm.message,
+            confirmLabel = confirm.confirmLabel,
+            cancelLabel = t(12),
+            danger = true,
+            onConfirm = {
+                val action = confirm.onConfirm
+                pendingConfirm = null
+                action()
+            },
+            onDismiss = { pendingConfirm = null },
+        )
     }
 
     credEditMode?.let { mode ->
@@ -3172,7 +3227,6 @@ private fun SettingsNotificationsTab(
         SettingsSwitchRow(
             label = t(1128),
             checked = policyNotify,
-            subtitle = t(1156),
             onCheckedChange = { next ->
                 policyNotify = next
                 scope.launch {

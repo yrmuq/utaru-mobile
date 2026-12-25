@@ -25,7 +25,7 @@ data class DevMetrics(
     val topBarBrandText: Int = 18,
     val topBarQuotaText: Int = 12,
     // Sidebar
-    val mainWidthPercent: Int = 100,
+    val mainWidthPercent: Int = 95,
     val sidebarHeaderTitle: Int = 18,
     val sidebarHeaderIcon: Int = 22,
     val sidebarAccountAvatar: Int = 26,
@@ -35,7 +35,7 @@ data class DevMetrics(
     val sidebarRowIcon: Int = 20,
     val sidebarBotText: Int = 15,
     // Chat
-    val chatWidthPercent: Int = 100,
+    val chatWidthPercent: Int = 95,
     val chatBodyText: Int = 15,
     val chatCodeText: Int = 13,
     val chatMetaText: Int = 13,
@@ -48,7 +48,7 @@ data class DevMetrics(
     val composerModelText: Int = 14,
     val composerSendBtn: Int = 38,
     // General UI typography, icons & buttons
-    val settingsListWidthPercent: Int = 100,
+    val settingsListWidthPercent: Int = 95,
     val uiTitleLarge: Int = 20,
     val uiTitleMedium: Int = 17,
     val uiTitleSmall: Int = 15,

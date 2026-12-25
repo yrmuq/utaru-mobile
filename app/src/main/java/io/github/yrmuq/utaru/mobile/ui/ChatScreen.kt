@@ -476,6 +476,67 @@ private fun renumberFollowingListLines(
     return if (changed) restOfLine + "\n" + lines.joinToString("\n") else afterCursor
 }
 
+internal fun normalizeLeadingInvisible(value: TextFieldValue): TextFieldValue {
+    val text = value.text
+    if (text.isEmpty()) return value
+    var hasSpecial = false
+    for (ch in text) {
+        if (ch == '\u00A0' || ch == '\u1680' || ch == '\u202F' || ch == '\u205F' || ch == '\u2060' ||
+            ch == '\u3000' || ch == '\uFEFF' || ch in '\u2000'..'\u200D'
+        ) {
+            hasSpecial = true
+            break
+        }
+    }
+    if (!hasSpecial) return value
+
+    val sb = StringBuilder(text.length)
+    var selStart = value.selection.start.coerceIn(0, text.length)
+    var selEnd = value.selection.end.coerceIn(0, text.length)
+    var newStart = selStart
+    var newEnd = selEnd
+    var inLeading = true
+    var i = 0
+    while (i < text.length) {
+        val ch = text[i]
+        if (ch == '\n') {
+            sb.append(ch)
+            inLeading = true
+            i++
+            continue
+        }
+        if (inLeading) {
+            when {
+                ch == '\u200B' || ch == '\u200C' || ch == '\u200D' || ch == '\u2060' || ch == '\uFEFF' -> {
+                    if (i < selStart) newStart--
+                    if (i < selEnd) newEnd--
+                    i++
+                    continue
+                }
+                ch == '\u00A0' || ch == '\u1680' || ch == '\u202F' || ch == '\u205F' || ch == '\u3000' || ch in '\u2000'..'\u200A' -> {
+                    sb.append(' ')
+                    i++
+                    continue
+                }
+                ch == ' ' || ch == '\t' -> {
+                    sb.append(ch)
+                    i++
+                    continue
+                }
+                else -> inLeading = false
+            }
+        }
+        sb.append(ch)
+        i++
+    }
+    val cleaned = sb.toString()
+    if (cleaned == text) return value
+    return value.copy(
+        text = cleaned,
+        selection = TextRange(newStart.coerceIn(0, cleaned.length), newEnd.coerceIn(0, cleaned.length)),
+    )
+}
+
 internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldValue): TextFieldValue {
     if (!incoming.selection.collapsed) return incoming
     val selStart = minOf(previous.selection.start, previous.selection.end).coerceIn(0, previous.text.length)
@@ -1828,7 +1889,7 @@ fun ChatScreen(
                         } else {
                             if (incoming.text != draft.text) {
                                 pendingCursorRestore = false
-                                applyAutoListOnEnter(draft, incoming)
+                                applyAutoListOnEnter(draft, normalizeLeadingInvisible(incoming))
                             } else {
                                 incoming
                             }
@@ -2392,6 +2453,7 @@ private fun ChatTimelineItem(
                                     onLinkClick = onLinkClick,
                                     onImageClick = onImageClick,
                                     copiedLabel = t(43),
+                                    preserveLeadingWhitespace = true,
                                 )
                             }
                         }

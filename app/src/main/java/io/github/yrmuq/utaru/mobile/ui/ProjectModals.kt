@@ -751,7 +751,6 @@ fun ProjectSettingsDialog(
                         }
 
                         "tools" -> {
-                            Text(t(1112), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                             val toolsArr = catalog?.optJSONArray("tools").toObjectList()
                             val allKeys = toolsArr.mapNotNull { it.optString("key").takeIf(String::isNotBlank) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -779,11 +778,8 @@ fun ProjectSettingsDialog(
                         }
 
                         "skills" -> {
-                            Text(t(1151), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                             PolicyToggleRow(
                                 label = t(1406),
-                                subtitle = t(1407),
-                                subtitleWarn = skillsWrite,
                                 checked = skillsWrite,
                                 onCheckedChange = { skillsWrite = it },
                             )
@@ -811,11 +807,8 @@ fun ProjectSettingsDialog(
                         }
 
                         "plugins" -> {
-                            Text(t(1152), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                             PolicyToggleRow(
                                 label = t(1408),
-                                subtitle = t(1409),
-                                subtitleWarn = pluginsWrite,
                                 checked = pluginsWrite,
                                 onCheckedChange = { pluginsWrite = it },
                             )

@@ -13,6 +13,8 @@ import io.github.yrmuq.utaru.mobile.ui.EmojiCatalog
 import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
 import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
 import io.github.yrmuq.utaru.mobile.ui.applyAutoListOnEnter
+import io.github.yrmuq.utaru.mobile.ui.decodeIndentMarkers
+import io.github.yrmuq.utaru.mobile.ui.normalizeLeadingInvisible
 import io.github.yrmuq.utaru.mobile.ui.preprocessChatMarkdown
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import org.json.JSONArray
@@ -226,6 +228,9 @@ class UtaruCoreTest {
     fun devMetricsTracksOverridesClampsAndExports() {
         val base = DevMetrics.Defaults
         assertEquals(0, base.modifiedCount())
+        assertEquals(95, base.mainWidthPercent)
+        assertEquals(95, base.chatWidthPercent)
+        assertEquals(95, base.settingsListWidthPercent)
         val edited = base.withValue("topBarHeight", 62).withValue("chatBodyText", 18).withValue("uiButtonPadV", 999)
             .withValue("chatWidthPercent", 50).withValue("mainWidthPercent", 85).withValue("settingsListWidthPercent", 60)
         assertTrue(edited.isModified("topBarHeight"))
@@ -344,5 +349,23 @@ class UtaruCoreTest {
         // Lettered lists also renumber subsequent siblings
         val midRu = pressEnter("А. Один\nБ. Два\nВ. Три", cursor = "А. Один".length)
         assertEquals("А. Один\nБ. \nВ. Два\nГ. Три", midRu.text)
+    }
+
+    @Test
+    fun normalizeLeadingInvisibleAndPreserveComposeIndent() {
+        val raw = "\uFEFF\u00A0\u00A0services:\n\u200B    app:\n\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0image: nginx"
+        val normalized = normalizeLeadingInvisible(TextFieldValue(raw, TextRange(raw.length)))
+        assertEquals("  services:\n    app:\n      image: nginx", normalized.text)
+        assertEquals(TextRange(normalized.text.length), normalized.selection)
+
+        val processed = preprocessChatMarkdown(
+            "  services:\n    app:\n      ports:\n        - \"8080:80\"\n\n1. Задача\n   - Подпункт",
+            preserveLeadingWhitespace = true,
+        )
+        assertTrue(processed.startsWith("UTARUINDS2ENDservices:"))
+        assertTrue(processed.contains("\nUTARUINDS4ENDapp:"))
+        assertTrue(processed.contains("\nUTARUINDS8END- \"8080:80\""))
+        assertTrue(processed.contains("\n1. Задача\n   - Подпункт"))
+        assertEquals("  services:\n    app:", decodeIndentMarkers("UTARUINDS2ENDservices:\nUTARUINDS4ENDapp:"))
     }
 }
