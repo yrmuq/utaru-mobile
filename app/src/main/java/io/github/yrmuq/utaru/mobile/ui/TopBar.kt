@@ -55,8 +55,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -577,12 +579,39 @@ fun UsageQuotaWidget(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        val textMeasurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
+        val pctMeasureStyle = remember(m.topBarQuotaText) {
+            TextStyle(
+                fontSize = m.topBarQuotaText.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+            )
+        }
+        val resetMeasureStyle = remember(resetFontSize) {
+            TextStyle(
+                fontSize = resetFontSize.sp,
+                fontFeatureSettings = "tnum",
+            )
+        }
+        val pctWidth = remember(textMeasurer, density, pctMeasureStyle) {
+            with(density) { textMeasurer.measure("100%", style = pctMeasureStyle).size.width.toDp() + 1.dp }
+        }
+        val resetSampleDays = t(71, "days" to 6, "hours" to 23)
+        val resetSampleHours = t(72, "hours" to 23, "minutes" to 59)
+        val resetWidth = remember(textMeasurer, density, resetMeasureStyle, resetSampleDays, resetSampleHours) {
+            with(density) {
+                maxOf(
+                    textMeasurer.measure(resetSampleDays, style = resetMeasureStyle).size.width,
+                    textMeasurer.measure(resetSampleHours, style = resetMeasureStyle).size.width,
+                ).toDp() + 1.dp
+            }
+        }
+
         when {
             sortedWindows.size >= 2 -> {
-                // Two stacked rows: 5h on top, weekly on bottom; fixed widths keep cards steady across %/timer updates
-                val pctWidth = (m.topBarQuotaText * 2.9f).dp
-                val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
-                val resetWidth = (resetFontSize * 6.4f).dp
+                // Two stacked rows: 5h on top, weekly on bottom; exact measured widths keep cards tight & steady
                 val nowMs = System.currentTimeMillis()
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     sortedWindows.take(2).forEach { w ->
@@ -637,10 +666,9 @@ fun UsageQuotaWidget(
             }
 
             sortedWindows.size == 1 -> {
-                // Single window (no 5h): % + countdown above bar with fixed width
+                // Single window (no 5h): % + countdown above bar with exact measured width
                 val w = sortedWindows.first()
-                val singleWidth = (m.topBarQuotaText * 9.2f).dp
-                val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
+                val singleWidth = maxOf(68.dp, pctWidth + resetWidth + 5.dp)
                 val countdown = w.resetAt?.takeIf { it > System.currentTimeMillis() }?.let { t.formatResetCountdown(it) }.orEmpty()
                 Column(
                     modifier = Modifier.width(singleWidth),
