@@ -3023,7 +3023,11 @@ private fun SettingsNotificationsTab(
         if (state.appearance.soundsDone.isEmpty()) {
             repo.refreshAppearance(refresh = false)
         }
-        repo.runAuthed { b, tok -> repo.api.notifications(b, tok) }?.let(::applyLoaded)
+        repo.runAuthed { b, tok -> repo.api.notifications(b, tok) }?.let { loaded ->
+            applyLoaded(loaded)
+            repo.applyNotificationSettings(loaded)
+            onSyncBgService()
+        }
         repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, JSONObject()) }?.let { pol ->
             policyNotify = pol.optBoolean("notify", true)
         }
@@ -3031,10 +3035,24 @@ private fun SettingsNotificationsTab(
 
     // 1. Push & System notifications (includes Background notifications moved from Main!)
     SettingsFieldset(if (isRu) "Обычные уведомления" else "Push & System Notifications") {
-        SettingsSwitchRow(t(2022), bgNotif) {
-            bgNotif = it
-            repo.store.bgNotifications = it
-            onSyncBgService()
+        if (channel == "direct") {
+            SettingsSwitchRow(t(2022), bgNotif) {
+                bgNotif = it
+                repo.store.bgNotifications = it
+                onSyncBgService()
+            }
+        } else {
+            Text(
+                if (channel == "firebase") {
+                    if (isRu) "Уведомления приходят через Firebase — постоянное фоновое подключение отключено для экономии батареи."
+                    else "Notifications are delivered via Firebase — persistent background connection is disabled to save battery."
+                } else {
+                    if (isRu) "Уведомления приходят через ntfy — постоянное фоновое подключение отключено."
+                    else "Notifications are delivered via ntfy — persistent background connection is disabled."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = winInk.muted,
+            )
         }
         SettingsSwitchRow(t(644), enabled) { enabled = it }
         SettingsSwitchRow(t(645), onlyAway) { onlyAway = it }
@@ -3247,8 +3265,10 @@ private fun SettingsNotificationsTab(
                     if (r != null) {
                         val saved = JsonParsers.parseNotifications(r)
                         applyLoaded(saved)
+                        repo.applyNotificationSettings(saved)
+                        onSyncBgService()
                         if (saved.channel == "firebase" && saved.firebaseConfigured) {
-                            NotificationHelper.initFirebaseIfConfigured(context, repo)
+                            NotificationHelper.initFirebaseIfConfigured(context, repo, saved)
                         }
                         repo.setNotice(t(689))
                     }

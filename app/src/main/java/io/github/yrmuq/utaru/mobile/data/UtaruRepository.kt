@@ -102,6 +102,8 @@ data class AppUiState(
     val devMetrics: DevMetrics = DevMetrics.Defaults,
     val devModeUnlocked: Boolean = false,
     val showAccountSideAccent: Boolean = true,
+    val notificationChannel: String = "direct",
+    val notificationsEnabled: Boolean = true,
     val pendingOpenChatSignal: Int = 0,
 )
 
@@ -140,6 +142,8 @@ class UtaruRepository(
             devMetrics = DevMetrics.fromStorageJson(store.devMetricsJson),
             devModeUnlocked = store.devModeUnlocked,
             showAccountSideAccent = store.showAccountSideAccent,
+            notificationChannel = store.activeServer()?.let { store.notificationChannel(it.id) } ?: "direct",
+            notificationsEnabled = store.activeServer()?.let { store.notificationsEnabled(it.id) } ?: true,
             appearance = store.cachedAppearanceJson?.let { raw ->
                 runCatching { JsonParsers.parseAppearance(JSONObject(raw), store.activeServer()?.baseUrl) }.getOrNull()
             } ?: AppearanceSnapshot(),
@@ -162,7 +166,8 @@ class UtaruRepository(
     @Volatile private var chatSocketGen: Long = 0L
     @Volatile private var chatLastMessageAtMs: Long = 0L
     @Volatile private var chatLastPacketAtMs: Long = 0L
-    @Volatile private var appInForeground: Boolean = true
+    @Volatile private var appInForeground: Boolean = false
+    @Volatile private var initialRefreshDone: Boolean = false
     @Volatile private var appPausedAtMs: Long = 0L
     @Volatile private var chatReconnectSessionId: String? = null
     @Volatile private var chatClosedByServer: Boolean = false
@@ -260,17 +265,28 @@ class UtaruRepository(
     fun bootstrap() {
         val server = store.activeServer() ?: return
         val token = store.loadToken(server.id)
-        _ui.update { it.copy(servers = store.listServers(), activeServer = server, authenticated = !token.isNullOrBlank()) }
+        val authed = !token.isNullOrBlank()
+        _ui.update {
+            it.copy(
+                servers = store.listServers(),
+                activeServer = server,
+                authenticated = authed,
+                notificationChannel = store.notificationChannel(server.id),
+                notificationsEnabled = store.notificationsEnabled(server.id),
+            )
+        }
         scope.launch {
             db.dao().loadSnapshot(server.id)?.let { cached ->
                 runCatching { JsonParsers.parseState(JSONObject(cached.json)) }.getOrNull()?.let { snap ->
                     _ui.update { it.copy(state = snap, offlineMode = true) }
                 }
             }
-            if (!token.isNullOrBlank()) {
+            if (authed && appInForeground) {
                 connectEvents()
+                initialRefreshDone = true
                 refreshAll()
-            } else {
+            } else if (!authed && appInForeground) {
+                initialRefreshDone = true
                 checkAuthStatus(server.baseUrl)
             }
         }
@@ -609,6 +625,21 @@ class UtaruRepository(
         }
     }
 
+    fun applyNotificationSettings(settings: AppNotificationSettings) {
+        val serverId = _ui.value.activeServer?.id ?: store.activeServerId()
+        val channel = settings.channel.ifBlank { "direct" }
+        if (serverId != null) {
+            store.setNotificationChannel(serverId, channel)
+            store.setNotificationsEnabled(serverId, settings.enabled)
+        }
+        _ui.update { it.copy(notificationChannel = channel, notificationsEnabled = settings.enabled) }
+        NotificationHelper.syncBackgroundService(context, _ui.value.authenticated, store)
+    }
+
+    suspend fun refreshNotificationSettings() {
+        NotificationHelper.initFirebaseIfConfigured(context, this)
+    }
+
     fun onAppPause() {
         appInForeground = false
         appPausedAtMs = System.currentTimeMillis()
@@ -617,12 +648,37 @@ class UtaruRepository(
         setSplitChatViewing(false)
     }
 
+    fun onAppStop() {
+        appInForeground = false
+        appPausedAtMs = System.currentTimeMillis()
+        eventsReconnectJob?.cancel()
+        eventsReconnectJob = null
+        appEventsActive = false
+        val ev = eventsSocket
+        eventsSocket = null
+        ev?.close(1000, "Background")
+        _ui.update { it.copy(eventsConnected = false) }
+        closeChatSocketQuietly("Background")
+        splitReconnectJob?.cancel()
+        splitReconnectJob = null
+        val sp = splitSocket
+        splitSocket = null
+        sp?.close(1000, "Background")
+    }
+
     fun onAppResume() {
         appInForeground = true
         val awayMs = if (appPausedAtMs > 0L) System.currentTimeMillis() - appPausedAtMs else 0L
-        if (!_ui.value.authenticated) return
+        if (!_ui.value.authenticated) {
+            val server = _ui.value.activeServer
+            if (server != null && !initialRefreshDone) {
+                initialRefreshDone = true
+                scope.launch { checkAuthStatus(server.baseUrl) }
+            }
+            return
+        }
         scope.launch {
-            if (!_ui.value.eventsConnected) connectEvents()
+            if (!_ui.value.eventsConnected || eventsSocket == null) connectEvents()
             val active = _ui.value.activeChat
             if (active != null && !active.isDemo && active.sessionId != null) {
                 val ws = chatSocket
@@ -633,8 +689,18 @@ class UtaruRepository(
                     syncChat()
                 }
             }
-            launch { refreshState() }
-            _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
+            val splitSid = _ui.value.split.scope?.sessionId
+            if (splitSid != null && splitSocket == null) {
+                connectSplitSocket(splitSid)
+            }
+            if (!initialRefreshDone) {
+                initialRefreshDone = true
+                refreshAll()
+            } else {
+                launch { refreshState() }
+                launch { refreshNotificationSettings() }
+                _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
+            }
         }
     }
 
@@ -702,14 +768,16 @@ class UtaruRepository(
                     addingServer = false,
                     unlocked = true,
                     setupRequired = false,
+                    notificationChannel = store.notificationChannel(serverId),
+                    notificationsEnabled = store.notificationsEnabled(serverId),
                     busy = false,
                     error = null,
                 )
             }
+            initialRefreshDone = true
             connectEvents()
             this@UtaruRepository.scope.launch {
                 refreshAll()
-                NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository)
             }
             true
         } catch (e: CancellationException) {
@@ -752,10 +820,14 @@ class UtaruRepository(
                 chatInfo = null,
                 chatSettings = null,
                 split = SplitChatState(),
+                notificationChannel = store.notificationChannel(serverId),
+                notificationsEnabled = store.notificationsEnabled(serverId),
                 error = null,
             )
         }
+        NotificationHelper.syncBackgroundService(context, hasToken, store)
         if (hasToken) {
+            initialRefreshDone = true
             connectEvents()
             scope.launch {
                 refreshAll()
@@ -781,9 +853,13 @@ class UtaruRepository(
                     activeChat = null,
                     chatMessages = emptyList(),
                     split = SplitChatState(),
+                    notificationChannel = next?.let { store.notificationChannel(it.id) } ?: "direct",
+                    notificationsEnabled = next?.let { store.notificationsEnabled(it.id) } ?: true,
                 )
             }
+            NotificationHelper.syncBackgroundService(context, nextAuthed, store)
             if (next != null && nextAuthed) {
+                initialRefreshDone = true
                 connectEvents()
                 refreshAll()
             }
@@ -836,6 +912,7 @@ class UtaruRepository(
                 eventsConnected = false,
             )
         }
+        NotificationHelper.syncBackgroundService(context, false, store)
     }
 
     suspend fun rotateToken(): Boolean = withContext(Dispatchers.IO) {
@@ -1513,6 +1590,7 @@ class UtaruRepository(
     }
 
     private fun connectEvents() {
+        if (!appInForeground) return
         eventsReconnectJob?.cancel()
         eventsSocket?.close(1000, "Reconnect")
         val server = _ui.value.activeServer ?: return
@@ -1526,15 +1604,19 @@ class UtaruRepository(
             token,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (eventsSocket !== webSocket) return
                     appEventsActive = true
                     _ui.update { it.copy(eventsConnected = true, offlineMode = false) }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (eventsSocket !== webSocket) return
                     handleEventsPacket(server.id, text)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (eventsSocket !== webSocket) return
+                    eventsSocket = null
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
                     if (code == 4001) {
@@ -1545,6 +1627,8 @@ class UtaruRepository(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (eventsSocket !== webSocket) return
+                    eventsSocket = null
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
                     if (response?.code == 401) {
@@ -1612,6 +1696,8 @@ class UtaruRepository(
                 }
             }
             "notification" -> {
+                val channel = _ui.value.activeServer?.let { store.notificationChannel(it.id) } ?: _ui.value.notificationChannel
+                if (!NotificationHelper.shouldShowDirectSocketAlert(channel)) return
                 val title = o.optString("title")
                 val body = o.optString("body")
                 if (title.isNotBlank() || body.isNotBlank()) {
@@ -1646,13 +1732,17 @@ class UtaruRepository(
         if ("voice" in set) {
             refreshVoiceConfig()
         }
+        if ("notifications" in set) {
+            refreshNotificationSettings()
+        }
     }
 
     private fun scheduleEventsReconnect() {
+        if (!appInForeground) return
         eventsReconnectJob?.cancel()
         eventsReconnectJob = scope.launch {
             delay(4_000)
-            if (_ui.value.authenticated) connectEvents()
+            if (appInForeground && _ui.value.authenticated) connectEvents()
         }
     }
 
@@ -1878,11 +1968,13 @@ class UtaruRepository(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (_ui.value.split.scope?.sessionId == sessionId) {
+                    if (splitSocket !== webSocket) return
+                    splitSocket = null
+                    if (appInForeground && _ui.value.split.scope?.sessionId == sessionId) {
                         _ui.update { it.copy(split = it.split.copy(connection = "reconnecting")) }
                         splitReconnectJob = scope.launch {
                             delay(3_000)
-                            if (_ui.value.split.scope?.sessionId == sessionId) connectSplitSocket(sessionId)
+                            if (appInForeground && _ui.value.split.scope?.sessionId == sessionId) connectSplitSocket(sessionId)
                         }
                     }
                 }

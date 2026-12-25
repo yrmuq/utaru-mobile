@@ -53,7 +53,15 @@ class UtaruBackgroundService : Service() {
         val store = ServerStore(this)
         val server = store.activeServer()
         val token = server?.let { store.loadToken(it.id) }
-        if (server == null || token.isNullOrBlank() || !store.bgNotifications) {
+        val channel = server?.let { store.notificationChannel(it.id) } ?: "direct"
+        val enabled = server?.let { store.notificationsEnabled(it.id) } ?: true
+        if (server == null || token.isNullOrBlank() || !NotificationHelper.shouldRunBackgroundService(
+                authenticated = true,
+                bgNotifications = store.bgNotifications,
+                notificationsEnabled = enabled,
+                channel = channel,
+            )
+        ) {
             stopSelf()
             return
         }
@@ -70,8 +78,21 @@ class UtaruBackgroundService : Service() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     // Avoid duplicate notifications when main UI events socket is already connected
                     if (UtaruRepository.appEventsActive) return
+                    val currentStore = ServerStore(this@UtaruBackgroundService)
+                    val currentChannel = currentStore.notificationChannel(server.id)
+                    val currentEnabled = currentStore.notificationsEnabled(server.id)
+                    if (!NotificationHelper.shouldRunBackgroundService(
+                            authenticated = true,
+                            bgNotifications = currentStore.bgNotifications,
+                            notificationsEnabled = currentEnabled,
+                            channel = currentChannel,
+                        )
+                    ) {
+                        stopSelf()
+                        return
+                    }
                     val o = runCatching { JSONObject(text) }.getOrNull() ?: return
-                    if (o.optString("type") == "notification") {
+                    if (o.optString("type") == "notification" && NotificationHelper.shouldShowDirectSocketAlert(currentChannel)) {
                         NotificationHelper.showAlert(
                             this@UtaruBackgroundService,
                             o.optString("title").ifBlank { "Utaru" },

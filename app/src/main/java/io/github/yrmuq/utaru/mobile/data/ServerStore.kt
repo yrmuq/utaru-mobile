@@ -77,7 +77,11 @@ class ServerStore(context: Context) {
         val next = listServers().filterNot { it.id == id }
         val nextActive = if (activeServerId() == id) next.firstOrNull()?.id else activeServerId()
         writeServersLocked(next, nextActive)
-        prefs.edit { remove("tok_$id") }
+        prefs.edit {
+            remove("tok_$id")
+            remove("notif_channel_$id")
+            remove("notif_enabled_$id")
+        }
     }
 
     fun newServerId(): String = UUID.randomUUID().toString()
@@ -195,6 +199,22 @@ class ServerStore(context: Context) {
     var bgNotifications: Boolean
         get() = prefs.getBoolean("bg_notifications", true)
         set(value) = prefs.edit { putBoolean("bg_notifications", value) }
+
+    fun notificationChannel(serverId: String): String = synchronized(lock) {
+        prefs.getString("notif_channel_$serverId", "direct") ?: "direct"
+    }
+
+    fun setNotificationChannel(serverId: String, channel: String) = synchronized(lock) {
+        prefs.edit { putString("notif_channel_$serverId", channel.ifBlank { "direct" }) }
+    }
+
+    fun notificationsEnabled(serverId: String): Boolean = synchronized(lock) {
+        prefs.getBoolean("notif_enabled_$serverId", true)
+    }
+
+    fun setNotificationsEnabled(serverId: String, enabled: Boolean) = synchronized(lock) {
+        prefs.edit { putBoolean("notif_enabled_$serverId", enabled) }
+    }
 
     var collapsedAccounts: Set<String>
         get() = prefs.getStringSet("collapsed_accounts", emptySet())?.toSet() ?: emptySet()

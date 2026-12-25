@@ -194,6 +194,15 @@ class UtaruCoreTest {
         assertEquals("1:123:android:dev", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, notif.firebaseDevAppId, "dev"))
         assertEquals("1:123:android:release", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, notif.firebaseDevAppId, "release"))
         assertEquals("1:123:android:release", NotificationHelper.selectFirebaseAppId(notif.firebaseAppId, "", "dev"))
+        assertTrue(NotificationHelper.shouldRunBackgroundService(authenticated = true, bgNotifications = true, notificationsEnabled = true, channel = "direct"))
+        assertFalse(NotificationHelper.shouldRunBackgroundService(authenticated = true, bgNotifications = true, notificationsEnabled = true, channel = "firebase"))
+        assertFalse(NotificationHelper.shouldRunBackgroundService(authenticated = true, bgNotifications = true, notificationsEnabled = true, channel = "ntfy"))
+        assertFalse(NotificationHelper.shouldRunBackgroundService(authenticated = true, bgNotifications = true, notificationsEnabled = false, channel = "direct"))
+        assertFalse(NotificationHelper.shouldRunBackgroundService(authenticated = true, bgNotifications = false, notificationsEnabled = true, channel = "direct"))
+        assertFalse(NotificationHelper.shouldRunBackgroundService(authenticated = false, bgNotifications = true, notificationsEnabled = true, channel = "direct"))
+        assertTrue(NotificationHelper.shouldShowDirectSocketAlert("direct"))
+        assertFalse(NotificationHelper.shouldShowDirectSocketAlert("firebase"))
+        assertFalse(NotificationHelper.shouldShowDirectSocketAlert("ntfy"))
     }
 
     @Test

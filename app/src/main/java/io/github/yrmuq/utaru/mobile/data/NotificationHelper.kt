@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -74,9 +75,41 @@ object NotificationHelper {
     fun selectFirebaseAppId(appId: String, devAppId: String, buildType: String = BuildConfig.BUILD_TYPE): String =
         devAppId.trim().takeIf { it.isNotEmpty() && buildType == "dev" } ?: appId.trim()
 
-    suspend fun initFirebaseIfConfigured(context: Context, repo: UtaruRepository) {
-        val status = repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) } ?: return
-        val n = status.second
+    fun shouldRunBackgroundService(
+        authenticated: Boolean,
+        bgNotifications: Boolean,
+        notificationsEnabled: Boolean,
+        channel: String,
+    ): Boolean = authenticated && bgNotifications && notificationsEnabled && channel == "direct"
+
+    fun shouldShowDirectSocketAlert(channel: String): Boolean = channel == "direct"
+
+    fun syncBackgroundService(context: Context, authenticated: Boolean, store: ServerStore) {
+        val server = store.activeServer()
+        val token = server?.let { store.loadToken(it.id) }
+        val channel = server?.let { store.notificationChannel(it.id) } ?: "direct"
+        val enabled = server?.let { store.notificationsEnabled(it.id) } ?: true
+        val shouldRun = shouldRunBackgroundService(
+            authenticated = authenticated && server != null && !token.isNullOrBlank(),
+            bgNotifications = store.bgNotifications,
+            notificationsEnabled = enabled,
+            channel = channel,
+        )
+        val intent = Intent(context, UtaruBackgroundService::class.java)
+        if (shouldRun) {
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        } else {
+            runCatching { context.stopService(intent) }
+        }
+    }
+
+    suspend fun initFirebaseIfConfigured(
+        context: Context,
+        repo: UtaruRepository,
+        prefetched: AppNotificationSettings? = null,
+    ) {
+        val n = prefetched ?: repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) }?.second ?: return
+        repo.applyNotificationSettings(n)
         val targetAppId = selectFirebaseAppId(n.firebaseAppId, n.firebaseDevAppId)
         if (n.channel != "firebase" || !n.firebaseConfigured || targetAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
         val signature = "${n.firebaseProjectId}|$targetAppId|${n.firebaseApiKey}|${n.firebaseSenderId}"

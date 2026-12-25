@@ -59,8 +59,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
+import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
-import io.github.yrmuq.utaru.mobile.data.UtaruBackgroundService
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import io.github.yrmuq.utaru.mobile.ui.AccountLoginDialog
 import io.github.yrmuq.utaru.mobile.ui.AuthScreen
@@ -176,18 +176,20 @@ class MainActivity : FragmentActivity() {
         repo.onAppPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            repo.onAppStop()
+        }
+    }
+
     override fun onDestroy() {
         ioScope.cancel()
         super.onDestroy()
     }
 
     private fun syncBackgroundService() {
-        val intent = Intent(this, UtaruBackgroundService::class.java)
-        if (repo.ui.value.authenticated && repo.store.bgNotifications) {
-            runCatching { ContextCompat.startForegroundService(this, intent) }
-        } else {
-            runCatching { stopService(intent) }
-        }
+        NotificationHelper.syncBackgroundService(this, repo.ui.value.authenticated, repo.store)
     }
 
     private fun promptBiometric() {
