@@ -285,6 +285,33 @@ class UtaruApi(
         return JsonParsers.parseScheduleResponse(get(baseUrl, "schedule?$q", token))
     }
 
+    fun getDraft(baseUrl: String, token: String, profile: String, project: String, chat: String?): SyncedDraft {
+        val conv = chat?.takeIf { it.isNotBlank() } ?: "new"
+        val q = "profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(conv)}"
+        return JsonParsers.parseDraft(get(baseUrl, "chat/draft?$q", token), "$profile/$project/$conv")
+    }
+
+    fun saveDraft(
+        baseUrl: String,
+        token: String,
+        profile: String,
+        project: String,
+        chat: String?,
+        text: String,
+        skills: List<String>,
+        updatedAt: Long,
+    ): SyncedDraft {
+        val conv = chat?.takeIf { it.isNotBlank() } ?: "new"
+        val body = JSONObject()
+            .put("profile", profile)
+            .put("project", project)
+            .put("chat", conv)
+            .put("text", text)
+            .put("skills", JSONArray(skills))
+            .put("updatedAt", updatedAt)
+        return JsonParsers.parseDraft(post(baseUrl, "chat/draft", token, body), "$profile/$project/$conv")
+    }
+
     fun getScheduleItem(baseUrl: String, token: String, profile: String, project: String, chat: String, itemId: String): JSONObject {
         val q = "profile=${UtaruUrls.encodeSegment(profile)}&project=${UtaruUrls.encodeSegment(project)}&chat=${UtaruUrls.encodeSegment(chat)}&id=${UtaruUrls.encodeSegment(itemId)}"
         return get(baseUrl, "schedule?$q", token)

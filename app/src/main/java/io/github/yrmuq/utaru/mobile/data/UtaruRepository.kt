@@ -79,6 +79,7 @@ data class AppUiState(
     val notice: String? = null,
     val sharedDraftText: String? = null,
     val sharedDraftFiles: List<AttachmentDraft> = emptyList(),
+    val syncedDraft: SyncedDraft? = null,
     val language: String = "auto",
     val theme: String = "dark",
     val syncDeviceTheme: Boolean = false,
@@ -193,6 +194,19 @@ class UtaruRepository(
     private val draftCursorsLock = Any()
     private val draftCursors = mutableMapOf<String, Pair<Int, Int>>()
     private val draftTexts = mutableMapOf<String, String>()
+    private val draftSkills = mutableMapOf<String, List<String>>()
+    private val draftUpdatedAt = mutableMapOf<String, Long>()
+    private var draftSyncJob: Job? = null
+    private data class PendingDraftUpload(
+        val serverId: String,
+        val profileId: String,
+        val projectName: String,
+        val chatId: String?,
+        val text: String,
+        val skills: List<String>,
+        val updatedAt: Long,
+    )
+    @Volatile private var pendingDraftUpload: PendingDraftUpload? = null
     private val soundLock = Any()
     private var activeSoundPlayer: MediaPlayer? = null
     private var soundsPrimed = false
@@ -643,6 +657,7 @@ class UtaruRepository(
     fun onAppPause() {
         appInForeground = false
         appPausedAtMs = System.currentTimeMillis()
+        flushPendingDraft()
         clearChatWatchdogs()
         setChatViewing(false)
         setSplitChatViewing(false)
@@ -651,6 +666,7 @@ class UtaruRepository(
     fun onAppStop() {
         appInForeground = false
         appPausedAtMs = System.currentTimeMillis()
+        flushPendingDraft()
         eventsReconnectJob?.cancel()
         eventsReconnectJob = null
         appEventsActive = false
@@ -680,6 +696,9 @@ class UtaruRepository(
         scope.launch {
             if (!_ui.value.eventsConnected || eventsSocket == null) connectEvents()
             val active = _ui.value.activeChat
+            if (active != null && !active.isDemo) {
+                launch { syncDraftFromServer(active.profileId, active.projectName, active.chatId) }
+            }
             if (active != null && !active.isDemo && active.sessionId != null) {
                 val ws = chatSocket
                 if (ws == null || _ui.value.chatConnection != "open" || awayMs >= 15_000L) {
@@ -802,7 +821,11 @@ class UtaruRepository(
         synchronized(draftCursorsLock) {
             draftCursors.clear()
             draftTexts.clear()
+            draftSkills.clear()
+            draftUpdatedAt.clear()
+            pendingDraftUpload = null
         }
+        draftSyncJob?.cancel()
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
@@ -888,7 +911,11 @@ class UtaruRepository(
         synchronized(draftCursorsLock) {
             draftCursors.clear()
             draftTexts.clear()
+            draftSkills.clear()
+            draftUpdatedAt.clear()
+            pendingDraftUpload = null
         }
+        draftSyncJob?.cancel()
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
@@ -1078,10 +1105,12 @@ class UtaruRepository(
     }
 
     fun openChat(profileId: String, projectName: String, chatId: String?, fromNotification: Boolean = false) {
+        flushPendingDraft()
         openChatJob?.cancel()
         demoTimerJob?.cancel()
         closeChatSocketQuietly("Switching chat")
         val serverId = _ui.value.activeServer?.id
+        scope.launch { syncDraftFromServer(profileId, projectName, chatId) }
         val liveBusySession = if (chatId != null) {
             _ui.value.state.sessions.firstOrNull {
                 it.profile == profileId && it.project == projectName && it.chat == chatId && isRunningSessionStatus(it.status)
@@ -1308,6 +1337,7 @@ class UtaruRepository(
     }
 
     fun detachChatSocket() {
+        flushPendingDraft()
         openChatJob?.cancel()
         chatViewing = false
         chatSocket?.send(JSONObject().put("viewing", false).toString())
@@ -1316,6 +1346,7 @@ class UtaruRepository(
     }
 
     fun closeChat() {
+        flushPendingDraft()
         openChatJob?.cancel()
         demoTimerJob?.cancel()
         chatViewing = false
@@ -1366,21 +1397,55 @@ class UtaruRepository(
         armChatSyncTimeout(sessionId, gen)
     }
 
+    private fun draftSkillsStorageKey(key: String) = "__skills__|$key"
+
+    private fun parseSkillsJson(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
     fun peekDraft(profileId: String, projectName: String, chatId: String?): String? {
         val serverId = _ui.value.activeServer?.id ?: return null
         val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
         return synchronized(draftCursorsLock) { draftTexts[fullKey] }
     }
 
-    suspend fun loadDraft(profileId: String, projectName: String, chatId: String?): String = withContext(Dispatchers.IO) {
-        val serverId = _ui.value.activeServer?.id ?: return@withContext ""
+    fun peekDraftSkills(profileId: String, projectName: String, chatId: String?): List<String>? {
+        val serverId = _ui.value.activeServer?.id ?: return null
+        val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
+        return synchronized(draftCursorsLock) { draftSkills[fullKey] }
+    }
+
+    suspend fun loadDraftBundle(profileId: String, projectName: String, chatId: String?): SyncedDraft = withContext(Dispatchers.IO) {
+        val serverId = _ui.value.activeServer?.id ?: return@withContext SyncedDraft()
         val key = "$profileId/$projectName/${chatId ?: "new"}"
         val fullKey = "$serverId|$key"
-        synchronized(draftCursorsLock) { draftTexts[fullKey] }?.let { return@withContext it }
-        val loaded = db.dao().loadDraft(serverId, key).orEmpty()
-        synchronized(draftCursorsLock) { draftTexts.putIfAbsent(fullKey, loaded) }
-        loaded
+        synchronized(draftCursorsLock) {
+            val cachedText = draftTexts[fullKey]
+            val cachedSkills = draftSkills[fullKey]
+            val cachedAt = draftUpdatedAt[fullKey]
+            if (cachedText != null && cachedSkills != null && cachedAt != null) {
+                return@withContext SyncedDraft(scopeKey = key, text = cachedText, skills = cachedSkills, updatedAt = cachedAt)
+            }
+        }
+        val textEntity = db.dao().loadDraftEntity(serverId, key)
+        val skillsEntity = db.dao().loadDraftEntity(serverId, draftSkillsStorageKey(key))
+        val text = textEntity?.text.orEmpty()
+        val skills = parseSkillsJson(skillsEntity?.text)
+        val updatedAt = maxOf(textEntity?.updatedAt ?: 0L, skillsEntity?.updatedAt ?: 0L)
+        synchronized(draftCursorsLock) {
+            draftTexts.putIfAbsent(fullKey, text)
+            draftSkills.putIfAbsent(fullKey, skills)
+            draftUpdatedAt.putIfAbsent(fullKey, updatedAt)
+        }
+        SyncedDraft(scopeKey = key, text = text, skills = skills, updatedAt = updatedAt)
     }
+
+    suspend fun loadDraft(profileId: String, projectName: String, chatId: String?): String =
+        loadDraftBundle(profileId, projectName, chatId).text
 
     fun loadDraftCursor(profileId: String, projectName: String, chatId: String?): Pair<Int, Int>? {
         val serverId = _ui.value.activeServer?.id ?: return null
@@ -1400,17 +1465,98 @@ class UtaruRepository(
         synchronized(draftCursorsLock) { draftCursors.remove(fullKey) }
     }
 
-    fun saveDraft(profileId: String, projectName: String, chatId: String?, text: String) {
+    fun saveDraft(
+        profileId: String,
+        projectName: String,
+        chatId: String?,
+        text: String,
+        skills: List<String>? = null,
+        syncRemote: Boolean = true,
+    ) {
         val serverId = _ui.value.activeServer?.id ?: return
         val key = "$profileId/$projectName/${chatId ?: "new"}"
         val fullKey = "$serverId|$key"
+        val resolvedSkills: List<String>
+        val now: Long
         synchronized(draftCursorsLock) {
+            val prevAt = draftUpdatedAt[fullKey] ?: 0L
+            now = maxOf(System.currentTimeMillis(), prevAt + 1L)
             draftTexts[fullKey] = text
+            resolvedSkills = skills ?: draftSkills[fullKey].orEmpty()
+            draftSkills[fullKey] = resolvedSkills
+            draftUpdatedAt[fullKey] = now
             if (text.isEmpty()) draftCursors.remove(fullKey)
         }
         scope.launch {
-            if (text.isEmpty()) db.dao().deleteDraft(serverId, key)
-            else db.dao().saveDraft(DraftEntity(serverId, key, text, System.currentTimeMillis()))
+            db.dao().saveDraft(DraftEntity(serverId, key, text, now))
+            if (resolvedSkills.isEmpty()) db.dao().deleteDraft(serverId, draftSkillsStorageKey(key))
+            else db.dao().saveDraft(DraftEntity(serverId, draftSkillsStorageKey(key), JSONArray(resolvedSkills).toString(), now))
+        }
+        if (syncRemote) {
+            val pending = PendingDraftUpload(serverId, profileId, projectName, chatId, text, resolvedSkills, now)
+            pendingDraftUpload = pending
+            draftSyncJob?.cancel()
+            draftSyncJob = scope.launch {
+                delay(800)
+                if (pendingDraftUpload === pending) {
+                    pendingDraftUpload = null
+                    uploadDraftToServer(pending)
+                }
+            }
+        }
+    }
+
+    fun flushPendingDraft() {
+        draftSyncJob?.cancel()
+        draftSyncJob = null
+        val pending = pendingDraftUpload ?: return
+        pendingDraftUpload = null
+        scope.launch { uploadDraftToServer(pending) }
+    }
+
+    private suspend fun uploadDraftToServer(upload: PendingDraftUpload) {
+        val server = _ui.value.activeServer ?: return
+        if (server.id != upload.serverId) return
+        val token = store.loadToken(server.id) ?: return
+        runCatching {
+            api.saveDraft(
+                server.baseUrl,
+                token,
+                upload.profileId,
+                upload.projectName,
+                upload.chatId,
+                upload.text,
+                upload.skills,
+                upload.updatedAt,
+            )
+        }
+    }
+
+    suspend fun syncDraftFromServer(profileId: String, projectName: String, chatId: String?) = withContext(Dispatchers.IO) {
+        val server = _ui.value.activeServer ?: return@withContext
+        val token = store.loadToken(server.id) ?: return@withContext
+        val key = "$profileId/$projectName/${chatId ?: "new"}"
+        val fullKey = "${server.id}|$key"
+        val local = loadDraftBundle(profileId, projectName, chatId)
+        val remote = runCatching {
+            api.getDraft(server.baseUrl, token, profileId, projectName, chatId)
+        }.getOrNull() ?: return@withContext
+        val currentLocalAt = synchronized(draftCursorsLock) { draftUpdatedAt[fullKey] ?: local.updatedAt }
+        if (remote.updatedAt > currentLocalAt) {
+            synchronized(draftCursorsLock) {
+                draftTexts[fullKey] = remote.text
+                draftSkills[fullKey] = remote.skills
+                draftUpdatedAt[fullKey] = remote.updatedAt
+                if (remote.text.isEmpty()) draftCursors.remove(fullKey)
+            }
+            db.dao().saveDraft(DraftEntity(server.id, key, remote.text, remote.updatedAt))
+            if (remote.skills.isEmpty()) db.dao().deleteDraft(server.id, draftSkillsStorageKey(key))
+            else db.dao().saveDraft(DraftEntity(server.id, draftSkillsStorageKey(key), JSONArray(remote.skills).toString(), remote.updatedAt))
+            _ui.update { it.copy(syncedDraft = remote.copy(scopeKey = key)) }
+        } else if (currentLocalAt > remote.updatedAt && (local.text.isNotEmpty() || local.skills.isNotEmpty())) {
+            uploadDraftToServer(
+                PendingDraftUpload(server.id, profileId, projectName, chatId, local.text, local.skills, currentLocalAt),
+            )
         }
     }
 
@@ -1459,7 +1605,7 @@ class UtaruRepository(
             }
         }
         if (ok) {
-            saveDraft(active.profileId, active.projectName, active.chatId, "")
+            saveDraft(active.profileId, active.projectName, active.chatId, "", emptyList(), syncRemote = false)
             val ws = chatSocket
             if (ws == null || _ui.value.chatConnection != "open") {
                 forceReconnectChat(sessionId)
@@ -1734,6 +1880,12 @@ class UtaruRepository(
         }
         if ("notifications" in set) {
             refreshNotificationSettings()
+        }
+        if ("drafts" in set) {
+            val active = _ui.value.activeChat
+            if (active != null && !active.isDemo) {
+                syncDraftFromServer(active.profileId, active.projectName, active.chatId)
+            }
         }
     }
 

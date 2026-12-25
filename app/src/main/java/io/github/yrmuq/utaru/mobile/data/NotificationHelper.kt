@@ -25,7 +25,9 @@ object NotificationHelper {
     const val CHANNEL_ALERTS = "utaru_alerts"
     const val CHANNEL_SERVICE = "utaru_sync"
     private val notifScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val firebaseInitLock = Any()
     @Volatile private var lastFirebaseSignature: String = ""
+    @Volatile private var firebaseInitGen: Long = 0L
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -120,22 +122,28 @@ object NotificationHelper {
                 .setApiKey(n.firebaseApiKey)
                 .setGcmSenderId(n.firebaseSenderId)
                 .build()
-            val existingDefault = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
-            val app = when {
-                existingDefault == null -> FirebaseApp.initializeApp(context.applicationContext, options)
-                lastFirebaseSignature == signature &&
+            val (app, initGen) = synchronized(firebaseInitLock) {
+                val existingDefault = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+                val sameOptions = existingDefault != null &&
                     existingDefault.options.projectId == n.firebaseProjectId &&
                     existingDefault.options.applicationId == targetAppId &&
                     existingDefault.options.apiKey == n.firebaseApiKey &&
-                    existingDefault.options.gcmSenderId == n.firebaseSenderId -> existingDefault
-                else -> {
-                    existingDefault.delete()
-                    FirebaseApp.initializeApp(context.applicationContext, options)
+                    existingDefault.options.gcmSenderId == n.firebaseSenderId
+                val resolved = when {
+                    existingDefault == null -> FirebaseApp.initializeApp(context.applicationContext, options)
+                    sameOptions -> existingDefault
+                    else -> {
+                        firebaseInitGen += 1L
+                        existingDefault.delete()
+                        FirebaseApp.initializeApp(context.applicationContext, options)
+                    }
                 }
+                lastFirebaseSignature = signature
+                resolved to firebaseInitGen
             }
-            lastFirebaseSignature = signature
             app.get(FirebaseMessaging::class.java).token
                 .addOnSuccessListener { token ->
+                    if (initGen != firebaseInitGen) return@addOnSuccessListener
                     cacheFcmToken(context, token)
                     notifScope.launch {
                         repo.runAuthed { base, authTok ->
@@ -144,6 +152,7 @@ object NotificationHelper {
                     }
                 }
                 .addOnFailureListener { err ->
+                    if (initGen != firebaseInitGen) return@addOnFailureListener
                     repo.setError("UTM-016: ${err.message ?: "Firebase registration failed"}")
                 }
         } catch (err: Throwable) {

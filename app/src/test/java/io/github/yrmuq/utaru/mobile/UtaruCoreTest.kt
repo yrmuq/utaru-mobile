@@ -132,6 +132,18 @@ class UtaruCoreTest {
         assertEquals(4, state.securityUnread)
         assertEquals(2, state.recoveryCount)
 
+        val draft = JsonParsers.parseDraft(
+            JSONObject()
+                .put("text", "Continue on phone")
+                .put("skills", JSONArray().put("/skills/github-core"))
+                .put("updatedAt", 1700000000000L),
+            "p1/demo/new",
+        )
+        assertEquals("p1/demo/new", draft.scopeKey)
+        assertEquals("Continue on phone", draft.text)
+        assertEquals(listOf("/skills/github-core"), draft.skills)
+        assertEquals(1700000000000L, draft.updatedAt)
+
         val packet = JsonParsers.parseChatPacket(
             JSONObject()
                 .put("full", false)
@@ -318,5 +330,19 @@ class UtaruCoreTest {
 
         val bullet = pressEnter("- Пункт")
         assertEquals("- Пункт\n- ", bullet.text)
+
+        // Inserting in the middle of a numbered list renumbers subsequent items while keeping nested sub-items & separate lists intact
+        val midText = "1. Первая\n   А. подпункт\n2. Вторая\n3. Третья\n\n1. Другой"
+        val midInserted = pressEnter(midText, cursor = "1. Первая".length)
+        assertEquals("1. Первая\n2. \n   А. подпункт\n3. Вторая\n4. Третья\n\n1. Другой", midInserted.text)
+        assertEquals(TextRange("1. Первая\n2. ".length), midInserted.selection)
+
+        // Pressing Enter again on the empty middle item removes it and shifts following numbers back down
+        val midRemoved = pressEnter(midInserted.text, cursor = midInserted.selection.start)
+        assertEquals("1. Первая\n\n   А. подпункт\n2. Вторая\n3. Третья\n\n1. Другой", midRemoved.text)
+
+        // Lettered lists also renumber subsequent siblings
+        val midRu = pressEnter("А. Один\nБ. Два\nВ. Три", cursor = "А. Один".length)
+        assertEquals("А. Один\nБ. \nВ. Два\nГ. Три", midRu.text)
     }
 }

@@ -1736,100 +1736,122 @@ private fun SettingsDevTab(state: AppUiState, repo: UtaruRepository) {
     val grouped = remember {
         DevMetrics.Definitions.groupBy { it.groupRu to it.groupEn }
     }
+    val modifiedDefs = DevMetrics.Definitions.filter { it.get(metrics) != it.defaultValue }
+
+    @Composable
+    fun DevMetricRow(def: DevMetricDef, showOriginGroup: Boolean) {
+        val current = def.get(metrics)
+        val changed = current != def.defaultValue
+        var textDraft by remember(def.key, current) { mutableStateOf(current.toString()) }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (changed) p.selected else Color.Transparent)
+                .border(
+                    width = if (changed) 1.5.dp else 1.dp,
+                    color = if (changed) p.link else p.border.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(8.dp),
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isRu) def.labelRu else def.labelEn,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (changed) p.selectedInk.fg else winInk.fg,
+                )
+                val originPrefix = if (showOriginGroup) "${if (isRu) def.groupRu else def.groupEn} · " else ""
+                Text(
+                    text = if (changed) {
+                        if (isRu) "$originPrefix${def.unit} · по умолч. ${def.defaultValue}"
+                        else "$originPrefix${def.unit} · default ${def.defaultValue}"
+                    } else {
+                        def.unit
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (changed) p.selectedInk.muted else winInk.muted,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                UtaruActionButton(
+                    enabled = current > def.minValue,
+                    onClick = { repo.updateDevMetric(def.key, current - 1) },
+                    padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                ) { Text("−", style = MaterialTheme.typography.bodyMedium) }
+
+                Box(
+                    modifier = Modifier
+                        .width(54.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(p.input)
+                        .border(1.dp, if (changed) p.link else p.border, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicTextField(
+                        value = textDraft,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit).take(3)
+                            textDraft = digits
+                            val parsed = digits.toIntOrNull()
+                            if (parsed != null && parsed in def.minValue..def.maxValue) {
+                                repo.updateDevMetric(def.key, parsed)
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = p.inputInk.fg,
+                            textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(p.link),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                UtaruActionButton(
+                    enabled = current < def.maxValue,
+                    onClick = { repo.updateDevMetric(def.key, current + 1) },
+                    padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                ) { Text("+", style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+
+    if (modifiedDefs.isNotEmpty()) {
+        UtaruDivider()
+        Text(
+            text = if (isRu) "Изменённые" else "Modified",
+            style = MaterialTheme.typography.titleSmall,
+            color = p.link,
+        )
+        modifiedDefs.forEach { def ->
+            DevMetricRow(def = def, showOriginGroup = true)
+        }
+    }
 
     grouped.forEach { (groupNames, defs) ->
+        val unchangedDefs = defs.filter { it.get(metrics) == it.defaultValue }
+        if (unchangedDefs.isEmpty()) return@forEach
         UtaruDivider()
         Text(
             text = if (isRu) groupNames.first else groupNames.second,
             style = MaterialTheme.typography.titleSmall,
             color = p.link,
         )
-        defs.forEach { def ->
-            val current = def.get(metrics)
-            val changed = current != def.defaultValue
-            var textDraft by remember(def.key, current) { mutableStateOf(current.toString()) }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (changed) p.selected else Color.Transparent)
-                    .border(
-                        width = if (changed) 1.5.dp else 1.dp,
-                        color = if (changed) p.link else p.border.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(8.dp),
-                    )
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isRu) def.labelRu else def.labelEn,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = if (changed) p.selectedInk.fg else winInk.fg,
-                    )
-                    Text(
-                        text = if (changed) {
-                            if (isRu) "${def.unit} · по умолч. ${def.defaultValue}" else "${def.unit} · default ${def.defaultValue}"
-                        } else {
-                            def.unit
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (changed) p.selectedInk.muted else winInk.muted,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    UtaruActionButton(
-                        enabled = current > def.minValue,
-                        onClick = { repo.updateDevMetric(def.key, current - 1) },
-                        padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) { Text("−", style = MaterialTheme.typography.bodyMedium) }
-
-                    Box(
-                        modifier = Modifier
-                            .width(54.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(p.input)
-                            .border(1.dp, if (changed) p.link else p.border, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicTextField(
-                            value = textDraft,
-                            onValueChange = { raw ->
-                                val digits = raw.filter(Char::isDigit).take(3)
-                                textDraft = digits
-                                val parsed = digits.toIntOrNull()
-                                if (parsed != null && parsed in def.minValue..def.maxValue) {
-                                    repo.updateDevMetric(def.key, parsed)
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = p.inputInk.fg,
-                                textAlign = TextAlign.Center,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            cursorBrush = SolidColor(p.link),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    UtaruActionButton(
-                        enabled = current < def.maxValue,
-                        onClick = { repo.updateDevMetric(def.key, current + 1) },
-                        padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) { Text("+", style = MaterialTheme.typography.bodyMedium) }
-                }
-            }
+        unchangedDefs.forEach { def ->
+            DevMetricRow(def = def, showOriginGroup = false)
         }
     }
 }

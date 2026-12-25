@@ -388,6 +388,13 @@ data class ScheduleItem(
     val labels: List<String> = emptyList(),
 )
 
+data class SyncedDraft(
+    val scopeKey: String = "",
+    val text: String = "",
+    val skills: List<String> = emptyList(),
+    val updatedAt: Long = 0L,
+)
+
 data class ScheduleResponse(
     val timezone: String = "UTC",
     val serverNow: Long = 0L,
@@ -879,6 +886,13 @@ object JsonParsers {
             turnId = o.optStringOrNull("turnId"),
         )
     }
+
+    fun parseDraft(o: JSONObject, scopeKey: String = "") = SyncedDraft(
+        scopeKey = scopeKey,
+        text = o.optString("text"),
+        skills = o.optJSONArray("skills").toStringList(),
+        updatedAt = o.optLong("updatedAt", 0L),
+    )
 
     fun parseScheduleResponse(o: JSONObject): ScheduleResponse {
         val wall = o.optJSONObject("serverWall")

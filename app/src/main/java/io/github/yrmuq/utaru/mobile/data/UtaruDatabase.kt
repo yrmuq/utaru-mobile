@@ -65,6 +65,9 @@ interface UtaruDao {
     @Query("SELECT text FROM drafts WHERE serverId = :serverId AND scopeKey = :scopeKey LIMIT 1")
     suspend fun loadDraft(serverId: String, scopeKey: String): String?
 
+    @Query("SELECT * FROM drafts WHERE serverId = :serverId AND scopeKey = :scopeKey LIMIT 1")
+    suspend fun loadDraftEntity(serverId: String, scopeKey: String): DraftEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveDraft(entity: DraftEntity)
 

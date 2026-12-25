@@ -416,6 +416,66 @@ private fun nextRuListLetter(ch: Char): Char? = when (ch) {
     }
 }
 
+private fun nextEnListLetter(ch: Char): Char? = if (ch in 'A'..'Y') (ch.code + 1).toChar() else null
+
+private fun renumberFollowingListLines(
+    afterCursor: String,
+    indent: String,
+    kind: String,
+    expectedStart: String,
+    targetStart: String,
+): String {
+    val firstNl = afterCursor.indexOf('\n')
+    if (firstNl < 0) return afterCursor
+    val restOfLine = afterCursor.substring(0, firstNl)
+    val tail = afterCursor.substring(firstNl + 1)
+    val lines = tail.split('\n').toMutableList()
+
+    fun advance(value: String): String? = when (kind) {
+        "num" -> value.toLongOrNull()?.let { (it + 1L).toString() }
+        "ru" -> value.firstOrNull()?.let { nextRuListLetter(it)?.toString() }
+        "en" -> value.firstOrNull()?.let { nextEnListLetter(it)?.toString() }
+        else -> null
+    }
+
+    val lineRegex = when (kind) {
+        "num" -> Regex("^([ \\t]*)(\\d+)(\\.[ \\t]+.*)$")
+        "ru" -> Regex("^([ \\t]*)([А-ЯЁ])(\\.[ \\t]+.*)$")
+        "en" -> Regex("^([ \\t]*)([A-Z])(\\.[ \\t]+.*)$")
+        else -> return afterCursor
+    }
+
+    var expected: String? = expectedStart
+    var target: String? = targetStart
+    var changed = false
+
+    for (i in lines.indices) {
+        val line = lines[i]
+        if (line.isBlank()) break
+        val m = lineRegex.matchEntire(line)
+        if (m != null && m.groupValues[1] == indent) {
+            val marker = m.groupValues[2]
+            val exp = expected
+            val tgt = target
+            if (exp != null && tgt != null && marker == exp) {
+                lines[i] = "${m.groupValues[1]}$tgt${m.groupValues[3]}"
+                changed = true
+                expected = advance(exp)
+                target = advance(tgt)
+                continue
+            }
+            break
+        }
+        // Keep deeper-indented sub-items or wrapped continuation lines untouched while continuing to scan siblings
+        if (line.startsWith(indent) && line.length > indent.length && (line[indent.length] == ' ' || line[indent.length] == '\t')) {
+            continue
+        }
+        break
+    }
+
+    return if (changed) restOfLine + "\n" + lines.joinToString("\n") else afterCursor
+}
+
 internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldValue): TextFieldValue {
     if (!incoming.selection.collapsed) return incoming
     val selStart = minOf(previous.selection.start, previous.selection.end).coerceIn(0, previous.text.length)
@@ -430,6 +490,11 @@ internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldV
     val currentLine = prefix.substring(lineStart)
     val restOfLine = suffix.substringBefore('\n')
 
+    val indent: String
+    val kind: String?
+    val currentMarker: String?
+    val nextMarker: String?
+    val nextNextMarker: String?
     val nextPrefix: String?
     val isEmptyBody: Boolean
     val numMatch = AUTO_NUM_REGEX.matchEntire(currentLine)
@@ -440,36 +505,67 @@ internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldV
     when {
         numMatch != null -> {
             val num = numMatch.groupValues[2].toLongOrNull() ?: return incoming
+            indent = numMatch.groupValues[1]
+            kind = "num"
+            currentMarker = num.toString()
+            nextMarker = (num + 1L).toString()
+            nextNextMarker = (num + 2L).toString()
             isEmptyBody = numMatch.groupValues[3].isBlank()
-            nextPrefix = "${numMatch.groupValues[1]}${num + 1}. "
+            nextPrefix = "$indent$nextMarker. "
         }
         ruMatch != null -> {
             val ch = ruMatch.groupValues[2][0]
-            isEmptyBody = ruMatch.groupValues[3].isBlank()
+            indent = ruMatch.groupValues[1]
+            kind = "ru"
+            currentMarker = ch.toString()
             val next = nextRuListLetter(ch)
-            nextPrefix = next?.let { "${ruMatch.groupValues[1]}$it. " }
+            nextMarker = next?.toString()
+            nextNextMarker = next?.let { nextRuListLetter(it)?.toString() }
+            isEmptyBody = ruMatch.groupValues[3].isBlank()
+            nextPrefix = nextMarker?.let { "$indent$it. " }
         }
         enMatch != null -> {
             val ch = enMatch.groupValues[2][0]
+            indent = enMatch.groupValues[1]
+            kind = "en"
+            currentMarker = ch.toString()
+            val next = nextEnListLetter(ch)
+            nextMarker = next?.toString()
+            nextNextMarker = next?.let { nextEnListLetter(it)?.toString() }
             isEmptyBody = enMatch.groupValues[3].isBlank()
-            nextPrefix = if (ch < 'Z') "${enMatch.groupValues[1]}${(ch.code + 1).toChar()}. " else null
+            nextPrefix = nextMarker?.let { "$indent$it. " }
         }
         bulletMatch != null -> {
+            indent = bulletMatch.groupValues[1]
+            kind = null
+            currentMarker = null
+            nextMarker = null
+            nextNextMarker = null
             isEmptyBody = bulletMatch.groupValues[2].isBlank()
-            nextPrefix = "${bulletMatch.groupValues[1]}- "
+            nextPrefix = "$indent- "
         }
         else -> return incoming
     }
 
     if (isEmptyBody) {
         if (restOfLine.isNotBlank()) return incoming
-        val clearedText = previous.text.substring(0, lineStart) + suffix
+        val updatedSuffix = if (kind != null && nextMarker != null && currentMarker != null) {
+            renumberFollowingListLines(suffix, indent, kind, expectedStart = nextMarker, targetStart = currentMarker)
+        } else {
+            suffix
+        }
+        val clearedText = previous.text.substring(0, lineStart) + updatedSuffix
         return incoming.copy(text = clearedText, selection = TextRange(lineStart))
     }
     if (nextPrefix == null) return incoming
 
+    val updatedSuffix = if (kind != null && nextMarker != null && nextNextMarker != null) {
+        renumberFollowingListLines(suffix, indent, kind, expectedStart = nextMarker, targetStart = nextNextMarker)
+    } else {
+        suffix
+    }
     val inserted = "\n$nextPrefix"
-    val nextText = prefix + inserted + suffix
+    val nextText = prefix + inserted + updatedSuffix
     val nextCursor = prefix.length + inserted.length
     return incoming.copy(text = nextText, selection = TextRange(nextCursor))
 }
@@ -555,9 +651,12 @@ fun ChatScreen(
     fun clampSelection(range: TextRange, textLength: Int): TextRange =
         TextRange(range.start.coerceIn(0, textLength), range.end.coerceIn(0, textLength))
 
-    // Seed draft text & cursor synchronously from memory cache so re-entering a chat never flickers
+    // Seed draft text, skills & cursor synchronously from memory cache so re-entering a chat never flickers
     val initialCachedDraft = remember(chatScopeKey) {
         if (active != null && !active.isDemo) repo.peekDraft(active.profileId, active.projectName, active.chatId) else ""
+    }
+    val initialCachedSkills = remember(chatScopeKey) {
+        if (active != null && !active.isDemo) repo.peekDraftSkills(active.profileId, active.projectName, active.chatId) else emptyList()
     }
     val initialSelection = remember(chatScopeKey) {
         val text = initialCachedDraft.orEmpty()
@@ -572,6 +671,7 @@ fun ChatScreen(
 
     // Scoped per active chat so nothing leaks across chats
     var draft by remember(chatScopeKey) { mutableStateOf(TextFieldValue(initialCachedDraft.orEmpty(), initialSelection)) }
+    var lastLocalDraftEditAt by remember(chatScopeKey) { mutableLongStateOf(0L) }
     var savedCursorSelection by remember(chatScopeKey) { mutableStateOf<TextRange?>(initialSelection) }
     var pendingCursorRestore by remember(chatScopeKey) { mutableStateOf(false) }
     var composerFocused by remember(chatScopeKey) { mutableStateOf(false) }
@@ -579,7 +679,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val attachments = remember(chatScopeKey) { mutableStateListOf<AttachmentDraft>() }
-    val selectedSkills = remember(chatScopeKey) { mutableStateListOf<String>() }
+    val selectedSkills = remember(chatScopeKey) { mutableStateListOf<String>().apply { addAll(initialCachedSkills.orEmpty()) } }
     val expandedGroups = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     val expandedItems = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     var btwCard by remember(chatScopeKey) { mutableStateOf<Triple<String, String?, Boolean>?>(null) } // (question, answerOrError, loading)
@@ -616,9 +716,12 @@ fun ChatScreen(
 
     DisposableEffect(chatScopeKey) {
         onDispose {
-            if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
-                val sel = clampSelection(savedCursorSelection ?: draft.selection, draft.text.length)
-                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, sel.start, sel.end)
+            if (active != null && !active.isDemo) {
+                if (draft.text.isNotEmpty()) {
+                    val sel = clampSelection(savedCursorSelection ?: draft.selection, draft.text.length)
+                    repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, sel.start, sel.end)
+                }
+                repo.flushPendingDraft()
             }
             speechStopTimeoutJob?.cancel()
             speechStopTimeoutJob = null
@@ -663,15 +766,33 @@ fun ChatScreen(
     }
 
     LaunchedEffect(chatScopeKey) {
-        if (active != null && !active.isDemo && initialCachedDraft == null) {
-            val loaded = repo.loadDraft(active.profileId, active.projectName, active.chatId)
-            if (loaded != draft.text && draft.text.isEmpty()) {
+        if (active != null && !active.isDemo && (initialCachedDraft == null || initialCachedSkills == null)) {
+            val loaded = repo.loadDraftBundle(active.profileId, active.projectName, active.chatId)
+            if (loaded.text != draft.text && draft.text.isEmpty()) {
                 val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
-                val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.length) }
-                    ?: TextRange(loaded.length)
-                draft = TextFieldValue(loaded, initialSel)
+                val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.text.length) }
+                    ?: TextRange(loaded.text.length)
+                draft = TextFieldValue(loaded.text, initialSel)
                 savedCursorSelection = initialSel
             }
+            if (loaded.skills.isNotEmpty() && selectedSkills.isEmpty()) {
+                selectedSkills.addAll(loaded.skills)
+            }
+        }
+    }
+
+    LaunchedEffect(state.syncedDraft, chatScopeKey) {
+        val synced = state.syncedDraft ?: return@LaunchedEffect
+        if (active == null || active.isDemo || synced.scopeKey != chatScopeKey) return@LaunchedEffect
+        if (System.currentTimeMillis() - lastLocalDraftEditAt < 1500L) return@LaunchedEffect
+        if (synced.text != draft.text) {
+            val endSel = TextRange(synced.text.length)
+            draft = TextFieldValue(synced.text, endSel)
+            savedCursorSelection = endSel
+        }
+        if (synced.skills != selectedSkills.toList()) {
+            selectedSkills.clear()
+            selectedSkills.addAll(synced.skills)
         }
     }
 
@@ -883,10 +1004,11 @@ fun ChatScreen(
             else -> "$base $clean"
         }
         draft = TextFieldValue(merged, TextRange(merged.length))
+        lastLocalDraftEditAt = System.currentTimeMillis()
         savedCursorSelection = null
         pendingCursorRestore = false
         if (active != null && !active.isDemo) {
-            repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
+            repo.saveDraft(active.profileId, active.projectName, active.chatId, merged, selectedSkills.toList())
         }
     }
 
@@ -1712,7 +1834,10 @@ fun ChatScreen(
                             }
                         }
                         val textChanged = next.text != draft.text
-                        if (textChanged) stopArmed = false
+                        if (textChanged) {
+                            stopArmed = false
+                            lastLocalDraftEditAt = System.currentTimeMillis()
+                        }
                         draft = next
                         if (imeBottomPx > 0 || textChanged) {
                             val clamped = clampSelection(next.selection, next.text.length)
@@ -1721,7 +1846,9 @@ fun ChatScreen(
                                 repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, clamped.start, clamped.end)
                             }
                         }
-                        if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text)
+                        if (!active.isDemo && textChanged) {
+                            repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text, selectedSkills.toList())
+                        }
                     },
                     attachments = attachments,
                     onRemoveAttachment = { idx -> attachments.removeAt(idx) },
@@ -1731,7 +1858,13 @@ fun ChatScreen(
                     },
                     onPreviewGallery = { items, start -> galleryImages = items to start },
                     selectedSkills = selectedSkills,
-                    onRemoveSkill = { idx -> selectedSkills.removeAt(idx) },
+                    onRemoveSkill = { idx ->
+                        selectedSkills.removeAt(idx)
+                        lastLocalDraftEditAt = System.currentTimeMillis()
+                        if (!active.isDemo) {
+                            repo.saveDraft(active.profileId, active.projectName, active.chatId, draft.text, selectedSkills.toList())
+                        }
+                    },
                     settings = settings,
                     selectedMode = settings?.modeCurrent,
                     onSelectMode = { id ->
@@ -1765,6 +1898,10 @@ fun ChatScreen(
                     },
                     onToggleSkill = { path ->
                         if (path in selectedSkills) selectedSkills.remove(path) else selectedSkills.add(path)
+                        lastLocalDraftEditAt = System.currentTimeMillis()
+                        if (!active.isDemo) {
+                            repo.saveDraft(active.profileId, active.projectName, active.chatId, draft.text, selectedSkills.toList())
+                        }
                     },
                     showScheduleButton = !active.isDemo && active.chatId != null,
                     schedulePending = state.chatScheduledPending,
@@ -1786,9 +1923,10 @@ fun ChatScreen(
                         toggleVoice { transcribed ->
                             val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
                             draft = TextFieldValue(merged, TextRange(merged.length))
+                            lastLocalDraftEditAt = System.currentTimeMillis()
                             savedCursorSelection = null
                             pendingCursorRestore = false
-                            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged)
+                            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged, selectedSkills.toList())
                         }
                     },
                     onSubmit = { submitComposer(queue = false) },
