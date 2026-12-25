@@ -588,7 +588,8 @@ object JsonParsers {
         }
         val secObj = o.optJSONObject("security")
         val securityUnread = secObj?.optInt("unread", o.optInt("securityUnread")) ?: o.optInt("securityUnread")
-        val recoveryCount = o.optJSONObject("recovery")?.optInt("count", 0) ?: 0
+        val recObj = o.optJSONObject("recovery")
+        val recoveryCount = recObj?.optJSONArray("issues")?.length() ?: recObj?.optInt("count", 0) ?: 0
         return StateSnapshot(
             profiles = profiles,
             projects = projects,

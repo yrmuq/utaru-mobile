@@ -122,6 +122,7 @@ class UtaruCoreTest {
                     .put(JSONObject().put("id", "b2").put("title", "Scout").put("avatar", "🦊").put("paused", false)))
                 .put("remotes", JSONObject().put("demo", JSONObject().put("status", "enabled").put("url", "https://r.example")))
                 .put("security", JSONObject().put("unread", 4))
+                .put("recovery", JSONObject().put("issues", JSONArray().put(JSONObject().put("id", "c1")).put(JSONObject().put("id", "c2"))))
                 .put("preferences", JSONObject().put("showAllChats", true)),
         )
         assertEquals("Deployer", state.bots[0].title)
@@ -129,6 +130,7 @@ class UtaruCoreTest {
         assertEquals("🦊", state.bots[1].avatar)
         assertEquals("enabled", state.remotes["demo"]?.status)
         assertEquals(4, state.securityUnread)
+        assertEquals(2, state.recoveryCount)
 
         val packet = JsonParsers.parseChatPacket(
             JSONObject()

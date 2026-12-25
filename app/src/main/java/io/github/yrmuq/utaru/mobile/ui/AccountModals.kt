@@ -253,6 +253,7 @@ fun ChatRecoveryDialog(
             loading = true
             data = repo.runAuthed { b, tok -> repo.api.get(b, "recovery", tok) }
             loading = false
+            repo.refreshState()
         }
     }
     LaunchedEffect(Unit) { reload() }
@@ -260,12 +261,20 @@ fun ChatRecoveryDialog(
     val issues = remember(data) { data?.optJSONArray("issues").toObjectList() }
     val projects = remember(data) { data?.optJSONArray("projects").toStringList() }
 
+    fun defaultProjectFor(issue: JSONObject): String {
+        val suggested = issue.optString("suggestedProject")
+        if (suggested.isNotBlank() && suggested in projects) return suggested
+        val explicit = issue.optString("project")
+        if (explicit.isNotBlank() && explicit in projects) return explicit
+        return projects.firstOrNull().orEmpty()
+    }
+
     fun localizedReason(issue: JSONObject): String {
         val code = issue.optString("reason", issue.optString("kind"))
         return when (code) {
             "missing-index" -> t(708)
-            "missing-file" -> t(709)
-            "wrong-project" -> t(710)
+            "missing-project", "missing-file" -> t(709, "project" to issue.optString("previousProject").ifBlank { "?" })
+            "empty-workspace", "wrong-project" -> t(710)
             "corrupt-ui-json" -> t(711)
             else -> code.ifBlank { "—" }
         }
@@ -297,8 +306,7 @@ fun ChatRecoveryDialog(
                             val prof = issue.optString("profile")
                             val id = issue.optString("id")
                             val kind = issue.optString("kind")
-                            val chosenProj = targetProjects["$prof/$id"]
-                                ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
+                            val chosenProj = targetProjects["$prof/$id"] ?: defaultProjectFor(issue)
                             val entry = JSONObject().put("profile", prof).put("id", id)
                             if (kind.isNotBlank()) entry.put("kind", kind)
                             if (kind != "corrupt-ui-json" && chosenProj.isNotBlank()) entry.put("project", chosenProj)
@@ -334,7 +342,7 @@ fun ChatRecoveryDialog(
                 val kind = issue.optString("kind")
                 val isCorruptUi = kind == "corrupt-ui-json" || issue.optString("reason") == "corrupt-ui-json"
                 val key = "$prof/$id"
-                val chosenProj = targetProjects[key] ?: issue.optString("project").ifBlank { projects.firstOrNull().orEmpty() }
+                val chosenProj = targetProjects[key] ?: defaultProjectFor(issue)
                 val updatedAt = issue.optLong("updated", 0L).takeIf { it > 0L }?.let { formatSecurityTimestamp(it) }.orEmpty()
 
                 UtaruPanelCard(

@@ -80,6 +80,7 @@ import io.github.yrmuq.utaru.mobile.ui.SidebarCreateAction
 import io.github.yrmuq.utaru.mobile.ui.SidebarMode
 import io.github.yrmuq.utaru.mobile.ui.SplitChatPane
 import io.github.yrmuq.utaru.mobile.ui.ThemeEditorDialog
+import io.github.yrmuq.utaru.mobile.ui.UtaruConfirmDialog
 import io.github.yrmuq.utaru.mobile.ui.UtaruTheme
 import io.github.yrmuq.utaru.mobile.ui.UtaruTopBar
 import kotlinx.coroutines.Dispatchers
@@ -313,6 +314,8 @@ private fun UtaruWorkspaceShell(
     var showThemeEditor by remember { mutableStateOf(false) }
     var showSecurityJournal by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
+    var showRecoveryPrompt by remember { mutableStateOf(false) }
+    var recoveryPromptedServer by remember { mutableStateOf<String?>(null) }
     var showCreateBot by remember { mutableStateOf(false) }
     var loginProfile by remember { mutableStateOf<ProfileItem?>(null) }
     var diffProjectName by remember { mutableStateOf<String?>(null) }
@@ -325,6 +328,19 @@ private fun UtaruWorkspaceShell(
     // Persisted pane sizes (resizable on wide screens per UI guidelines §7.5)
     var sidebarWidthDp by remember { mutableIntStateOf(repo.store.sidebarWidthDp) }
     var splitRatio by remember { mutableFloatStateOf(repo.store.splitRatio) }
+
+    LaunchedEffect(state.activeServer?.id, state.state.recoveryCount) {
+        val serverKey = state.activeServer?.id.orEmpty()
+        if (state.state.recoveryCount <= 0) {
+            recoveryPromptedServer = null
+            showRecoveryPrompt = false
+        } else if (recoveryPromptedServer != serverKey) {
+            recoveryPromptedServer = serverKey
+            if (!showRecovery && !settingsOpen) {
+                showRecoveryPrompt = true
+            }
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val containerWidth = maxWidth
@@ -734,6 +750,21 @@ private fun UtaruWorkspaceShell(
 
     if (showThemeEditor) {
         ThemeEditorDialog(state = state, repo = repo, onDismiss = { showThemeEditor = false })
+    }
+
+    if (showRecoveryPrompt) {
+        UtaruConfirmDialog(
+            title = repo.i18n(702),
+            message = repo.i18n(2066, "count" to state.state.recoveryCount),
+            confirmLabel = repo.i18n(701),
+            cancelLabel = repo.i18n(27),
+            danger = false,
+            onConfirm = {
+                showRecoveryPrompt = false
+                showRecovery = true
+            },
+            onDismiss = { showRecoveryPrompt = false },
+        )
     }
 
     if (showRecovery) {
