@@ -122,7 +122,9 @@ data class BotSummary(
     val approval: Boolean = false,
     val unread: Int = 0,
     val activity: String = "idle",
-)
+) {
+    val name: String get() = title
+}
 
 fun normalizeBotAvatar(raw: Any?): String {
     val str = when (raw) {
@@ -131,8 +133,6 @@ fun normalizeBotAvatar(raw: Any?): String {
         else -> raw.toString().trim()
     }
     return if (str.isEmpty() || str == "null" || str.all(Char::isDigit)) "🤖" else str
-} {
-    val name: String get() = title
 }
 
 data class UsageWindow(
