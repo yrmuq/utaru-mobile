@@ -2246,7 +2246,7 @@ fun ChatScreen(
                                     textColor = winInk.fg,
                                     baseStyle = chatTypo.body,
                                     baseUrl = baseUrl,
-                                    projectName = active.projectName,
+                                    projectName = active?.projectName,
                                     onLinkClick = { d, l -> openChatLink(d, l, false) },
                                     onImageClick = { url ->
                                         galleryImages = listOf(GalleryItem(model = url, downloadUrl = url.takeIf { it.startsWith("https://") })) to 0
