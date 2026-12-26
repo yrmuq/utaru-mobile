@@ -157,16 +157,29 @@ class UtaruCoreTest {
                         JSONObject()
                             .put("id", "a1")
                             .put("title", "Confirm")
+                            .put("cancellable", true)
                             .put(
                                 "questions",
-                                JSONArray().put(
-                                    JSONObject()
-                                        .put("id", "q1")
-                                        .put("title", "Token")
-                                        .put("text", "Enter secret")
-                                        .put("secret", true)
-                                        .put("options", JSONArray().put(JSONObject().put("label", "Yes").put("description", "Use saved"))),
-                                ),
+                                JSONArray()
+                                    .put(
+                                        JSONObject()
+                                            .put("id", "q1")
+                                            .put("title", "Token")
+                                            .put("text", "Enter secret")
+                                            .put("secret", true)
+                                            .put("required", true)
+                                            .put("allowOther", true)
+                                            .put("options", JSONArray().put(JSONObject().put("label", "Yes").put("value", "yes").put("description", "Use saved"))),
+                                    )
+                                    .put(
+                                        JSONObject()
+                                            .put("id", "q2")
+                                            .put("title", "Targets")
+                                            .put("multi", true)
+                                            .put("required", false)
+                                            .put("allowOther", false)
+                                            .put("options", JSONArray().put(JSONObject().put("label", "Web").put("value", "web")).put(JSONObject().put("label", "Mobile").put("value", "mobile"))),
+                                    ),
                             ),
                     ),
                 ),
@@ -178,9 +191,17 @@ class UtaruCoreTest {
         assertEquals("thinking", packet.phase?.kind)
         assertEquals("Thinking…", packet.phase?.title)
         assertTrue(packet.hasApprovals)
+        assertTrue(packet.approvals[0].cancellable)
         assertEquals("Yes", packet.approvals[0].questions[0].options[0].label)
+        assertEquals("yes", packet.approvals[0].questions[0].options[0].value)
         assertEquals("Use saved", packet.approvals[0].questions[0].options[0].description)
         assertTrue(packet.approvals[0].questions[0].secret)
+        assertTrue(packet.approvals[0].questions[0].required)
+        assertTrue(packet.approvals[0].questions[0].allowOther)
+        assertTrue(packet.approvals[0].questions[1].multi)
+        assertFalse(packet.approvals[0].questions[1].required)
+        assertFalse(packet.approvals[0].questions[1].allowOther)
+        assertEquals("mobile", packet.approvals[0].questions[1].options[1].value)
 
         val notif = JsonParsers.parseNotifications(
             JSONObject()

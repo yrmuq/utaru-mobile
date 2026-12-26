@@ -263,15 +263,16 @@ class MainActivity : FragmentActivity() {
             if (c.moveToFirst()) name = c.getString(0) ?: name
         }
         val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        if (bytes.size > 16 * 1024 * 1024) return null
+        if (bytes.size > 32 * 1024 * 1024) return null
         val kind = when {
             mime.startsWith("image/") -> "image"
-            mime == "application/pdf" -> "pdf"
+            mime == "application/pdf" || name.endsWith(".pdf", true) -> "pdf"
             mime.startsWith("audio/") -> "audio"
             mime.startsWith("video/") -> "video"
             mime.startsWith("text/") -> "text"
             else -> "file"
         }
+        if (kind == "image" && bytes.size > 16 * 1024 * 1024) return null
         if (kind == "text" && bytes.size <= 180_000) {
             AttachmentDraft(name, kind, mime, text = String(bytes, Charsets.UTF_8))
         } else {

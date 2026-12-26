@@ -270,6 +270,7 @@ data class ApprovalOption(
 data class ApprovalQuestionOption(
     val label: String,
     val description: String = "",
+    val value: String = label,
 )
 
 data class ApprovalQuestion(
@@ -277,6 +278,9 @@ data class ApprovalQuestion(
     val title: String = "",
     val text: String = "",
     val secret: Boolean = false,
+    val multi: Boolean = false,
+    val required: Boolean = true,
+    val allowOther: Boolean = true,
     val options: List<ApprovalQuestionOption> = emptyList(),
 )
 
@@ -285,6 +289,7 @@ data class ApprovalItem(
     val title: String = "",
     val text: String = "",
     val tone: String = "",
+    val cancellable: Boolean = false,
     val options: List<ApprovalOption> = emptyList(),
     val questions: List<ApprovalQuestion> = emptyList(),
 )
@@ -815,6 +820,7 @@ object JsonParsers {
                 title = a.optString("title"),
                 text = a.optString("text"),
                 tone = a.optString("tone"),
+                cancellable = a.optBoolean("cancellable", false),
                 options = a.optJSONArray("options").toObjectList().map {
                     ApprovalOption(it.optString("id"), it.optString("label", it.optString("name")), it.optString("kind"))
                 },
@@ -824,11 +830,15 @@ object JsonParsers {
                         List(optsArr.length()) { idx ->
                             val rawEl = optsArr.opt(idx)
                             when (rawEl) {
-                                is JSONObject -> ApprovalQuestionOption(
-                                    label = rawEl.optString("label", rawEl.optString("value")),
-                                    description = rawEl.optString("description"),
-                                )
-                                is String -> ApprovalQuestionOption(label = rawEl)
+                                is JSONObject -> {
+                                    val lbl = rawEl.optString("label", rawEl.optString("value"))
+                                    ApprovalQuestionOption(
+                                        label = lbl,
+                                        description = rawEl.optString("description"),
+                                        value = rawEl.optString("value").ifBlank { lbl },
+                                    )
+                                }
+                                is String -> ApprovalQuestionOption(label = rawEl, value = rawEl)
                                 else -> null
                             }
                         }.filterNotNull()
@@ -838,6 +848,9 @@ object JsonParsers {
                         title = q.optString("title", q.optString("header")),
                         text = q.optString("text", q.optString("question", q.optString("prompt"))),
                         secret = q.optBoolean("secret"),
+                        multi = q.optBoolean("multi", false),
+                        required = q.optBoolean("required", true),
+                        allowOther = q.optBoolean("allowOther", true),
                         options = parsedOpts,
                     )
                 },

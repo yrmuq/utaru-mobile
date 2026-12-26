@@ -121,6 +121,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -2782,6 +2783,7 @@ private fun ApprovalCard(
 
     var submitting by remember(approval.id) { mutableStateOf(false) }
     val selectedRadio = remember(approval.id) { mutableStateMapOf<String, String>() }
+    val selectedMulti = remember(approval.id) { mutableStateMapOf<String, Set<String>>() }
     val customAnswers = remember(approval.id) { mutableStateMapOf<String, String>() }
 
     Column(
@@ -2804,7 +2806,7 @@ private fun ApprovalCard(
             }
         }
 
-        // Structured questions (radio options with description + "Your own answer" + secret password field)
+        // Structured questions (single-choice radio, multi-choice checkboxes, custom input, optional fields)
         approval.questions.forEach { q ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (q.title.isNotBlank()) {
@@ -2813,20 +2815,26 @@ private fun ApprovalCard(
                 if (q.text.isNotBlank()) {
                     Text(q.text, style = MaterialTheme.typography.bodySmall, color = ink.muted)
                 }
-                if (q.options.isNotEmpty()) {
+                if (q.multi && q.options.isNotEmpty()) {
+                    val chosenSet = selectedMulti[q.id].orEmpty()
                     q.options.forEach { opt ->
-                        val picked = selectedRadio[q.id] == opt.label
+                        val picked = opt.value in chosenSet
+                        val toggle = {
+                            if (!submitting) {
+                                selectedMulti[q.id] = if (picked) chosenSet - opt.value else chosenSet + opt.value
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(if (picked) p.selected else Color.Transparent)
-                                .clickable(enabled = !submitting) { selectedRadio[q.id] = opt.label }
+                                .clickable(enabled = !submitting) { toggle() }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            RadioButton(selected = picked, onClick = { if (!submitting) selectedRadio[q.id] = opt.label }, modifier = Modifier.size(18.dp))
+                            Checkbox(checked = picked, onCheckedChange = { toggle() }, modifier = Modifier.size(18.dp))
                             Column {
                                 Text(opt.label, style = MaterialTheme.typography.bodySmall, color = if (picked) p.selectedInk.fg else ink.fg)
                                 if (opt.description.isNotBlank()) {
@@ -2835,28 +2843,80 @@ private fun ApprovalCard(
                             }
                         }
                     }
-                    // "Your own answer" radio + field
-                    val otherSelected = selectedRadio[q.id] == "__other__"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (otherSelected) p.selected else Color.Transparent)
-                            .clickable(enabled = !submitting) { selectedRadio[q.id] = "__other__" }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        RadioButton(selected = otherSelected, onClick = { if (!submitting) selectedRadio[q.id] = "__other__" }, modifier = Modifier.size(18.dp))
-                        Text(t(747), style = MaterialTheme.typography.bodySmall, color = if (otherSelected) p.selectedInk.fg else ink.fg)
+                    if (q.allowOther) {
+                        val otherSelected = "__other__" in chosenSet
+                        val toggleOther = {
+                            if (!submitting) {
+                                selectedMulti[q.id] = if (otherSelected) chosenSet - "__other__" else chosenSet + "__other__"
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (otherSelected) p.selected else Color.Transparent)
+                                .clickable(enabled = !submitting) { toggleOther() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Checkbox(checked = otherSelected, onCheckedChange = { toggleOther() }, modifier = Modifier.size(18.dp))
+                            Text(t(747), style = MaterialTheme.typography.bodySmall, color = if (otherSelected) p.selectedInk.fg else ink.fg)
+                        }
+                        if (otherSelected) {
+                            UtaruInputField(
+                                value = customAnswers[q.id].orEmpty(),
+                                onValueChange = { customAnswers[q.id] = it },
+                                placeholder = t(747),
+                                visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                            )
+                        }
                     }
-                    if (otherSelected) {
-                        UtaruInputField(
-                            value = customAnswers[q.id].orEmpty(),
-                            onValueChange = { customAnswers[q.id] = it },
-                            placeholder = t(747),
-                            visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
-                        )
+                } else if (q.options.isNotEmpty()) {
+                    q.options.forEach { opt ->
+                        val picked = selectedRadio[q.id] == opt.value
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (picked) p.selected else Color.Transparent)
+                                .clickable(enabled = !submitting) { selectedRadio[q.id] = opt.value }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RadioButton(selected = picked, onClick = { if (!submitting) selectedRadio[q.id] = opt.value }, modifier = Modifier.size(18.dp))
+                            Column {
+                                Text(opt.label, style = MaterialTheme.typography.bodySmall, color = if (picked) p.selectedInk.fg else ink.fg)
+                                if (opt.description.isNotBlank()) {
+                                    Text(opt.description, style = MaterialTheme.typography.labelSmall, color = if (picked) p.selectedInk.muted else ink.muted)
+                                }
+                            }
+                        }
+                    }
+                    if (q.allowOther) {
+                        val otherSelected = selectedRadio[q.id] == "__other__"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (otherSelected) p.selected else Color.Transparent)
+                                .clickable(enabled = !submitting) { selectedRadio[q.id] = "__other__" }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RadioButton(selected = otherSelected, onClick = { if (!submitting) selectedRadio[q.id] = "__other__" }, modifier = Modifier.size(18.dp))
+                            Text(t(747), style = MaterialTheme.typography.bodySmall, color = if (otherSelected) p.selectedInk.fg else ink.fg)
+                        }
+                        if (otherSelected) {
+                            UtaruInputField(
+                                value = customAnswers[q.id].orEmpty(),
+                                onValueChange = { customAnswers[q.id] = it },
+                                placeholder = t(747),
+                                visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                            )
+                        }
                     }
                 } else {
                     UtaruInputField(
@@ -2879,21 +2939,47 @@ private fun ApprovalCard(
                     enabled = !submitting,
                     accent = true,
                     onClick = {
-                        submitting = true
                         val ansObj = JSONObject()
+                        var missingRequired = false
                         approval.questions.forEach { q ->
-                            val chosen = selectedRadio[q.id]
-                            val finalVal = when {
-                                q.options.isEmpty() -> customAnswers[q.id].orEmpty()
-                                chosen == "__other__" -> customAnswers[q.id].orEmpty()
-                                !chosen.isNullOrBlank() -> chosen
-                                else -> q.options.firstOrNull()?.label.orEmpty()
+                            if (q.multi && q.options.isNotEmpty()) {
+                                val chosenSet = selectedMulti[q.id].orEmpty()
+                                val arr = JSONArray()
+                                q.options.forEach { opt -> if (opt.value in chosenSet) arr.put(opt.value) }
+                                if ("__other__" in chosenSet) {
+                                    val extra = customAnswers[q.id].orEmpty().trim()
+                                    if (extra.isNotEmpty()) arr.put(extra)
+                                }
+                                if (arr.length() == 0 && q.required) missingRequired = true
+                                ansObj.put(q.id, arr)
+                            } else {
+                                val chosen = selectedRadio[q.id]
+                                val finalVal = when {
+                                    q.options.isEmpty() -> customAnswers[q.id].orEmpty()
+                                    chosen == "__other__" -> customAnswers[q.id].orEmpty()
+                                    !chosen.isNullOrBlank() -> chosen
+                                    q.required -> q.options.firstOrNull()?.value.orEmpty()
+                                    else -> ""
+                                }
+                                if (finalVal.isBlank() && q.required) missingRequired = true
+                                ansObj.put(q.id, finalVal)
                             }
-                            ansObj.put(q.id, finalVal)
                         }
-                        onSubmit(ansObj)
+                        if (!missingRequired) {
+                            submitting = true
+                            onSubmit(ansObj)
+                        }
                     },
                 ) { Text(t(312), style = MaterialTheme.typography.bodySmall) }
+                if (approval.cancellable) {
+                    UtaruActionButton(
+                        enabled = !submitting,
+                        onClick = {
+                            submitting = true
+                            onSubmit("__cancel__")
+                        },
+                    ) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
+                }
             }
             approval.options.forEach { opt ->
                 val label = when (opt.kind) {
@@ -4333,12 +4419,12 @@ private suspend fun readUriAsAttachment(
             else -> "file"
         }
         // Respect server capability flags and web size limits
-        if (kind == "image" && (settings?.attachmentsImage == false || bytes.size > 5 * 1024 * 1024)) return@runCatching null
+        if (kind == "image" && (settings?.attachmentsImage == false || bytes.size > 16 * 1024 * 1024)) return@runCatching null
         if (kind == "text" && (settings?.attachmentsText == false || bytes.size > 200 * 1024)) return@runCatching null
         if (kind == "pdf" && settings?.attachmentsPdf == false) return@runCatching null
         if (kind == "audio" && settings?.attachmentsAudio == false) return@runCatching null
         if (kind == "video" && settings?.attachmentsVideo == false) return@runCatching null
-        if (bytes.size > 16 * 1024 * 1024) return@runCatching null
+        if (bytes.size > 32 * 1024 * 1024) return@runCatching null
 
         if (kind == "text") {
             AttachmentDraft(name, kind, mime, text = String(bytes, Charsets.UTF_8), sizeBytes = bytes.size.toLong())
