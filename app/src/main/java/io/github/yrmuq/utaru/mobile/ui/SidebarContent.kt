@@ -965,9 +965,15 @@ fun SidebarContent(
                     UtaruInputField(value = newProjectName, onValueChange = { newProjectName = it }, placeholder = t(18))
                     Text(t(19), style = MaterialTheme.typography.labelMedium, color = winInk.muted)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        UtaruActionButton(onClick = { selectedProf = null }, selected = selectedProf == null) { Text(t(17), style = MaterialTheme.typography.labelMedium) }
+                        UtaruActionButton(
+                            onClick = { selectedProf = null; selectedList = null },
+                            selected = selectedProf == null && selectedList == null,
+                        ) { Text(t(17), style = MaterialTheme.typography.labelMedium) }
                         profiles.forEach { prof ->
-                            UtaruActionButton(onClick = { selectedProf = prof.id }, selected = selectedProf == prof.id) { Text(prof.label, style = MaterialTheme.typography.labelMedium) }
+                            UtaruActionButton(
+                                onClick = { selectedProf = prof.id; selectedList = null },
+                                selected = selectedProf == prof.id,
+                            ) { Text(prof.label, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                     if (lists.isNotEmpty()) {
@@ -975,7 +981,10 @@ fun SidebarContent(
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             UtaruActionButton(onClick = { selectedList = null }, selected = selectedList == null) { Text("—", style = MaterialTheme.typography.labelMedium) }
                             lists.forEach { pl ->
-                                UtaruActionButton(onClick = { selectedList = pl.id }, selected = selectedList == pl.id) { Text(pl.name, style = MaterialTheme.typography.labelMedium) }
+                                UtaruActionButton(
+                                    onClick = { selectedProf = null; selectedList = pl.id },
+                                    selected = selectedProf == null && selectedList == pl.id,
+                                ) { Text(pl.name, style = MaterialTheme.typography.labelMedium) }
                             }
                         }
                     }
@@ -984,6 +993,7 @@ fun SidebarContent(
             confirmButton = {
                 UtaruActionButton(enabled = newProjectName.isNotBlank(), accent = true, onClick = {
                     val name = newProjectName.trim()
+                    val effectiveList = if (selectedProf == null) selectedList else null
                     newProjectTarget = null
                     scope.launch {
                         repo.runAuthed { b, tok ->
@@ -993,7 +1003,7 @@ fun SidebarContent(
                                 tok,
                                 JSONObject().put("name", name)
                                     .put("profile", selectedProf ?: JSONObject.NULL)
-                                    .put("list", selectedList ?: JSONObject.NULL),
+                                    .put("list", effectiveList ?: JSONObject.NULL),
                             )
                         }
                         repo.refreshState()

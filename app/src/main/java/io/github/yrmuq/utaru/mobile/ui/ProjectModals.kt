@@ -683,11 +683,17 @@ fun ProjectSettingsDialog(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(t(19), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    UtaruActionButton(onClick = { bindProfile = null }, selected = bindProfile == null) {
+                                    UtaruActionButton(
+                                        onClick = { bindProfile = null; bindList = null },
+                                        selected = bindProfile == null && bindList == null,
+                                    ) {
                                         Text(t(17), style = MaterialTheme.typography.bodySmall)
                                     }
                                     state.state.profiles.forEach { prof ->
-                                        UtaruActionButton(onClick = { bindProfile = prof.id }, selected = bindProfile == prof.id) {
+                                        UtaruActionButton(
+                                            onClick = { bindProfile = prof.id; bindList = null },
+                                            selected = bindProfile == prof.id,
+                                        ) {
                                             Text(prof.label, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
@@ -697,11 +703,17 @@ fun ProjectSettingsDialog(
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(t(1211), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        UtaruActionButton(onClick = { bindList = null }, selected = bindList == null) {
+                                        UtaruActionButton(
+                                            onClick = { bindList = null },
+                                            selected = bindList == null,
+                                        ) {
                                             Text("—", style = MaterialTheme.typography.bodySmall)
                                         }
                                         state.state.projectLists.forEach { pl ->
-                                            UtaruActionButton(onClick = { bindList = pl.id }, selected = bindList == pl.id) {
+                                            UtaruActionButton(
+                                                onClick = { bindProfile = null; bindList = pl.id },
+                                                selected = bindProfile == null && bindList == pl.id,
+                                            ) {
                                                 Text(pl.name, style = MaterialTheme.typography.bodySmall)
                                             }
                                         }
@@ -895,6 +907,7 @@ fun ProjectSettingsDialog(
                                         }
                                     }
                                     if (bindProfile != project.profile || bindList != project.list) {
+                                        val effectiveList = if (bindProfile == null) bindList else null
                                         repo.runAuthed { b, tok ->
                                             repo.api.post(
                                                 b,
@@ -903,7 +916,7 @@ fun ProjectSettingsDialog(
                                                 JSONObject()
                                                     .put("name", targetName)
                                                     .put("profile", bindProfile ?: JSONObject.NULL)
-                                                    .put("list", bindList ?: JSONObject.NULL),
+                                                    .put("list", effectiveList ?: JSONObject.NULL),
                                             )
                                         }
                                     }

@@ -157,6 +157,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -2453,45 +2454,73 @@ private fun ChatTimelineItem(
                         textAlign = TextAlign.Center,
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(11.dp),
-                    color = p.accent,
-                    modifier = Modifier.widthIn(max = 620.dp),
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (item.text.isNotEmpty()) {
-                            SelectionContainer {
-                                MarkdownContent(
-                                    markdown = item.text,
-                                    textColor = p.accentInk.fg,
-                                    baseStyle = chatTypo.body,
-                                    baseUrl = baseUrl,
-                                    projectName = projectName,
-                                    onLinkClick = onLinkClick,
-                                    onImageClick = onImageClick,
-                                    copiedLabel = t(43),
-                                    preserveLeadingWhitespace = true,
-                                )
+                val hasActions = item.text.isNotEmpty() || allowEdit
+                Layout(
+                    modifier = Modifier.fillMaxWidth(),
+                    content = {
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = p.accent,
+                            modifier = Modifier.widthIn(max = 620.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (item.text.isNotEmpty()) {
+                                    SelectionContainer {
+                                        MarkdownContent(
+                                            markdown = item.text,
+                                            textColor = p.accentInk.fg,
+                                            baseStyle = chatTypo.body,
+                                            baseUrl = baseUrl,
+                                            projectName = projectName,
+                                            onLinkClick = onLinkClick,
+                                            onImageClick = onImageClick,
+                                            copiedLabel = t(43),
+                                            preserveLeadingWhitespace = true,
+                                        )
+                                    }
+                                }
+                                if (item.files.isNotEmpty() || item.skills.isNotEmpty()) {
+                                    AttachmentStrip(item, baseUrl, projectName, t(2050), onLinkClick, onSaveFile, onImageClick)
+                                }
                             }
                         }
-                        if (item.files.isNotEmpty() || item.skills.isNotEmpty()) {
-                            AttachmentStrip(item, baseUrl, projectName, t(2050), onLinkClick, onSaveFile, onImageClick)
+                        if (hasActions) {
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (item.text.isNotEmpty()) {
+                                    UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = actionBtnSize) {
+                                        Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(actionIconSize))
+                                    }
+                                }
+                                if (allowEdit) {
+                                    UtaruIconBtn(onClick = onEdit, size = actionBtnSize) {
+                                        Icon(Icons.Rounded.Edit, t(749), tint = p.bgInk.muted, modifier = Modifier.size(actionIconSize))
+                                    }
+                                }
+                            }
                         }
+                    },
+                ) { measurables, constraints ->
+                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                    val bubble = measurables[0].measure(loose)
+                    val actions = measurables.getOrNull(1)?.measure(loose)
+                    val totalWidth = if (constraints.hasBoundedWidth) {
+                        constraints.maxWidth
+                    } else {
+                        maxOf(bubble.width, actions?.width ?: 0)
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (item.text.isNotEmpty()) {
-                        UtaruIconBtn(onClick = { copyTextToClipboard(context, "msg", item.text); copied = true }, size = actionBtnSize) {
-                            Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(actionIconSize))
-                        }
-                    }
-                    if (allowEdit) {
-                        UtaruIconBtn(onClick = onEdit, size = actionBtnSize) {
-                            Icon(Icons.Rounded.Edit, t(749), tint = p.bgInk.muted, modifier = Modifier.size(actionIconSize))
+                    val totalHeight = bubble.height + (actions?.height ?: 0)
+                    layout(totalWidth, totalHeight) {
+                        val bubbleX = (totalWidth - bubble.width).coerceAtLeast(0)
+                        bubble.placeRelative(bubbleX, 0)
+                        if (actions != null) {
+                            val insetPx = 4.dp.roundToPx()
+                            val maxActionsX = (totalWidth - actions.width).coerceAtLeast(0)
+                            val actionsX = (bubbleX + insetPx).coerceIn(0, maxActionsX)
+                            actions.placeRelative(actionsX, bubble.height)
                         }
                     }
                 }
@@ -3804,7 +3833,7 @@ private fun WheelNumberPicker(
     val loops = 400
     val totalItems = count * loops
     val centerBase = (loops / 2) * count
-    val clampedInitial = (value - range.first).coerceIn(0, count - 1)
+    val clampedInitial = (range.last - value).coerceIn(0, count - 1)
     val wheelState = rememberLazyListState(initialFirstVisibleItemIndex = centerBase + clampedInitial)
     val itemHeight = 40.dp
     val itemHeightPx = with(density) { itemHeight.toPx() }
@@ -3877,7 +3906,7 @@ private fun WheelNumberPicker(
     val currentValue by rememberUpdatedState(value)
     var lastEmitted by remember { mutableIntStateOf(value) }
     LaunchedEffect(centerIndex) {
-        val nextVal = range.first + (centerIndex % count)
+        val nextVal = range.last - (centerIndex % count)
         if (nextVal != lastEmitted) {
             lastEmitted = nextVal
             UtaruTactileFeedback.playWheelTick(context, view)
@@ -3890,7 +3919,7 @@ private fun WheelNumberPicker(
         val target = currentValue
         if (target in range) {
             lastEmitted = target
-            wheelState.scrollToItem(centerBase + (target - range.first))
+            wheelState.scrollToItem(centerBase + (range.last - target))
         }
     }
 
@@ -3904,7 +3933,7 @@ private fun WheelNumberPicker(
             .nestedScroll(wheelNestedScroll),
     ) {
         items(totalItems) { idx ->
-            val itemVal = range.first + (idx % count)
+            val itemVal = range.last - (idx % count)
             val dist = abs(idx - centerIndex)
             val rowAlpha = when (dist) {
                 0 -> 1f
