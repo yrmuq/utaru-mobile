@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -685,37 +687,54 @@ private fun TableBlockView(
         }
         collected
     }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val columnCount = rows.maxOfOrNull { it.second.size } ?: return
+    val widths = IntArray(columnCount)
+    val content = rows.map { (isHeader, cells) ->
+        val style = baseStyle.copy(
+            fontSize = (baseStyle.fontSize.value * 0.92f).sp,
+            fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        val texts = cells.mapIndexed { column, cell ->
+            val text = buildInlineAnnotated(cell, baseStyle, projectName, onLinkClick)
+            val width = measurer.measure(text, style, softWrap = false).size.width
+            widths[column] = maxOf(widths[column], width)
+            text
+        }
+        style to texts
+    }
+    val columnWidths = widths.map { with(density) { (it.toDp() + 16.dp).coerceIn(84.dp, 260.dp) } }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .wrapContentWidth(Alignment.Start)
             .horizontalScroll(rememberScrollState())
+            .width(IntrinsicSize.Max)
             .border(1.dp, p.border),
     ) {
         rows.forEachIndexed { idx, (isHeader, cells) ->
+            val (style, texts) = content[idx]
             Row(
                 modifier = Modifier
                     .height(IntrinsicSize.Min)
                     .background(if (isHeader) p.buttons else Color.Transparent),
             ) {
-                cells.forEachIndexed { cIdx, cell ->
-                    val align = when (cell.alignment) {
+                columnWidths.forEachIndexed { cIdx, width ->
+                    val align = when (cells.getOrNull(cIdx)?.alignment) {
                         TableCell.Alignment.CENTER -> TextAlign.Center
                         TableCell.Alignment.RIGHT -> TextAlign.End
                         else -> TextAlign.Start
                     }
                     MarkdownInlineText(
-                        text = buildInlineAnnotated(cell, baseStyle, projectName, onLinkClick),
-                        style = baseStyle.copy(
-                            fontSize = (baseStyle.fontSize.value * 0.92f).sp,
-                            fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
-                            textAlign = align,
-                        ),
+                        text = texts.getOrNull(cIdx) ?: AnnotatedString(""),
+                        style = style.copy(textAlign = align),
                         color = if (isHeader) p.buttonsInk.fg else textColor,
                         modifier = Modifier
-                            .widthIn(min = 84.dp, max = 260.dp)
+                            .width(width)
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     )
-                    if (cIdx < cells.lastIndex) {
+                    if (cIdx < columnWidths.lastIndex) {
                         Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(p.border))
                     }
                 }

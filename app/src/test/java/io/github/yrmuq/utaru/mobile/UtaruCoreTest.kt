@@ -31,6 +31,15 @@ import org.junit.Test
 class UtaruCoreTest {
 
     @Test
+    fun persistentIsFirstAndKeepsItsProviderId() {
+        val options = listOf("ultra", "persistent", "high").map { SelectOption(it, it) }
+        val sorted = ModelLabelFormatter.sortEfforts(options)
+        assertEquals(listOf("persistent", "ultra", "high"), sorted.map { it.id })
+        val t = I18n(mapOf(1675 to "PERSISTENT"), emptyMap(), "ru")
+        assertEquals("PERSISTENT", t.localizeEffort(sorted.first().id))
+    }
+
+    @Test
     fun normalizeHttpsOriginAcceptsHttpsAndStripsTrailingSlash() {
         assertEquals("https://utaru.example.com", UtaruUrls.normalizeHttpsOrigin("utaru.example.com/"))
         assertEquals("https://utaru.example.com:8443", UtaruUrls.normalizeHttpsOrigin("https://utaru.example.com:8443/"))

@@ -51,6 +51,7 @@ class I18n(
         "xhigh" -> invoke(405)
         "max" -> invoke(406)
         "ultra" -> invoke(407)
+        "persistent" -> invoke(1675)
         else -> id
     }
 

@@ -567,7 +567,7 @@ fun UtaruDivider(modifier: Modifier = Modifier, alpha: Float = 1f) {
  * Formats model names and sorts models/efforts by tier and version.
  */
 object ModelLabelFormatter {
-    private val effortOrder = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+    private val effortOrder = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
     private val vendorRegex = Regex("^(gemini|gpt|claude)[\\s_-]+(.+)$", RegexOption.IGNORE_CASE)
     private val versionFirstRegex = Regex("^(\\d+(?:[.-]\\d+)*)[\\s_-]+(.+)$")
     private val wordsFirstRegex = Regex("^([a-z][a-z\\s_-]*?)[\\s_-]+(\\d+(?:[.-]\\d+)*)$", RegexOption.IGNORE_CASE)

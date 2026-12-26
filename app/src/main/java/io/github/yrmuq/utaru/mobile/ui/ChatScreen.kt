@@ -3788,20 +3788,6 @@ private fun UtaruComposerBar(
                                             if (allowedEfforts.isNotEmpty() || !settings?.summaries.isNullOrEmpty()) {
                                                 UtaruDivider()
                                             }
-                                            if (allowedEfforts.isNotEmpty()) {
-                                                AnchoredPopupRow(
-                                                    label = if (isRu) "Мышление" else "Effort",
-                                                    trailing = {
-                                                        Icon(
-                                                            Icons.Rounded.ChevronRight,
-                                                            contentDescription = null,
-                                                            tint = p.submenuInk.muted,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                    },
-                                                    onClick = { modelSubmenu = "effort" },
-                                                )
-                                            }
                                             if (!settings?.summaries.isNullOrEmpty()) {
                                                 AnchoredPopupRow(
                                                     label = t(1220),
@@ -3814,6 +3800,20 @@ private fun UtaruComposerBar(
                                                         )
                                                     },
                                                     onClick = { modelSubmenu = "summary" },
+                                                )
+                                            }
+                                            if (allowedEfforts.isNotEmpty()) {
+                                                AnchoredPopupRow(
+                                                    label = if (isRu) "Мышление" else "Effort",
+                                                    trailing = {
+                                                        Icon(
+                                                            Icons.Rounded.ChevronRight,
+                                                            contentDescription = null,
+                                                            tint = p.submenuInk.muted,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    },
+                                                    onClick = { modelSubmenu = "effort" },
                                                 )
                                             }
                                         }
