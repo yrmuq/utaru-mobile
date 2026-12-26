@@ -7,6 +7,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+data class FirebaseClientCache(
+    val projectId: String,
+    val appId: String,
+    val apiKey: String,
+    val senderId: String,
+)
+
 class ServerStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("utaru_store_v1", Context.MODE_PRIVATE)
     private val lock = Any()
@@ -81,6 +88,7 @@ class ServerStore(context: Context) {
             remove("tok_$id")
             remove("notif_channel_$id")
             remove("notif_enabled_$id")
+            remove("fcm_client_$id")
         }
     }
 
@@ -214,6 +222,26 @@ class ServerStore(context: Context) {
 
     fun setNotificationsEnabled(serverId: String, enabled: Boolean) = synchronized(lock) {
         prefs.edit { putBoolean("notif_enabled_$serverId", enabled) }
+    }
+
+    fun saveFirebaseClientConfig(serverId: String, projectId: String, appId: String, apiKey: String, senderId: String) = synchronized(lock) {
+        val o = JSONObject()
+            .put("projectId", projectId)
+            .put("appId", appId)
+            .put("apiKey", apiKey)
+            .put("senderId", senderId)
+        prefs.edit { putString("fcm_client_$serverId", o.toString()) }
+    }
+
+    fun loadFirebaseClientConfig(serverId: String): FirebaseClientCache? = synchronized(lock) {
+        val raw = prefs.getString("fcm_client_$serverId", null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val projectId = o.optString("projectId")
+        val appId = o.optString("appId")
+        val apiKey = o.optString("apiKey")
+        val senderId = o.optString("senderId")
+        if (projectId.isBlank() || appId.isBlank() || apiKey.isBlank()) null
+        else FirebaseClientCache(projectId, appId, apiKey, senderId)
     }
 
     var collapsedAccounts: Set<String>

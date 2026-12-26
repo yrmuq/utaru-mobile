@@ -105,6 +105,27 @@ object NotificationHelper {
         }
     }
 
+    fun ensureFirebaseInitializedFromCache(context: Context, store: ServerStore) {
+        val server = store.activeServer() ?: return
+        if (store.notificationChannel(server.id) != "firebase") return
+        val cfg = store.loadFirebaseClientConfig(server.id) ?: return
+        runCatching {
+            val options = FirebaseOptions.Builder()
+                .setProjectId(cfg.projectId)
+                .setApplicationId(cfg.appId)
+                .setApiKey(cfg.apiKey)
+                .setGcmSenderId(cfg.senderId)
+                .build()
+            synchronized(firebaseInitLock) {
+                val existingDefault = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+                if (existingDefault == null) {
+                    FirebaseApp.initializeApp(context.applicationContext, options)
+                    lastFirebaseSignature = "${cfg.projectId}|${cfg.appId}|${cfg.apiKey}|${cfg.senderId}"
+                }
+            }
+        }
+    }
+
     suspend fun initFirebaseIfConfigured(
         context: Context,
         repo: UtaruRepository,
@@ -114,6 +135,10 @@ object NotificationHelper {
         repo.applyNotificationSettings(n)
         val targetAppId = selectFirebaseAppId(n.firebaseAppId, n.firebaseDevAppId)
         if (n.channel != "firebase" || !n.firebaseConfigured || targetAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
+        val serverId = repo.ui.value.activeServer?.id ?: repo.store.activeServerId()
+        if (serverId != null) {
+            repo.store.saveFirebaseClientConfig(serverId, n.firebaseProjectId, targetAppId, n.firebaseApiKey, n.firebaseSenderId)
+        }
         val signature = "${n.firebaseProjectId}|$targetAppId|${n.firebaseApiKey}|${n.firebaseSenderId}"
         try {
             val options = FirebaseOptions.Builder()

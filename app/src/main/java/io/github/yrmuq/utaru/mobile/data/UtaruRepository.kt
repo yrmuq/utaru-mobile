@@ -1758,7 +1758,7 @@ class UtaruRepository(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (eventsSocket !== webSocket) return
-                    handleEventsPacket(server.id, text)
+                    runCatching { handleEventsPacket(server.id, text) }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -2058,7 +2058,7 @@ class UtaruRepository(
                     "web-chat" -> {
                         chatLastPacketAtMs = System.currentTimeMillis()
                         chatSyncTimeoutJob?.cancel()
-                        applyChatPacket(JsonParsers.parseChatPacket(o))
+                        runCatching { applyChatPacket(JsonParsers.parseChatPacket(o)) }
                     }
                     "web-chat-closed" -> {
                         chatClosedByServer = true
@@ -2115,7 +2115,7 @@ class UtaruRepository(
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val o = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (o.optString("type")) {
-                        "web-chat" -> applySplitPacket(JsonParsers.parseChatPacket(o))
+                        "web-chat" -> runCatching { applySplitPacket(JsonParsers.parseChatPacket(o)) }
                         "web-chat-closed" -> _ui.update { it.copy(split = it.split.copy(connection = "closed")) }
                     }
                 }

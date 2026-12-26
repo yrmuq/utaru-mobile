@@ -2,6 +2,7 @@ package io.github.yrmuq.utaru.mobile
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.yrmuq.utaru.mobile.data.ChatMessage
 import io.github.yrmuq.utaru.mobile.data.ChatPhase
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
@@ -13,6 +14,7 @@ import io.github.yrmuq.utaru.mobile.ui.EmojiCatalog
 import io.github.yrmuq.utaru.mobile.ui.IniThemeEngine
 import io.github.yrmuq.utaru.mobile.ui.ModelLabelFormatter
 import io.github.yrmuq.utaru.mobile.ui.applyAutoListOnEnter
+import io.github.yrmuq.utaru.mobile.ui.buildTimeline
 import io.github.yrmuq.utaru.mobile.ui.decodeIndentMarkers
 import io.github.yrmuq.utaru.mobile.ui.normalizeLeadingInvisible
 import io.github.yrmuq.utaru.mobile.ui.preprocessChatMarkdown
@@ -370,14 +372,22 @@ class UtaruCoreTest {
         // Lettered lists also renumber subsequent siblings
         val midRu = pressEnter("А. Один\nБ. Два\nВ. Три", cursor = "А. Один".length)
         assertEquals("А. Один\nБ. \nВ. Два\nГ. Три", midRu.text)
+
+        // Exiting an empty list item clears IME composition so BasicTextField never receives out-of-bounds range
+        val prevWithComp = TextFieldValue("1. Один\n2. ", TextRange(11), composition = TextRange(8, 11))
+        val incomingWithComp = TextFieldValue("1. Один\n2. \n", TextRange(12), composition = TextRange(8, 12))
+        val cleared = applyAutoListOnEnter(prevWithComp, incomingWithComp)
+        assertEquals("1. Один\n", cleared.text)
+        assertNull(cleared.composition)
     }
 
     @Test
     fun normalizeLeadingInvisibleAndPreserveComposeIndent() {
         val raw = "\uFEFF\u00A0\u00A0services:\n\u200B    app:\n\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0image: nginx"
-        val normalized = normalizeLeadingInvisible(TextFieldValue(raw, TextRange(raw.length)))
+        val normalized = normalizeLeadingInvisible(TextFieldValue(raw, TextRange(raw.length), composition = TextRange(0, raw.length)))
         assertEquals("  services:\n    app:\n      image: nginx", normalized.text)
         assertEquals(TextRange(normalized.text.length), normalized.selection)
+        assertNull(normalized.composition)
 
         val processed = preprocessChatMarkdown(
             "  services:\n    app:\n      ports:\n        - \"8080:80\"\n\n1. Задача\n   - Подпункт",
@@ -388,5 +398,22 @@ class UtaruCoreTest {
         assertTrue(processed.contains("\nUTARUINDS8END- \"8080:80\""))
         assertTrue(processed.contains("\n1. Задача\n   - Подпункт"))
         assertEquals("  services:\n    app:", decodeIndentMarkers("UTARUINDS2ENDservices:\nUTARUINDS4ENDapp:"))
+    }
+
+    @Test
+    fun buildTimelineProducesUniqueKeysAcrossRepeatedFlushesAndBoundaries() {
+        val items = listOf(
+            ChatMessage(id = "msg_anchor", role = "user", text = "Do work", turnId = "t1"),
+            ChatMessage(id = "tool_1", role = "tool", title = "Read", turnId = "t1"),
+            ChatMessage(id = "b_1", role = "boundary", turnId = "t1", turnOutcome = "completed"),
+            ChatMessage(id = "tool_2", role = "tool", title = "Late tool", turnId = "t1"),
+            ChatMessage(id = "b_2", role = "boundary", turnId = "t1", turnOutcome = "completed"),
+            ChatMessage(id = "err_1", role = "error", text = "Late notice"),
+        )
+        for (density in listOf("compact", "minimal", "full")) {
+            val entries = buildTimeline(items, density, sessionStatus = "working")
+            val keys = entries.map { it.key }
+            assertEquals("Duplicate timeline keys in $density: $keys", keys.size, keys.toSet().size)
+        }
     }
 }

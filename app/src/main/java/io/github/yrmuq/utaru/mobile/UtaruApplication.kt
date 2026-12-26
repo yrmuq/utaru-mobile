@@ -27,6 +27,7 @@ class UtaruApplication : Application(), SingletonImageLoader.Factory {
         }
         NotificationHelper.ensureChannels(this)
         val store = ServerStore(this)
+        NotificationHelper.ensureFirebaseInitializedFromCache(this, store)
         val db = UtaruDatabase.get(this)
         repository = UtaruRepository(this, store, db)
         repository.bootstrap()

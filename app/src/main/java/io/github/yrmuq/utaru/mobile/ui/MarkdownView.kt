@@ -733,10 +733,6 @@ private fun MarkdownInlineText(
     modifier: Modifier = Modifier,
 ) {
     val codeRanges = remember(text) { text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length) }
-    if (codeRanges.isEmpty()) {
-        Text(text = text, style = style, color = color, modifier = modifier)
-        return
-    }
     val codeBg = LocalUtaruColors.current.code
     var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     Text(
@@ -745,35 +741,39 @@ private fun MarkdownInlineText(
         color = color,
         onTextLayout = { layoutResult = it },
         modifier = modifier.drawBehind {
+            if (codeRanges.isEmpty()) return@drawBehind
             val layout = layoutResult ?: return@drawBehind
             val textLen = text.length
-            if (textLen == 0) return@drawBehind
+            val lineCount = layout.lineCount
+            if (textLen == 0 || lineCount <= 0 || layout.layoutInput.text.length != textLen) return@drawBehind
             val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             val padV = 1.dp.toPx()
-            for (range in codeRanges) {
-                if (range.end <= range.start || range.start >= textLen) continue
-                val s = range.start.coerceIn(0, textLen - 1)
-                val e = (range.end - 1).coerceIn(s, textLen - 1)
-                val firstLine = layout.getLineForOffset(s)
-                val lastLine = layout.getLineForOffset(e)
-                for (line in firstLine..lastLine) {
-                    val segStart = if (line == firstLine) s else layout.getLineStart(line)
-                    val lineEnd = (layout.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(segStart)
-                    val segEnd = if (line == lastLine) e else lineEnd
-                    if (segEnd < segStart || segStart >= textLen) continue
-                    val startBox = layout.getBoundingBox(segStart)
-                    val endBox = layout.getBoundingBox(segEnd.coerceAtMost(textLen - 1))
-                    val left = minOf(startBox.left, endBox.left).coerceAtLeast(0f)
-                    val right = maxOf(startBox.right, endBox.right).coerceAtMost(size.width)
-                    val top = layout.getLineTop(line) + padV
-                    val bottom = layout.getLineBottom(line) - padV
-                    if (right > left && bottom > top) {
-                        drawRoundRect(
-                            color = codeBg,
-                            topLeft = Offset(left, top),
-                            size = Size(right - left, bottom - top),
-                            cornerRadius = corner,
-                        )
+            runCatching {
+                for (range in codeRanges) {
+                    if (range.end <= range.start || range.start >= textLen) continue
+                    val s = range.start.coerceIn(0, textLen - 1)
+                    val e = (range.end - 1).coerceIn(s, textLen - 1)
+                    val firstLine = layout.getLineForOffset(s).coerceIn(0, lineCount - 1)
+                    val lastLine = layout.getLineForOffset(e).coerceIn(firstLine, lineCount - 1)
+                    for (line in firstLine..lastLine) {
+                        val segStart = (if (line == firstLine) s else layout.getLineStart(line)).coerceIn(0, textLen - 1)
+                        val rawLineEnd = layout.getLineEnd(line, visibleEnd = true) - 1
+                        val lineEnd = rawLineEnd.coerceIn(segStart, textLen - 1)
+                        val segEnd = (if (line == lastLine) e else lineEnd).coerceIn(segStart, textLen - 1)
+                        val startBox = layout.getBoundingBox(segStart)
+                        val endBox = layout.getBoundingBox(segEnd)
+                        val left = minOf(startBox.left, endBox.left).coerceAtLeast(0f)
+                        val right = maxOf(startBox.right, endBox.right).coerceAtMost(size.width)
+                        val top = layout.getLineTop(line) + padV
+                        val bottom = layout.getLineBottom(line) - padV
+                        if (right > left && bottom > top) {
+                            drawRoundRect(
+                                color = codeBg,
+                                topLeft = Offset(left, top),
+                                size = Size(right - left, bottom - top),
+                                cornerRadius = corner,
+                            )
+                        }
                     }
                 }
             }

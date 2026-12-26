@@ -13,6 +13,7 @@ class UtaruFirebaseMessagingService : FirebaseMessagingService() {
     private val fcmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
+        NotificationHelper.ensureFirebaseInitializedFromCache(this, ServerStore(this))
         NotificationHelper.cacheFcmToken(this, token)
         val app = application as? UtaruApplication ?: return
         fcmScope.launch {
@@ -23,6 +24,7 @@ class UtaruFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        NotificationHelper.ensureFirebaseInitializedFromCache(this, ServerStore(this))
         val data = message.data
         val title = data["title"] ?: message.notification?.title ?: "Utaru"
         val body = data["body"] ?: message.notification?.body ?: ""

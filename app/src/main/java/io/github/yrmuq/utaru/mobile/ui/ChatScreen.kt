@@ -221,12 +221,13 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private sealed class TimelineEntry {
+internal sealed class TimelineEntry {
     abstract val key: String
 
-    data class Single(val item: ChatMessage) : TimelineEntry() {
-        override val key: String = "m_${item.id}"
-    }
+    data class Single(
+        val item: ChatMessage,
+        override val key: String = "m_${item.id}",
+    ) : TimelineEntry()
 
     data class WorkGroup(
         override val key: String,
@@ -324,13 +325,26 @@ private fun isHiddenMessage(item: ChatMessage): Boolean {
     return !hasBody && (speaker || item.title.isBlank())
 }
 
-private fun buildTimeline(
+internal fun buildTimeline(
     items: List<ChatMessage>,
     density: String,
     sessionStatus: String?,
 ): List<TimelineEntry> {
+    val usedKeys = HashSet<String>()
+    fun uniqueKey(base: String): String {
+        if (usedKeys.add(base)) return base
+        var suffix = 2
+        while (true) {
+            val candidate = "${base}_$suffix"
+            if (usedKeys.add(candidate)) return candidate
+            suffix++
+        }
+    }
+
     if (density == "full") {
-        return items.filter { it.role != "boundary" && !isHiddenMessage(it) }.map { TimelineEntry.Single(it) }
+        return items
+            .filter { it.role != "boundary" && !isHiddenMessage(it) }
+            .map { TimelineEntry.Single(it, uniqueKey("m_${it.id}")) }
     }
     val out = mutableListOf<TimelineEntry>()
     val pending = mutableListOf<ChatMessage>()
@@ -343,7 +357,7 @@ private fun buildTimeline(
 
     fun flush(cooked: Boolean, force: Boolean = false) {
         if (pending.isEmpty() && !force) return
-        val key = "wg_${density}_${anchor ?: pending.firstOrNull()?.id ?: turn ?: "cur"}"
+        val key = uniqueKey("wg_${density}_${anchor ?: pending.firstOrNull()?.id ?: turn ?: "cur"}")
         out.add(
             TimelineEntry.WorkGroup(
                 key = key,
@@ -378,7 +392,7 @@ private fun buildTimeline(
                 (item.role == "agent" && (density == "compact" || item.final || item.files.isNotEmpty()))
             if (isMain) {
                 flush(cooked = true, force = density == "minimal" && item.final && !grouped)
-                out.add(TimelineEntry.Single(item))
+                out.add(TimelineEntry.Single(item, uniqueKey("m_${item.id}")))
                 anchor = item.id
                 if (item.role == "user") {
                     finished = false
@@ -396,7 +410,7 @@ private fun buildTimeline(
     val cooking = running && !finished && (outcome == null || outcome == "inProgress")
     flush(cooked = !cooking, force = cooking)
     if (running && !cooking) {
-        out.add(TimelineEntry.WorkGroup("wg_${density}_active", emptyList(), cooked = false, problem = false, activeStatus = sessionStatus))
+        out.add(TimelineEntry.WorkGroup(uniqueKey("wg_${density}_active"), emptyList(), cooked = false, problem = false, activeStatus = sessionStatus))
     }
     return out
 }
@@ -535,6 +549,7 @@ internal fun normalizeLeadingInvisible(value: TextFieldValue): TextFieldValue {
     return value.copy(
         text = cleaned,
         selection = TextRange(newStart.coerceIn(0, cleaned.length), newEnd.coerceIn(0, cleaned.length)),
+        composition = null,
     )
 }
 
@@ -617,7 +632,7 @@ internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldV
             suffix
         }
         val clearedText = previous.text.substring(0, lineStart) + updatedSuffix
-        return incoming.copy(text = clearedText, selection = TextRange(lineStart))
+        return incoming.copy(text = clearedText, selection = TextRange(lineStart), composition = null)
     }
     if (nextPrefix == null) return incoming
 
@@ -629,7 +644,7 @@ internal fun applyAutoListOnEnter(previous: TextFieldValue, incoming: TextFieldV
     val inserted = "\n$nextPrefix"
     val nextText = prefix + inserted + updatedSuffix
     val nextCursor = prefix.length + inserted.length
-    return incoming.copy(text = nextText, selection = TextRange(nextCursor))
+    return incoming.copy(text = nextText, selection = TextRange(nextCursor), composition = null)
 }
 
 private data class GalleryItem(
@@ -1913,7 +1928,7 @@ fun ChatScreen(
                         }
                     },
                     attachments = attachments,
-                    onRemoveAttachment = { idx -> attachments.removeAt(idx) },
+                    onRemoveAttachment = { idx -> if (idx in attachments.indices) attachments.removeAt(idx) },
                     onEditAttachmentRange = { idx ->
                         rangeEditIdx = idx
                         rangeEditText = attachments.getOrNull(idx)?.range.orEmpty()
@@ -1921,6 +1936,7 @@ fun ChatScreen(
                     onPreviewGallery = { items, start -> galleryImages = items to start },
                     selectedSkills = selectedSkills,
                     onRemoveSkill = { idx ->
+                        if (idx !in selectedSkills.indices) return@UtaruComposerBar
                         selectedSkills.removeAt(idx)
                         lastLocalDraftEditAt = System.currentTimeMillis()
                         if (!active.isDemo) {
@@ -2237,7 +2253,7 @@ fun SplitChatPane(
             contentPadding = PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(split.messages.filter { !isHiddenMessage(it) }, key = { it.id }) { m ->
+            items(split.messages.filter { !isHiddenMessage(it) }.distinctBy { it.id }, key = { it.id }) { m ->
                 ChatTimelineItem(
                     item = m,
                     allowEdit = false,
