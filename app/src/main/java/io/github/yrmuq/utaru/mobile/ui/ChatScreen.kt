@@ -781,6 +781,7 @@ fun ChatScreen(
     var rangeEditIdx by remember { mutableStateOf<Int?>(null) }
     var rangeEditText by remember { mutableStateOf("") }
     var galleryImages by remember { mutableStateOf<Pair<List<GalleryItem>, Int>?>(null) }
+    var markdownViewer by remember { mutableStateOf<Triple<String, String, File>?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     var recording by remember { mutableStateOf(false) }
@@ -1308,7 +1309,17 @@ fun ChatScreen(
 
     fun openChatLink(dest: String, label: String, saveToDownloads: Boolean = false) {
         val origin = baseUrl
-        val clean = dest.trim().removePrefix("sandbox:").removePrefix("file://")
+        val rawClean = dest.trim().removePrefix("sandbox:").removePrefix("file://")
+        val sameHostPath = runCatching {
+            if (rawClean.startsWith("http://", true) || rawClean.startsWith("https://", true)) {
+                val parsed = java.net.URI(rawClean)
+                val pathOnly = parsed.path.orEmpty()
+                if (pathOnly.startsWith("/projects/") || pathOnly.startsWith("/uploads/") || pathOnly.startsWith("/shared/public/")) {
+                    pathOnly
+                } else null
+            } else null
+        }.getOrNull()
+        val clean = (sameHostPath ?: rawClean).substringBefore('?').substringBefore('#')
         if ((clean.startsWith("/projects/") || clean.startsWith("/uploads/") || clean.startsWith("/shared/public/")) && origin != null) {
             val fileUrl = UtaruUrls.fileUrl(origin, clean) ?: return
             val fileName = clean.substringAfterLast('/').ifBlank { label }
@@ -1318,6 +1329,14 @@ fun ChatScreen(
                     val saved = saveFileToDownloads(context, file)
                     Toast.makeText(context, if (saved) t(2056) else file.name, Toast.LENGTH_SHORT).show()
                     if (saved) return@launch
+                }
+                val isMarkdown = fileName.endsWith(".md", ignoreCase = true) || fileName.endsWith(".markdown", ignoreCase = true)
+                if (isMarkdown && file.length() <= 2L * 1024L * 1024L) {
+                    val mdText = withContext(Dispatchers.IO) { runCatching { file.readText(Charsets.UTF_8) }.getOrNull() }
+                    if (mdText != null) {
+                        markdownViewer = Triple(fileName, mdText, file)
+                        return@launch
+                    }
                 }
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 val mime = context.contentResolver.getType(uri) ?: "*/*"
@@ -2098,6 +2117,148 @@ fun ChatScreen(
             onDismiss = { showScheduleDialog = false },
             onUpdated = { scheduleResponse = it },
         )
+    }
+
+    markdownViewer?.let { (mdName, mdText, mdFile) ->
+        val winInk = p.windowInk
+        val isRu = t.code == "ru"
+        var showRaw by remember(mdName, mdText) { mutableStateOf(false) }
+        var mdCopied by remember(mdName, mdText) { mutableStateOf(false) }
+        LaunchedEffect(mdCopied) {
+            if (mdCopied) {
+                delay(1500)
+                mdCopied = false
+            }
+        }
+        Dialog(
+            onDismissRequest = { markdownViewer = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = p.windows,
+                border = BorderStroke(1.dp, p.border),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.header)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "MD",
+                            style = UtaruMonoStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = p.link,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(p.accent.copy(alpha = 0.16f))
+                                .border(1.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        )
+                        Text(
+                            text = mdName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = p.headerInk.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        UtaruActionButton(
+                            onClick = { showRaw = !showRaw },
+                            selected = showRaw,
+                            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = if (showRaw) {
+                                    if (isRu) "Оформление" else "Rendered"
+                                } else {
+                                    if (isRu) "Исходник" else "Source"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        UtaruIconBtn(
+                            onClick = {
+                                copyTextToClipboard(context, mdName, mdText)
+                                mdCopied = true
+                            },
+                            size = 30.dp,
+                        ) {
+                            Icon(
+                                if (mdCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                contentDescription = t(43),
+                                tint = if (mdCopied) p.success else p.headerInk.fg,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        UtaruIconBtn(
+                            onClick = {
+                                scope.launch {
+                                    val saved = saveFileToDownloads(context, mdFile)
+                                    Toast.makeText(context, if (saved) t(2056) else mdFile.name, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            size = 30.dp,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = t(2050),
+                                tint = p.headerInk.fg,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        UtaruIconBtn(
+                            onClick = { markdownViewer = null },
+                            size = 30.dp,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = t(27),
+                                tint = p.headerInk.fg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    UtaruDivider()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        SelectionContainer {
+                            if (showRaw) {
+                                Text(
+                                    text = mdText,
+                                    style = UtaruMonoStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                    color = winInk.fg,
+                                )
+                            } else {
+                                MarkdownContent(
+                                    markdown = mdText,
+                                    textColor = winInk.fg,
+                                    baseStyle = chatTypo.body,
+                                    baseUrl = baseUrl,
+                                    projectName = active.projectName,
+                                    onLinkClick = { d, l -> openChatLink(d, l, false) },
+                                    onImageClick = { url ->
+                                        galleryImages = listOf(GalleryItem(model = url, downloadUrl = url.takeIf { it.startsWith("https://") })) to 0
+                                    },
+                                    copiedLabel = t(43),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Edit user message dialog (with t(750) and t(751) warnings!)
