@@ -2164,6 +2164,17 @@ private fun SettingsMainTab(
             )
         }
 
+        SettingsRow(t(1681)) {
+            val options = listOf("0" to t(630)) + subagentOptions.filterNot { it.first == "0" }
+            val current = state.buildDays.toString()
+            SettingsDropdown(
+                selectedLabel = options.firstOrNull { it.first == current }?.second ?: t(630),
+                options = options,
+                selectedId = current,
+                onSelect = { it.toIntOrNull()?.let { days -> repo.updateBuildDays(days) } },
+            )
+        }
+
         val densityOptions = listOf("full" to t(370), "compact" to t(371), "minimal" to t(372))
         SettingsRow(t(369)) {
             SettingsDropdown(

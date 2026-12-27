@@ -88,6 +88,7 @@ data class AppUiState(
     val themeDark: String = "dark",
     val materialYou: Boolean = false,
     val subagentDays: Int = 2,
+    val buildDays: Int = 0,
     val soundNotificationsEnabled: Boolean = true,
     val soundWorkDone: String = "notifications/done/chime.wav",
     val soundWorkDoneVolume: Int = 70,
@@ -398,6 +399,15 @@ class UtaruRepository(
             scope.launch {
                 runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("chatThemeDark", pref)) }
             }
+        }
+    }
+
+    fun updateBuildDays(days: Int) {
+        if (days !in setOf(0, 1, 2, 3, 7, 14, 30) || !_ui.value.authenticated) return
+        val server = _ui.value.activeServer?.id ?: return
+        scope.launch {
+            runAuthed { base, tok -> api.post(base, "preferences", tok, JSONObject().put("buildDays", days)) } ?: return@launch
+            _ui.update { if (it.activeServer?.id == server) it.copy(buildDays = days) else it }
         }
     }
 
@@ -1080,6 +1090,8 @@ class UtaruRepository(
                 themeDark = serverThemeDark ?: it.themeDark,
                 botLayout = serverBotLayout ?: it.botLayout,
                 subagentDays = serverSubagentDays ?: it.subagentDays,
+                buildDays = (snap.preferences["buildDays"] as? Number)?.toInt()
+                    ?.takeIf { days -> days in setOf(0, 1, 2, 3, 7, 14, 30) } ?: 0,
                 soundWorkDone = serverSoundDone ?: it.soundWorkDone,
                 soundWorkDoneVolume = serverSoundDoneVol ?: it.soundWorkDoneVolume,
                 soundNeedsInput = serverSoundWait ?: it.soundNeedsInput,
