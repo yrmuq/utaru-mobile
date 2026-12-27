@@ -16,3 +16,6 @@
 - Preserve the exact scheduled instant and explicitly send empty attachment lists when editing a timer so removed files cannot be sent.
 - Stop the Direct connection and all reconnect attempts when Android reports its background time limit. Do not start a push fallback without the owner's channel selection.
 - Preserve bytes of untouched package files and keep local edits available on save conflicts.
+- Treat a chat-closed packet as final for that session. A transport outage can reconnect the saved session, and an unavailable startup response must preserve login, history and drafts. A gateway 401 alone cannot prove device revocation.
+- Read proxy checks from the targeted profile and use the ID returned by save when connecting. If an old server returns multiple new profiles, require a manual selection.
+- Keep the launcher and About label as Utaru dev in both supported locales for dev builds. The mobile update endpoint describes published stable releases only.

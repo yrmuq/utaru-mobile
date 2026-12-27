@@ -86,18 +86,23 @@ class UtaruApi(
         return builder.build()
     }
 
-    private fun executeRaw(request: Request, retryOn429: Boolean): Pair<String, String?> {
+    // The proxy service allows up to 140 seconds to finish an install or connection check.
+    private val proxyClient by lazy { client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
+
+    private fun executeRaw(request: Request, retryReads: Boolean): Pair<String, String?> {
+        val transport = if (request.url.encodedPath == "/api/v1/proxy") proxyClient else client
         var attempt = 0
         while (true) {
             val response = try {
-                client.newCall(request).execute()
+                transport.newCall(request).execute()
             } catch (e: IOException) {
                 throw UtaruException("UTM-004", e.message ?: "Network request failed.", cause = e)
             }
             response.use { res ->
                 val raw = res.body.string()
                 val reqId = res.header("X-Request-Id")
-                if (res.code == 429 && retryOn429 && attempt < 2) {
+                val code = if (res.code == 503 && retryReads) runCatching { JSONObject(raw).optString("code") }.getOrNull() else null
+                if (retryReads && attempt < 2 && retryRead(res.code, code)) {
                     val retrySec = res.header("Retry-After")?.toIntOrNull()?.coerceIn(1, 10) ?: (attempt + 1)
                     attempt++
                     val jitter = Random.nextLong(100L, 450L)
@@ -112,8 +117,8 @@ class UtaruApi(
         }
     }
 
-    private fun executeJson(request: Request, retryOn429: Boolean = false): JSONObject {
-        val (raw, reqId) = executeRaw(request, retryOn429)
+    private fun executeJson(request: Request, retryReads: Boolean = false): JSONObject {
+        val (raw, reqId) = executeRaw(request, retryReads)
         return try {
             if (raw.isBlank()) JSONObject() else JSONObject(raw)
         } catch (e: Exception) {
@@ -121,8 +126,8 @@ class UtaruApi(
         }
     }
 
-    private fun executeJsonArray(request: Request, retryOn429: Boolean = false): JSONArray {
-        val (raw, reqId) = executeRaw(request, retryOn429)
+    private fun executeJsonArray(request: Request, retryReads: Boolean = false): JSONArray {
+        val (raw, reqId) = executeRaw(request, retryReads)
         return try {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) JSONArray() else JSONArray(trimmed)
@@ -142,10 +147,10 @@ class UtaruApi(
     }
 
     fun get(baseUrl: String, path: String, token: String?): JSONObject =
-        executeJson(buildRequest(baseUrl, path, token), retryOn429 = true)
+        executeJson(buildRequest(baseUrl, path, token), retryReads = true)
 
     fun getArray(baseUrl: String, path: String, token: String?): JSONArray =
-        executeJsonArray(buildRequest(baseUrl, path, token), retryOn429 = true)
+        executeJsonArray(buildRequest(baseUrl, path, token), retryReads = true)
 
     fun post(baseUrl: String, path: String, token: String?, body: JSONObject = JSONObject(), idempotent: Boolean = false): JSONObject =
         executeJson(buildRequest(baseUrl, path, token, body, if (idempotent) UUID.randomUUID().toString() else null))
@@ -354,21 +359,19 @@ class UtaruApi(
         return client.newWebSocket(request, listener)
     }
 
-    fun fetchLatestMobileRelease(): Pair<String, String>? {
+    internal fun fetchLatestMobileRelease(): MobileReleaseCheck {
         val req = Request.Builder()
             .url("https://api.github.com/repos/yrmuq/utaru-mobile/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .get()
             .build()
-        return runCatching {
+        return try {
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
-                val obj = JSONObject(res.body.string())
-                val tag = obj.optString("tag_name").trim().removePrefix("v")
-                val url = obj.optString("html_url").trim()
-                if (tag.isBlank()) null else tag to url
+                mobileReleaseCheck(res.code, if (res.isSuccessful) res.body.string() else "")
             }
-        }.getOrNull()
+        } catch (_: IOException) {
+            MobileReleaseCheck.Unavailable
+        }
     }
 
     companion object {

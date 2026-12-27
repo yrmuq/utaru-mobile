@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import io.github.yrmuq.utaru.mobile.BuildConfig
+import io.github.yrmuq.utaru.mobile.data.MobileReleaseCheck
 import io.github.yrmuq.utaru.mobile.R
 import io.github.yrmuq.utaru.mobile.data.AppNotificationSettings
 import io.github.yrmuq.utaru.mobile.data.AppUiState
@@ -391,7 +392,7 @@ fun SettingsScreen(
                                 onOpenDemo = { repo.openThemeDemo(); onDismiss() },
                                 onAddServer = { onDismiss(); repo.enterAddServerMode() },
                             )
-                            "proxy" -> SettingsProxyTab(repo = repo)
+                            "proxy" -> androidx.compose.runtime.key(state.serverEpoch) { SettingsProxyTab(repo = repo) }
                             "skills" -> SettingsPackagesTab(
                                 kind = "skills",
                                 repo = repo,
@@ -422,7 +423,7 @@ fun SettingsScreen(
                                 repo = repo,
                                 onOpenRecovery = { onDismiss(); onOpenRecovery() },
                             )
-                            "updates" -> SettingsUpdatesTab(state = state, repo = repo)
+                            "updates" -> androidx.compose.runtime.key(state.serverEpoch) { SettingsUpdatesTab(state = state, repo = repo) }
                             "about" -> SettingsAboutTab(
                                 repo = repo,
                                 onUnlockDev = {
@@ -1247,7 +1248,7 @@ private fun SettingsAboutTab(
     ) {
         Image(
             painter = painterResource(R.drawable.ic_utaru_logo),
-            contentDescription = "Utaru",
+            contentDescription = context.getString(R.string.app_name),
             modifier = Modifier
                 .size(84.dp)
                 .clip(RoundedCornerShape(18.dp))
@@ -1263,7 +1264,7 @@ private fun SettingsAboutTab(
                 },
         )
         Text(
-            text = "Utaru",
+            text = context.getString(R.string.app_name),
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             color = winInk.fg,
         )
@@ -1356,8 +1357,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
 
     var checking by remember { mutableStateOf(false) }
     var serverCheckFailed by remember { mutableStateOf(false) }
-    var mobileChecked by remember { mutableStateOf(false) }
-    var mobileLatest by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var mobileLatest by remember { mutableStateOf<MobileReleaseCheck?>(null) }
 
     fun checkAll() {
         if (checking) return
@@ -1366,7 +1366,6 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
             try {
                 serverCheckFailed = repo.refreshState() == null
                 mobileLatest = withContext(Dispatchers.IO) { repo.api.fetchLatestMobileRelease() }
-                mobileChecked = true
             } finally {
                 checking = false
             }
@@ -1572,7 +1571,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
         ) {
             UtaruStatusDot(color = p.link, size = 8.dp)
             Text(
-                text = "Utaru Mobile",
+                text = context.getString(R.string.app_name),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = winInk.fg,
             )
@@ -1583,38 +1582,40 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
                 color = winInk.muted,
             )
         }
-        val latest = mobileLatest
-        when {
-            !mobileChecked -> {
+        when (val latest = mobileLatest) {
+            null -> {
                 Text(
                     text = if (isRu) "Проверка…" else "Checking…",
                     style = MaterialTheme.typography.labelSmall,
                     color = winInk.muted,
                 )
             }
-            latest == null -> {
+            MobileReleaseCheck.Unavailable -> Text(t(2449), style = MaterialTheme.typography.labelSmall, color = p.warning)
+            MobileReleaseCheck.NonePublished -> {
                 Text(
                     text = if (isRu) "Опубликованных релизов пока нет" else "No published releases yet",
                     style = MaterialTheme.typography.labelSmall,
                     color = winInk.muted,
                 )
             }
-            isNewerSemver(currentMobileVer, latest.first) -> {
+            is MobileReleaseCheck.Published -> if (BuildConfig.BUILD_TYPE == "dev") {
+                Text(t(2450, "version" to latest.version), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+            } else if (isNewerSemver(currentMobileVer, latest.version)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (isRu) "Доступна версия ${latest.first}" else "Version ${latest.first} available",
+                        text = if (isRu) "Доступна версия ${latest.version}" else "Version ${latest.version} available",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.success,
                     )
-                    if (latest.second.startsWith("https://")) {
+                    if (latest.url.startsWith("https://")) {
                         UtaruActionButton(
                             accent = true,
                             onClick = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, latest.second.toUri())) }
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, latest.url.toUri())) }
                             },
                             padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
@@ -1622,10 +1623,9 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
                         }
                     }
                 }
-            }
-            else -> {
+            } else {
                 Text(
-                    text = if (isRu) "Установлена последняя версия (${latest.first})" else "Up to date (${latest.first})",
+                    text = if (isRu) "Установлена последняя версия (${latest.version})" else "Up to date (${latest.version})",
                     style = MaterialTheme.typography.labelSmall,
                     color = winInk.muted,
                 )

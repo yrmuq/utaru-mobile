@@ -61,7 +61,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.yrmuq.utaru.mobile.data.I18n
+import io.github.yrmuq.utaru.mobile.data.serverErrorLabel
+import io.github.yrmuq.utaru.mobile.data.proxyProblemLabel
+import io.github.yrmuq.utaru.mobile.data.proxyTestLatency
+import io.github.yrmuq.utaru.mobile.data.savedProxyProfileId
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.optStringOrNull
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
@@ -170,33 +177,56 @@ fun SettingsProxyTab(repo: UtaruRepository) {
 
     var confirmRemove by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (action, id, name)
 
-    fun reload() {
-        scope.launch {
-            status = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "status")) } ?: status
+    var refreshError by remember { mutableStateOf<String?>(null) }
+    var readVersion by remember { mutableIntStateOf(0) }
+    var lastTest by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshProxy() {
+        val version = ++readVersion
+        var error: String? = null
+        val result = repo.runAuthed(onError = { error = it }) { base, token ->
+            repo.api.post(base, "proxy", token, JSONObject().put("action", "status"))
         }
+        if (version != readVersion) return
+        refreshError = if (result == null) error ?: t(13) else null
+        if (result != null) status = result
     }
 
-    fun performAction(action: String, fields: JSONObject = JSONObject()) {
+    fun reload() {
+        scope.launch { refreshProxy() }
+    }
+
+    fun performAction(action: String, fields: JSONObject = JSONObject(), testName: String? = null) {
+        if (busyAction != null && action != "disconnect") return
         scope.launch {
             busyAction = action
+            lastTest = null
             try {
                 fields.put("action", action)
-                val res = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, fields) }
-                if (res != null) {
-                    if (res.has("profiles")) status = res
-                }
-                reload()
+                val response = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, fields) }
+                if (busyAction != action) return@launch
+                if (response?.has("profiles") == true) {
+                    readVersion++
+                    status = response
+                    refreshError = null
+                    if (testName != null) {
+                        val ms = response.proxyTestLatency(fields.optString("id"))
+                        lastTest = "$testName · " + (ms?.let { t(1045, "ms" to it) } ?: t(354))
+                    }
+                } else refreshProxy()
             } finally {
-                busyAction = null
+                if (busyAction == action) busyAction = null
             }
         }
     }
 
-    LaunchedEffect(Unit) {
-        reload()
-        while (true) {
-            delay(3_000)
-            status = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "status")) } ?: status
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                refreshProxy()
+                delay(3_000)
+            }
         }
     }
 
@@ -221,14 +251,14 @@ fun SettingsProxyTab(repo: UtaruRepository) {
     val version = status?.optStringOrNull("version")?.takeIf { it.isNotBlank() }.orEmpty()
     val latest = status?.optStringOrNull("latest")?.takeIf { it.isNotBlank() }.orEmpty()
     val previous = status?.optStringOrNull("previous")?.takeIf { it.isNotBlank() }.orEmpty()
-    val serverBusy = busyAction != null || status?.optBoolean("busy") == true
+    val serverBusy = refreshError != null || busyAction != null || status?.optBoolean("busy") == true
     val settingsObj = status?.optJSONObject("settings") ?: JSONObject()
 
     fun profileInfoLine(prof: JSONObject): String {
         val checked = prof.optLong("checked", 0L)
         if (checked <= 0L) return ""
         val firstPart = if (prof.optBoolean("failed")) {
-            t(1009)
+            t(proxyProblemLabel(prof.optStringOrNull("problemKind")) ?: 1009)
         } else {
             listOfNotNull(
                 prof.optString("ip").takeIf { it.isNotBlank() },
@@ -253,6 +283,13 @@ fun SettingsProxyTab(repo: UtaruRepository) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        refreshError?.let { error ->
+            Text(if (status == null) error else t(2451) + "\n" + error, color = p.error)
+        }
+        if (status == null) {
+            if (refreshError == null) Text(t(2453), color = winInk.muted)
+            return@Column
+        }
         if (status?.optBoolean("unavailable") == true) {
             SettingsFieldset("Xray") {
                 Text(t(1001), style = MaterialTheme.typography.bodySmall, color = p.warning)
@@ -298,12 +335,15 @@ fun SettingsProxyTab(repo: UtaruRepository) {
             }
 
             if (problem.isNotBlank()) {
-                Text(problem, style = MaterialTheme.typography.bodySmall, color = p.error)
+                val hint = if (problem == "UTR-636") proxyProblemLabel(status?.optStringOrNull("problemKind")) else null
+                val label = hint ?: serverErrorLabel(problem)
+                Text(label?.let { "$problem · " + t(it) } ?: problem, style = MaterialTheme.typography.bodySmall, color = p.error)
             }
             if (phase == "failed") {
                 Text(t(if (settingsObj.optBoolean("block")) 1049 else 1050), style = MaterialTheme.typography.labelSmall, color = p.warning)
             }
-            if (serverBusy) {
+            lastTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = winInk.fg) }
+            if (serverBusy && refreshError == null) {
                 Text(t(if (busyAction == "install") 1051 else 1052), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
             }
 
@@ -383,7 +423,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                     val name = prof.optString("name", id)
                     val isActive = id == activeId
                     val isDesired = id == desiredId
-                    val hasSub = prof.optString("sub").isNotBlank()
+                    val hasSub = !prof.optStringOrNull("sub").isNullOrBlank()
                     val dotCol = when {
                         isActive -> phaseDotColor
                         prof.optBoolean("failed") -> p.error
@@ -417,15 +457,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                             UtaruIconBtn(
                                 enabled = !serverBusy,
                                 onClick = {
-                                    scope.launch {
-                                        val res = repo.runAuthed { b, tok -> repo.api.post(b, "proxy", tok, JSONObject().put("action", "test").put("id", id)) }
-                                        if (res != null) {
-                                            val ms = res.optInt("latency", -1)
-                                            val ok = res.optBoolean("ok", ms >= 0)
-                                            repo.setNotice(if (ok && ms >= 0) "$name · ${t(1045, "ms" to ms)}" else if (ok) "$name · ${t(353)}" else res.optString("error", t(354)))
-                                        }
-                                        reload()
-                                    }
+                                    performAction("test", JSONObject().put("id", id), name)
                                 },
                                 size = 36.dp,
                             ) { Icon(Icons.Rounded.Refresh, t(1047), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
@@ -559,7 +591,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                     val sid = sub.optString("id")
                     val sname = sub.optString("name", sid)
                     val nextTs = sub.optLong("next", 0L)
-                    val isFailed = sub.optBoolean("failed") || sub.optString("failed").let { it.isNotBlank() && it != "false" }
+                    val isFailed = sub.optStringOrNull("failed")?.let { it.isNotBlank() && it != "false" } == true
                     UtaruPanelCard(
                         backgroundColor = p.windows,
                         cornerRadius = 10.dp,
@@ -615,7 +647,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                                 entry.optLong("at", 0L).takeIf { it > 0L }?.let(::formatEpochSeconds),
                                 t(proxyLogEventId(entry.optString("kind"))),
                                 entry.optString("name").takeIf { it.isNotBlank() },
-                                entry.optString("code").takeIf { it.isNotBlank() },
+                                entry.optStringOrNull("code")?.takeIf { it.isNotBlank() },
                             ).joinToString(" · ")
                             Text(line, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
                         }
@@ -712,15 +744,17 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                 }
             }
             val payload = JSONObject().put("profile", profile)
-            editingProfileId?.let { payload.put("id", it) }
+            val previousIds = profiles.mapNotNull { it.optStringOrNull("id") }.toSet()
+            val originalId = editingProfileId
+            originalId?.let { payload.put("id", it) }
             form.submit("proxy", payload.put("action", "save")) { res ->
                 showProfileDialog = false
                 reload()
                 if (andConnect) {
-                    val savedId = editingProfileId ?: res.optJSONArray("profiles").toObjectList().lastOrNull()?.optString("id")
+                    val savedId = res.savedProxyProfileId(originalId, previousIds)
                     if (!savedId.isNullOrBlank()) {
                         performAction("connect", JSONObject().put("id", savedId))
-                    }
+                    } else repo.setError(t(2452))
                 }
             }
         }

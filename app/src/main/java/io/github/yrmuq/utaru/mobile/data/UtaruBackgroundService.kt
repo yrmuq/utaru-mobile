@@ -16,7 +16,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -83,7 +82,7 @@ class UtaruBackgroundService : Service() {
         previous?.close(1000, "Restart")
         socket = client.newWebSocket(
             req,
-            object : WebSocketListener() {
+            object : UtaruSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (socket === webSocket) backoffMs = 4_000L
                 }

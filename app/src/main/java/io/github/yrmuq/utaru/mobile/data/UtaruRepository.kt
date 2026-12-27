@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -185,7 +184,9 @@ class UtaruRepository(
     @Volatile private var initialRefreshDone: Boolean = false
     @Volatile private var appPausedAtMs: Long = 0L
     @Volatile private var chatReconnectSessionId: String? = null
-    @Volatile private var chatClosedByServer: Boolean = false
+    @Volatile private var stoppingChatId: String? = null
+    private val activeReattach = Mutex()
+    private val splitReattach = Mutex()
     private var splitReconnectJob: Job? = null
     private var openChatJob: Job? = null
     private var openSplitJob: Job? = null
@@ -300,11 +301,11 @@ class UtaruRepository(
                     }
                 }
             }
-            if (authed && appInForeground) {
+            if (authed && appInForeground && !initialRefreshDone) {
                 connectEvents()
                 initialRefreshDone = true
                 refreshAll()
-            } else if (!authed && appInForeground) {
+            } else if (!authed && appInForeground && !initialRefreshDone) {
                 initialRefreshDone = true
                 checkAuthStatus(server.baseUrl)
             }
@@ -924,8 +925,9 @@ class UtaruRepository(
     }
 
     @Synchronized
-    private fun wipeServerCredentials(serverId: String) {
+    private fun wipeServerCredentials(serverId: String, expectedToken: String? = null) {
         if (_ui.value.activeServer?.id != serverId) return
+        if (expectedToken != null && store.loadToken(serverId) != expectedToken) return
         store.clearToken(serverId)
         store.updateCursor(serverId, "")
         clearLocalData(serverId)
@@ -1691,7 +1693,7 @@ class UtaruRepository(
                 true
             } catch (e: Exception) {
                 missing = e is UtaruException && e.code == "UTR-034"
-                ambiguous = e !is UtaruException || e.code == "UTR-678" || (e.status !in 400..499 && e.code != "UTM-009")
+                ambiguous = isAmbiguousSend(e)
                 if (!ambiguous) attempts.finish(scopeKey, id)
                 throw e
             }
@@ -1701,11 +1703,11 @@ class UtaruRepository(
             // prompt. Reconcile the history and queue without another POST.
             val same = if (split) _ui.value.split.scope?.editorKey else _ui.value.activeChat?.editorKey
             if (same == active.editorKey) {
-                val snapshot = if (!missing) runAuthed { base, tok -> api.chatSnapshot(base, tok, sid) } else null
+                val snapshot = if (!missing) recoverySnapshot(sid) { missing = true } else null
                 if (split && _ui.value.split.scope?.sessionId == sid) {
                     if (snapshot != null) applySplitPacket(snapshot) else if (missing && active.chatId != null) reattachSplitChat(active)
                 } else if (!split && _ui.value.activeChat?.sessionId == sid) {
-                    if (snapshot != null) applyChatPacket(snapshot) else if (active.chatId != null) reattachActiveChat(active)
+                    if (snapshot != null) applyChatPacket(snapshot) else if (missing && active.chatId != null) reattachActiveChat(active)
                 }
                 if (ambiguous) setError(i18n(2300))
             }
@@ -1802,8 +1804,13 @@ class UtaruRepository(
             return
         }
         val sessionId = active.sessionId ?: return
-        runAuthed { base, tok -> api.stopSession(base, tok, sessionId) }
-        closeChat()
+        stoppingChatId = sessionId
+        try {
+            runAuthed { base, tok -> api.stopSession(base, tok, sessionId) } ?: return
+            if (_ui.value.activeChat?.editorKey == active.editorKey) closeChat()
+        } finally {
+            if (stoppingChatId == sessionId) stoppingChatId = null
+        }
         refreshState()
     }
 
@@ -1818,10 +1825,17 @@ class UtaruRepository(
         val toStop = (listOfNotNull(activeSid) + matchingSessions).distinct()
         if (activeSid != null) closeChatSocketQuietly("Restarting chat")
         for (sid in toStop) {
-            runAuthed { base, tok -> api.stopSession(base, tok, sid) }
+            if (_ui.value.serverEpoch != st.serverEpoch) return
+            val stopped = runAuthed { base, tok -> api.stopSession(base, tok, sid) }
+            if (stopped == null) {
+                if (activeSid != null && _ui.value.activeChat?.editorKey == st.activeChat.editorKey) forceReconnectChat(activeSid)
+                return
+            }
         }
         refreshState()
-        openChat(profileId, projectName, chatId)
+        if (_ui.value.serverEpoch == st.serverEpoch && _ui.value.activeChat?.editorKey == st.activeChat?.editorKey) {
+            openChat(profileId, projectName, chatId)
+        }
     }
 
     suspend fun downloadFileToCache(url: String, fileName: String): File? = withContext(Dispatchers.IO) {
@@ -1842,6 +1856,15 @@ class UtaruRepository(
         }
     }
 
+    // A reverse proxy can return its own 401. Only a confirmed revocation should remove local data.
+    private fun verifySocketAuth(serverId: String, token: String) {
+        scope.launch {
+            if (_ui.value.activeServer?.id == serverId && store.loadToken(serverId) == token) {
+                runAuthed { base, tok -> api.info(base, tok) }
+            }
+        }
+    }
+
     @Synchronized
     private fun connectEvents() {
         if (!appInForeground) return
@@ -1854,7 +1877,7 @@ class UtaruRepository(
         eventsSocket = api.openEventsSocket(
             server.baseUrl,
             token,
-            object : WebSocketListener() {
+            object : UtaruSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (eventsSocket !== webSocket) return
                     appEventsActive = true
@@ -1874,7 +1897,7 @@ class UtaruRepository(
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
                     if (code == 4001) {
-                        scope.launch { wipeServerCredentials(server.id) }
+                        scope.launch { wipeServerCredentials(server.id, token) }
                     } else {
                         scheduleEventsReconnect()
                     }
@@ -1886,11 +1909,8 @@ class UtaruRepository(
                     eventsSocket = null
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
-                    if (response?.code == 401) {
-                        scope.launch { wipeServerCredentials(server.id) }
-                    } else {
-                        scheduleEventsReconnect()
-                    }
+                    if (response?.code == 401) verifySocketAuth(server.id, token)
+                    scheduleEventsReconnect(socketRetryMs(response?.header("Retry-After"), 4_000L))
                 }
             },
         )
@@ -1927,6 +1947,7 @@ class UtaruRepository(
         when (o.optString("type")) {
             "ready" -> {
                 val saved = _ui.value.activeServer?.lastCursor.orEmpty()
+                val afterStartup = _ui.value.error?.startsWith("UTR-690") == true
                 if (saved.isEmpty()) {
                     if (!applyDomainChanges(listOf("state", "drafts"))) return false
                 } else {
@@ -1938,6 +1959,10 @@ class UtaruRepository(
                         val split = _ui.value.split.scope
                         if (split != null && !reattachSplitChat(split)) return false
                     } else if (!applyDomainChanges(delta.domains + "drafts")) return false
+                }
+                if (afterStartup && eventsSocket === socket) {
+                    _ui.update { if (it.error?.startsWith("UTR-690") == true) it.copy(error = null) else it }
+                    refreshAll()
                 }
             }
             "changed" -> {
@@ -2001,11 +2026,11 @@ class UtaruRepository(
         return ok
     }
 
-    private fun scheduleEventsReconnect() {
+    private fun scheduleEventsReconnect(delayMs: Long = 4_000L) {
         if (!appInForeground) return
         eventsReconnectJob?.cancel()
         eventsReconnectJob = scope.launch {
-            delay(4_000)
+            delay(delayMs)
             if (appInForeground && _ui.value.authenticated) connectEvents()
         }
     }
@@ -2080,39 +2105,57 @@ class UtaruRepository(
         }
     }
 
+    // A missing session is expected after a restart. A timeout does not mean the session was lost.
+    private suspend fun recoverySnapshot(sessionId: String, onMissing: () -> Unit): ChatPacket? =
+        runAuthed { base, token ->
+            try {
+                api.chatSnapshot(base, token, sessionId)
+            } catch (e: UtaruException) {
+                if (e.code != "UTR-034") throw e
+                onMissing()
+                null
+            }
+        }
+
     private suspend fun syncChatOrSnapshot(sessionId: String) {
         val active = _ui.value.activeChat?.takeIf { !it.isDemo && it.sessionId == sessionId } ?: return
-        val snap = runAuthed { base, tok -> api.chatSnapshot(base, tok, sessionId) }
-        if (snap != null && _ui.value.activeChat?.sessionId == sessionId) {
-            applyChatPacket(snap)
-            return
-        }
-        // Session may have been closed or rotated on the server — seamlessly re-attach
-        if (_ui.value.activeChat?.sessionId == sessionId) {
-            reattachActiveChat(active)
-        }
+        var missing = false
+        val snap = recoverySnapshot(sessionId) { missing = true }
+        if (!active.matches(_ui.value.activeChat)) return
+        if (snap != null) applyChatPacket(snap)
+        else if (missing) reattachActiveChat(active)
     }
 
-    private suspend fun reattachSplitChat(split: ActiveChatScope): Boolean {
+    private suspend fun reattachSplitChat(split: ActiveChatScope): Boolean = splitReattach.withLock {
+        if (split.sessionId == null || !split.matches(_ui.value.split.scope)) return@withLock true
         val session = runAuthed { base, tok ->
             api.startSession(base, tok, split.profileId, split.projectName, split.chatId)
-        } ?: return false
-        val updated = split.copy(chatId = session.chat ?: split.chatId, sessionId = session.id)
-        _ui.update { if (it.split.scope == split) it.copy(split = it.split.copy(scope = updated, info = session)) else it }
+        } ?: return@withLock false
+        _ui.update { state ->
+            val current = state.split.scope
+            if (current == null || !split.matches(current)) state else {
+                val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
+                state.copy(split = state.split.copy(scope = updated, info = session))
+            }
+        }
         connectSplitSocket(session.id)
-        return true
+        true
     }
 
-    private suspend fun reattachActiveChat(active: ActiveChatScope, fromReconnect: Boolean = false): Boolean {
+    private suspend fun reattachActiveChat(active: ActiveChatScope, fromReconnect: Boolean = false): Boolean = activeReattach.withLock {
+        if (active.sessionId == null || !active.matches(_ui.value.activeChat)) return@withLock true
         val session = runAuthed { base, tok ->
             api.startSession(base, tok, active.profileId, active.projectName, active.chatId)
-        } ?: return false
-        val current = _ui.value.activeChat ?: return false
-        if (current.editorKey != active.editorKey || current.sessionId != active.sessionId) return true
-        val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
-        _ui.update { it.copy(activeChat = updated, chatInfo = session) }
+        } ?: return@withLock false
+        _ui.update { state ->
+            val current = state.activeChat
+            if (current == null || !active.matches(current)) state else {
+                val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
+                state.copy(activeChat = updated, chatInfo = session)
+            }
+        }
         connectChatSocket(session.id, fromReconnect = fromReconnect)
-        return true
+        true
     }
 
     private fun forceReconnectChat(sessionId: String) {
@@ -2125,10 +2168,11 @@ class UtaruRepository(
         _ui.update { it.copy(chatConnection = "reconnecting") }
         var needsRetry = false
         val job = scope.launch {
-            val snap = runAuthed { base, tok -> api.chatSnapshot(base, tok, sessionId) }
-            if (_ui.value.activeChat?.sessionId != sessionId) return@launch
-            if (snap != null) {
-                applyChatPacket(snap)
+            var missing = false
+            val snap = recoverySnapshot(sessionId) { missing = true }
+            if (!active.matches(_ui.value.activeChat)) return@launch
+            if (!missing) {
+                if (snap != null) applyChatPacket(snap)
                 connectChatSocket(sessionId, fromReconnect = true)
             } else {
                 val ok = reattachActiveChat(active, fromReconnect = true)
@@ -2156,11 +2200,10 @@ class UtaruRepository(
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
         val gen = ++chatSocketGen
-        chatClosedByServer = false
         val now = System.currentTimeMillis()
         chatLastMessageAtMs = now
         chatLastPacketAtMs = now
-        val listener = object : WebSocketListener() {
+        val listener = object : UtaruSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (chatSocketGen != gen) return
                 val openedAt = System.currentTimeMillis()
@@ -2184,10 +2227,10 @@ class UtaruRepository(
                         runCatching { applyChatPacket(JsonParsers.parseChatPacket(o)) }
                     }
                     "web-chat-closed" -> {
-                        chatClosedByServer = true
                         clearChatWatchdogs()
                         val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
-                        _ui.update { it.copy(chatConnection = "closed", error = err ?: it.error) }
+                        val reason = if (stoppingChatId == sessionId) null else err ?: i18n(2454)
+                        _ui.update { it.endChat(sessionId, splitPane = false, reason = reason) }
                         scope.launch { refreshState() }
                     }
                 }
@@ -2198,10 +2241,10 @@ class UtaruRepository(
                 chatSocket = null
                 clearChatWatchdogs()
                 if (code == 4001) {
-                    scope.launch { wipeServerCredentials(server.id) }
+                    scope.launch { wipeServerCredentials(server.id, token) }
                 } else if (_ui.value.activeChat?.sessionId == sessionId) {
                     _ui.update { it.copy(chatConnection = "reconnecting") }
-                    scheduleChatReconnect(sessionId, missingSession = code == 1008 || chatClosedByServer)
+                    scheduleChatReconnect(sessionId)
                 }
             }
 
@@ -2209,11 +2252,11 @@ class UtaruRepository(
                 if (chatSocketGen != gen) return
                 chatSocket = null
                 clearChatWatchdogs()
-                if (response?.code == 401) {
-                    scope.launch { wipeServerCredentials(server.id) }
-                } else if (_ui.value.activeChat?.sessionId == sessionId) {
+                if (response?.code == 401) verifySocketAuth(server.id, token)
+                if (_ui.value.activeChat?.sessionId == sessionId) {
                     _ui.update { it.copy(chatConnection = "reconnecting") }
-                    scheduleChatReconnect(sessionId, missingSession = response?.code == 404)
+                    scheduleChatReconnect(sessionId, missingSession = response?.code == 404,
+                        initialDelay = socketRetryMs(response?.header("Retry-After"), 1_400L))
                 }
             }
         }
@@ -2231,7 +2274,7 @@ class UtaruRepository(
             server.baseUrl,
             token,
             sessionId,
-            object : WebSocketListener() {
+            object : UtaruSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (splitSocket !== webSocket) return
                     _ui.update { it.copy(split = it.split.copy(connection = "open")) }
@@ -2243,23 +2286,47 @@ class UtaruRepository(
                     val o = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (o.optString("type")) {
                         "web-chat" -> runCatching { applySplitPacket(JsonParsers.parseChatPacket(o)) }
-                        "web-chat-closed" -> _ui.update { it.copy(split = it.split.copy(connection = "closed")) }
+                        "web-chat-closed" -> {
+                            val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                            _ui.update { it.endChat(sessionId, splitPane = true, reason = err ?: i18n(2454)) }
+                        }
                     }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (splitSocket !== webSocket) return
+                    splitSocket = null
+                    if (code == 4001) scope.launch { wipeServerCredentials(server.id, token) }
+                    else scheduleSplitReconnect(sessionId, false)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (splitSocket !== webSocket) return
                     splitSocket = null
-                    if (appInForeground && _ui.value.split.scope?.sessionId == sessionId) {
-                        _ui.update { it.copy(split = it.split.copy(connection = "reconnecting")) }
-                        splitReconnectJob = scope.launch {
-                            delay(3_000)
-                            if (appInForeground && _ui.value.split.scope?.sessionId == sessionId) connectSplitSocket(sessionId)
-                        }
-                    }
+                    if (response?.code == 401) verifySocketAuth(server.id, token)
+                    scheduleSplitReconnect(sessionId, response?.code == 404, socketRetryMs(response?.header("Retry-After"), 3_000L))
                 }
             },
         )
+    }
+
+    private fun scheduleSplitReconnect(sessionId: String, missing: Boolean, delayMs: Long = 3_000L) {
+        val split = _ui.value.split.scope?.takeIf { it.sessionId == sessionId } ?: return
+        if (!appInForeground) return
+        _ui.update { if (!split.matches(it.split.scope)) it else it.copy(split = it.split.copy(connection = "reconnecting")) }
+        splitReconnectJob?.cancel()
+        splitReconnectJob = scope.launch {
+            while (appInForeground && _ui.value.authenticated) {
+                delay(delayMs)
+                if (!appInForeground || !split.matches(_ui.value.split.scope)) break
+                if (missing) {
+                    if (reattachSplitChat(split)) break
+                } else {
+                    connectSplitSocket(sessionId)
+                    break
+                }
+            }
+        }
     }
 
     private fun applyChatPacket(packet: ChatPacket) {
@@ -2372,7 +2439,7 @@ class UtaruRepository(
         }
     }
 
-    private fun scheduleChatReconnect(sessionId: String, missingSession: Boolean = false) {
+    private fun scheduleChatReconnect(sessionId: String, missingSession: Boolean = false, initialDelay: Long = 1_400L) {
         if (!appInForeground) return
         chatReconnectJob?.cancel()
         chatReconnectSessionId = sessionId
@@ -2380,7 +2447,7 @@ class UtaruRepository(
             var attempt = 0
             while (appInForeground && _ui.value.authenticated) {
                 val backoffMs = when (attempt++) {
-                    0 -> 1_400L
+                    0 -> initialDelay
                     1 -> 2_500L
                     else -> 5_000L
                 }
@@ -2430,7 +2497,7 @@ class UtaruRepository(
                 "UTR-685" -> i18n(2301)
                 "UTR-686" -> i18n(2302)
                 "UTR-688" -> i18n(2303)
-                else -> e.message
+                else -> serverErrorLabel(e.code)?.let { i18n(it) } ?: e.message
             }
             "${e.code} · $message$req"
         }
