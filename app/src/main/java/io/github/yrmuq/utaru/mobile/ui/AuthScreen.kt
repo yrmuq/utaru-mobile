@@ -168,8 +168,8 @@ fun AuthScreen(
                                 Text(srv.label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = if (active) p.selectedInk.fg else p.buttonsInk.fg)
                                 Text(srv.baseUrl, style = MaterialTheme.typography.labelSmall, color = if (active) p.selectedInk.muted else p.buttonsInk.muted)
                             }
-                            UtaruIconBtn(onClick = { repo.removeServer(srv.id) }, size = 26.dp) {
-                                Icon(Icons.Rounded.Delete, contentDescription = t(29), tint = p.error, modifier = Modifier.size(15.dp))
+                            UtaruIconBtn(danger = true, onClick = { repo.removeServer(srv.id) }, size = 26.dp) {
+                                Icon(Icons.Rounded.Delete, contentDescription = t(29), modifier = Modifier.size(15.dp))
                             }
                         }
                     }

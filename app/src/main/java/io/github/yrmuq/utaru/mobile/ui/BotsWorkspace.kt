@@ -198,8 +198,8 @@ fun BotChatWorkspace(
                 UtaruIconBtn(onClick = { reloadBot() }) {
                     Icon(Icons.Rounded.Refresh, t(1247), tint = p.headerInk.fg, modifier = Modifier.size(16.dp))
                 }
-                UtaruIconBtn(onClick = { showDeleteConfirm = true }) {
-                    Icon(Icons.Rounded.Delete, t(810), tint = p.error, modifier = Modifier.size(16.dp))
+                UtaruIconBtn(danger = true, onClick = { showDeleteConfirm = true }) {
+                    Icon(Icons.Rounded.Delete, t(810), modifier = Modifier.size(16.dp))
                 }
                 UtaruIconBtn(onClick = onClose) {
                     Icon(Icons.Rounded.Close, t(918), tint = p.headerInk.fg, modifier = Modifier.size(16.dp))
@@ -289,6 +289,7 @@ fun BotChatWorkspace(
                         }
                     }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(895), style = MaterialTheme.typography.labelSmall) }
                     UtaruActionButton(
+                        danger = true,
                         onClick = { confirmClearTaskId = tid },
                         padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
                     ) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
@@ -1172,7 +1173,7 @@ private fun BotTaskEditorDialog(
                             Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(13.dp))
                             Text(t(853), style = MaterialTheme.typography.labelSmall)
                         }
-                        UtaruActionButton(onClick = {
+                        UtaruActionButton(danger = true, onClick = {
                             scope.launch {
                                 val r = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "rotate").put("id", botId).put("taskId", taskId)) }
                                 r?.optString("token")?.takeIf { it.isNotBlank() }?.let { webhookToken = it }

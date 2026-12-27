@@ -1,5 +1,6 @@
 ## Required Behavior
 
+- Keep danger buttons red (#CC1919) with white text across themes so Material You cannot recolor them to match ordinary actions.
 - Connect exclusively over HTTPS and WSS to the versioned Utaru owner API (`/api/v1/*`, `/ws/v1/*`). Never fall back to cleartext HTTP or WS, never send owner tokens in URLs or WebSocket subprotocols, and never attach owner tokens to external URLs.
 - Keep the entire client native in Kotlin and Jetpack Compose with zero WebView, browser engine, terminal mode, or HTML/JavaScript execution.
 - Store native device bearer tokens (`utn_`) encrypted with Android Keystore AES-GCM keys, scoped by server origin and device ID. Support automatic sliding expiry and explicit `POST /api/v1/auth/refresh` rotation.

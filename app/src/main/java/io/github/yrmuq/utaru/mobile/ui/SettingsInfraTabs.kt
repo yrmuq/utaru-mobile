@@ -480,10 +480,11 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                             ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
 
                             UtaruIconBtn(
+                                danger = true,
                                 enabled = !serverBusy && !isActive && !isDesired && !hasSub,
                                 onClick = { confirmRemove = Triple("remove", id, name) },
                                 size = 36.dp,
-                            ) { Icon(Icons.Rounded.Delete, t(1069), tint = p.error, modifier = Modifier.size(18.dp)) }
+                            ) { Icon(Icons.Rounded.Delete, t(1069), modifier = Modifier.size(18.dp)) }
                         }
 
                         if (isDesired) {
@@ -583,10 +584,11 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                                 size = 36.dp,
                             ) { Icon(Icons.Rounded.Refresh, t(1061), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
                             UtaruIconBtn(
+                                danger = true,
                                 enabled = !serverBusy,
                                 onClick = { confirmRemove = Triple("unsubscribe", sid, sname) },
                                 size = 36.dp,
-                            ) { Icon(Icons.Rounded.Delete, t(1069), tint = p.error, modifier = Modifier.size(18.dp)) }
+                            ) { Icon(Icons.Rounded.Delete, t(1069), modifier = Modifier.size(18.dp)) }
                         }
                     }
                 }
@@ -1530,9 +1532,10 @@ fun SettingsPackagesTab(
                             ) { Text(t(1350), style = MaterialTheme.typography.labelMedium) }
                             if (!readOnly) {
                                 UtaruIconBtn(
+                                    danger = true,
                                     onClick = { confirmDeletePkg = id to name },
                                     size = 38.dp,
-                                ) { Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(18.dp)) }
+                                ) { Icon(Icons.Rounded.Delete, t(1351), modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -1576,9 +1579,10 @@ fun SettingsPackagesTab(
                             ) { Text(t(1350), style = MaterialTheme.typography.labelMedium) }
                             if (!readOnly) {
                                 UtaruIconBtn(
+                                    danger = true,
                                     onClick = { confirmDeletePkg = id to label },
                                     size = 38.dp,
-                                ) { Icon(Icons.Rounded.Delete, t(1351), tint = p.error, modifier = Modifier.size(18.dp)) }
+                                ) { Icon(Icons.Rounded.Delete, t(1351), modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -1710,6 +1714,7 @@ fun SettingsPackagesTab(
                 }
                 UtaruActionButton(
                     enabled = selectedToInstall.isNotEmpty(),
+                    danger = selectedToInstall.any { bundleNames[it.key].orEmpty().trim() in existingIds },
                     accent = true,
                     onClick = {
                         val toSave = selectedToInstall.map { b -> (bundleNames[b.key]?.trim() ?: b.suggestedName) to b.files }
@@ -1808,9 +1813,10 @@ fun SettingsPackagesTab(
                                     size = 38.dp,
                                 ) { Icon(Icons.Rounded.RestoreFromTrash, t(1353), tint = winInk.fg, modifier = Modifier.size(18.dp)) }
                                 UtaruIconBtn(
+                                    danger = true,
                                     onClick = { confirmPurgeTrash = ticket to name },
                                     size = 38.dp,
-                                ) { Icon(Icons.Rounded.Delete, t(1354), tint = p.error, modifier = Modifier.size(18.dp)) }
+                                ) { Icon(Icons.Rounded.Delete, t(1354), modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -2152,9 +2158,10 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                 when {
                     ghConnected -> {
                         UtaruIconBtn(
+                            danger = true,
                             onClick = { confirmVaultDelete = Triple("github", "GitHub", t(603)) },
                             size = 38.dp,
-                        ) { Icon(Icons.Rounded.Close, t(223), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        ) { Icon(Icons.Rounded.Close, t(223), modifier = Modifier.size(18.dp)) }
                     }
                     ghPending -> {
                         UtaruActionButton(
@@ -2294,9 +2301,10 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                             size = 36.dp,
                         ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
                         UtaruIconBtn(
+                            danger = true,
                             onClick = { confirmVaultDelete = Triple("mcp", name, t(602)) },
                             size = 36.dp,
-                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        ) { Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(18.dp)) }
                     }
                 }
             }
@@ -2369,9 +2377,10 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                             size = 36.dp,
                         ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
                         UtaruIconBtn(
+                            danger = true,
                             onClick = { confirmVaultDelete = Triple("ssh", name, t(602)) },
                             size = 36.dp,
-                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        ) { Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(18.dp)) }
                     }
                 }
             }
@@ -2408,9 +2417,10 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                             size = 36.dp,
                         ) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(18.dp)) }
                         UtaruIconBtn(
+                            danger = true,
                             onClick = { confirmVaultDelete = Triple("secret", name, t(602)) },
                             size = 36.dp,
-                        ) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp)) }
+                        ) { Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(18.dp)) }
                     }
                 }
             }

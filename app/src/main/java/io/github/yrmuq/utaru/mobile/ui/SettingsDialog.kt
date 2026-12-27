@@ -954,13 +954,13 @@ private fun SettingsDataTab(
                         }
                         if (canDelete) {
                             UtaruIconBtn(
+                                danger = true,
                                 onClick = { if (!busyAction) deleteChatTarget = chat },
                                 size = 38.dp,
                             ) {
                                 Icon(
                                     Icons.Rounded.Delete,
                                     contentDescription = t(29),
-                                    tint = p.error,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -2393,8 +2393,8 @@ private fun SettingsMainTab(
                     )
                 }
                 if (state.servers.size > 1) {
-                    UtaruIconBtn(onClick = { repo.removeServer(srv.id) }, size = 38.dp) {
-                        Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(18.dp))
+                    UtaruIconBtn(danger = true, onClick = { repo.removeServer(srv.id) }, size = 38.dp) {
+                        Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -2459,6 +2459,7 @@ private fun PermissionsResetDialog(repo: UtaruRepository, onDismiss: () -> Unit)
                         modifier = Modifier.weight(1f),
                     )
                     UtaruIconBtn(
+                        danger = true,
                         onClick = {
                             scope.launch {
                                 val r = repo.runAuthed { b, tok ->
@@ -2469,7 +2470,7 @@ private fun PermissionsResetDialog(repo: UtaruRepository, onDismiss: () -> Unit)
                         },
                         size = 38.dp,
                     ) {
-                        Icon(Icons.Rounded.Refresh, t(410), tint = winInk.fg, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, t(410), modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -2544,6 +2545,7 @@ private fun SettingsSecurityTab(
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UtaruActionButton(
+                danger = true,
                 onClick = {
                     pendingConfirm = SecurityConfirm(
                         title = t(617),
@@ -2580,7 +2582,7 @@ private fun SettingsSecurityTab(
     SettingsFieldset(if (isRu) "Доступ и разрешения" else "Access & Permissions") {
         SettingsSwitchRow(t(2005), state.biometricLock) { repo.updateBiometricLock(it) }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            UtaruActionButton(onClick = { showPermissionsDialog = true }, modifier = Modifier.weight(1f)) {
+            UtaruActionButton(danger = true, onClick = { showPermissionsDialog = true }, modifier = Modifier.weight(1f)) {
                 Text(t(694), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             UtaruActionButton(onClick = onOpenSecurityJournal, modifier = Modifier.weight(1f)) {
@@ -2939,6 +2941,7 @@ private fun SecurityTotpDialog(
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 UtaruActionButton(
+                    danger = true,
                     enabled = curPass.isNotBlank(),
                     onClick = {
                         scope.launch {

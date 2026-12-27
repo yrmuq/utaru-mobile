@@ -1677,12 +1677,13 @@ fun ChatScreen(
 
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                         if (isBusy) {
+                            val stopBackground = if (stopArmed) DangerBackground else p.warning
                             val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) } ?: 0
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(p.warning)
-                                    .border(1.dp, p.warning.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                    .background(stopBackground)
+                                    .border(1.dp, stopBackground.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
                                     .clickable {
                                         if (stopArmed) {
                                             stopArmed = false
@@ -1699,7 +1700,7 @@ fun ChatScreen(
                                 Text(
                                     text = formatElapsedClock(elapsedSec),
                                     style = UtaruMonoStyle.copy(fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.SemiBold),
-                                    color = p.warningInk.fg,
+                                    color = if (stopArmed) Color.White else p.warningInk.fg,
                                     maxLines = 1,
                                 )
                                 if (stopArmed) {
@@ -1707,7 +1708,7 @@ fun ChatScreen(
                                         text = t(313),
                                         fontSize = m.chatOverlayText.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = p.warningInk.fg,
+                                        color = Color.White,
                                         maxLines = 1,
                                     )
                                 }
@@ -1868,8 +1869,9 @@ fun ChatScreen(
                                         }
                                     }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(1306), tint = p.approvalInk.muted, modifier = Modifier.size(14.dp)) }
                                 }
-                                UtaruIconBtn(onClick = {
-                                    if (q.interrupt || isBusy) {
+                                val interruptsTurn = q.interrupt || isBusy
+                                UtaruIconBtn(danger = interruptsTurn, onClick = {
+                                    if (interruptsTurn) {
                                         interruptConfirmQueue = q
                                     } else {
                                         scope.launch {
@@ -1878,9 +1880,16 @@ fun ChatScreen(
                                             repo.chatCommand("send-queued", payload)
                                         }
                                     }
-                                }, size = 24.dp) { Icon(Icons.Rounded.PlayArrow, t(1309), tint = p.approvalInk.fg, modifier = Modifier.size(15.dp)) }
-                                UtaruIconBtn(onClick = { scope.launch { repo.chatCommand("cancel-queued", JSONObject().put("itemId", q.id)) } }, size = 24.dp) {
-                                    Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp))
+                                }, size = 24.dp) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        if (interruptsTurn) t(1310) else t(1309),
+                                        tint = if (interruptsTurn) Color.White else p.approvalInk.fg,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                                UtaruIconBtn(danger = true, onClick = { scope.launch { repo.chatCommand("cancel-queued", JSONObject().put("itemId", q.id)) } }, size = 24.dp) {
+                                    Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -2280,7 +2289,7 @@ fun ChatScreen(
                 }
             },
             confirmButton = {
-                UtaruActionButton(enabled = editMessageText.isNotBlank(), accent = true, onClick = {
+                UtaruActionButton(enabled = editMessageText.isNotBlank(), danger = target.editTurn, accent = !target.editTurn, onClick = {
                     val latest = state.chatMessages.lastOrNull()?.id ?: target.id
                     val nextText = editMessageText; editMessageTarget = null
                     scope.launch { repo.chatCommand("edit", JSONObject().put("itemId", target.id).put("latest", latest).put("text", nextText)) }
@@ -2339,7 +2348,7 @@ fun ChatScreen(
             title = { Text(t(1310), style = MaterialTheme.typography.titleSmall) },
             text = { Text(t(1311), style = MaterialTheme.typography.bodySmall, color = winInk.muted) },
             confirmButton = {
-                UtaruActionButton(accent = true, onClick = {
+                UtaruActionButton(danger = true, onClick = {
                     interruptConfirmQueue = null
                     scope.launch {
                         val payload = JSONObject().put("itemId", q.id).put("interrupt", true)
@@ -3322,7 +3331,7 @@ private fun UtaruComposerBar(
                                         .padding(3.dp)
                                         .size(18.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .background(DangerBackground)
                                         .clickable { onRemoveAttachment(idx) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -3351,8 +3360,8 @@ private fun UtaruComposerBar(
                                 Icon(
                                     Icons.Rounded.Close,
                                     t(27),
-                                    tint = p.error,
-                                    modifier = Modifier.size(16.dp).clickable { onRemoveAttachment(idx) },
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp).clip(CircleShape).background(DangerBackground).clickable { onRemoveAttachment(idx) },
                                 )
                             }
                         }
@@ -3373,8 +3382,8 @@ private fun UtaruComposerBar(
                             Icon(
                                 Icons.Rounded.Close,
                                 t(27),
-                                tint = p.inputInk.muted,
-                                modifier = Modifier.size(16.dp).clickable { onRemoveSkill(idx) },
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp).clip(CircleShape).background(DangerBackground).clickable { onRemoveSkill(idx) },
                             )
                         }
                     }
@@ -4447,7 +4456,7 @@ private fun ScheduleDialog(
                                     )
                                 }
                             }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                            UtaruIconBtn(onClick = {
+                            UtaruIconBtn(danger = true, onClick = {
                                 scope.launch {
                                     val updated = repo.runAuthed { b, tok -> repo.api.deleteSchedule(b, tok, item.id) }
                                     if (updated != null) {
@@ -4455,7 +4464,7 @@ private fun ScheduleDialog(
                                         onUpdated(updated)
                                     }
                                 }
-                            }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), tint = p.error, modifier = Modifier.size(14.dp)) }
+                            }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(14.dp)) }
                         }
                     }
                 }

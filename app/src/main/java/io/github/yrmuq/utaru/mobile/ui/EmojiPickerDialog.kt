@@ -274,13 +274,13 @@ fun EmojiPickerDialog(
                     )
                     if (!currentEmoji.isNullOrBlank()) {
                         UtaruIconBtn(
+                            danger = true,
                             onClick = { onSelect(null) },
                             size = 32.dp,
                         ) {
                             Icon(
                                 Icons.Rounded.Delete,
                                 contentDescription = if (isRu) "Убрать" else "Clear",
-                                tint = p.error,
                                 modifier = Modifier.size(18.dp),
                             )
                         }

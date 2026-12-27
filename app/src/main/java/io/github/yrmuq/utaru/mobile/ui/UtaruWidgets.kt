@@ -132,6 +132,8 @@ fun resolveAccountAccent(accent: String?, provider: String): Color =
     accent?.takeIf { IniThemeEngine.hexRegex.matches(it) }?.let { IniThemeEngine.parseHex(it) }
         ?: providerDefaultAccent(provider)
 
+internal val DangerBackground = Color(0xFFCC1919)
+
 private val LiquidStretchEasing = CubicBezierEasing(0.4f, 0f, 0.6f, 1f)
 private val LiquidSettleEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -162,7 +164,7 @@ fun UtaruActionButton(
     val isSolid = danger || accent || selected
     val bg by animateColorAsState(
         targetValue = when {
-            danger -> p.error
+            danger -> DangerBackground
             accent || selected -> p.link
             pressed && enabled -> p.buttons
             else -> Color.Transparent
@@ -171,7 +173,7 @@ fun UtaruActionButton(
         label = "btnBg",
     )
     val fg = when {
-        danger -> p.errorInk.fg
+        danger -> Color.White
         accent || selected -> p.linkInk.fg
         else -> p.windowInk.fg
     }
@@ -214,12 +216,17 @@ fun UtaruIconBtn(
     size: Dp? = null,
     active: Boolean = false,
     enabled: Boolean = true,
+    danger: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
     val resolvedSize = size ?: m.uiIconBtnTouch.dp
-    val bg = if (active) p.selected else Color.Transparent
+    val bg = when {
+        danger -> DangerBackground
+        active -> p.selected
+        else -> Color.Transparent
+    }
     val border = if (active) p.border else Color.Transparent
     Box(
         modifier = modifier
@@ -231,7 +238,8 @@ fun UtaruIconBtn(
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        if (danger) CompositionLocalProvider(LocalContentColor provides Color.White, content = content)
+        else content()
     }
 }
 

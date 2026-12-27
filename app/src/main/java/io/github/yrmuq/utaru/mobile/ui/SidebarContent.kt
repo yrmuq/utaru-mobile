@@ -1824,11 +1824,12 @@ private fun SidebarChatRow(
                 onClick = { showChatMenu = false; onArchive() },
             )
             DropdownMenuItem(
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(DangerBackground),
                 leadingIcon = {
                     Icon(
                         Icons.Rounded.Delete,
                         contentDescription = null,
-                        tint = p.error,
+                        tint = Color.White,
                         modifier = Modifier.size(m.sidebarRowIcon.dp),
                     )
                 },
@@ -1836,7 +1837,7 @@ private fun SidebarChatRow(
                     Text(
                         t(292),
                         style = MaterialTheme.typography.bodySmall,
-                        color = p.error,
+                        color = Color.White,
                     )
                 },
                 onClick = { showChatMenu = false; onDelete() },

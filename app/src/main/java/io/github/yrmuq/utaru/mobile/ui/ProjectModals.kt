@@ -224,6 +224,7 @@ fun AccountEditorDialog(
                         )
                         if (customColor) {
                             UtaruIconBtn(
+                                danger = true,
                                 onClick = {
                                     accent = defaultProviderHex
                                     customColor = false
@@ -233,7 +234,6 @@ fun AccountEditorDialog(
                                 Icon(
                                     Icons.Rounded.Delete,
                                     contentDescription = if (isRu) "Сбросить цвет" else "Reset color",
-                                    tint = p.error,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -250,6 +250,7 @@ fun AccountEditorDialog(
                         if (onLogout != null) {
                             UtaruActionButton(
                                 enabled = !saving,
+                                danger = true,
                                 onClick = onLogout,
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -737,6 +738,7 @@ fun ProjectSettingsDialog(
                                     else -> t(61)
                                 }
                                 UtaruActionButton(
+                                    danger = remEnabled,
                                     onClick = {
                                         scope.launch {
                                             repo.runAuthed { b, tok ->
