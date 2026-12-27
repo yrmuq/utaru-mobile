@@ -31,6 +31,15 @@ import org.junit.Test
 class UtaruCoreTest {
 
     @Test
+    fun copiedUsageErrorIncludesTheReasonAndOnlyAvailableDetails() {
+        val t = I18n(mapOf(267 to "Unknown error"), mapOf(1682 to "Нет связи"), "ru")
+        val usage = JsonParsers.parseUsage(JSONObject().put("issue", "network").put("detail", "RPC -32603: connection reset"))
+        assertEquals("network\nНет связи\nRPC -32603: connection reset", t.usageErrorText(usage))
+        assertEquals("other\nUnknown error", t.usageErrorText(usage.copy(issue = "other", detail = " ")))
+        assertEquals("", t.usageErrorText(usage.copy(issue = null)))
+    }
+
+    @Test
     fun persistentIsFirstAndKeepsItsProviderId() {
         val options = listOf("ultra", "persistent", "high").map { SelectOption(it, it) }
         val sorted = ModelLabelFormatter.sortEfforts(options)

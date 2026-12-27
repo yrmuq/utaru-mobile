@@ -9,6 +9,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +38,9 @@ data class ActiveChatScope(
     val chatId: String?,
     val sessionId: String? = null,
     val isDemo: Boolean = false,
+    // Preserve the editor and its original draft key when sessions/start assigns a chat ID.
+    val draftChatId: String? = chatId,
+    val editorKey: String = java.util.UUID.randomUUID().toString(),
 )
 
 data class SplitChatState(
@@ -46,6 +55,7 @@ data class SplitChatState(
 )
 
 data class AppUiState(
+    val serverEpoch: Long = 0,
     val servers: List<ServerProfile> = emptyList(),
     val activeServer: ServerProfile? = null,
     val authenticated: Boolean = false,
@@ -116,7 +126,9 @@ class UtaruRepository(
     val db: UtaruDatabase,
     val api: UtaruApi = UtaruApi(),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateMutex = Mutex()
     private val _ui = MutableStateFlow(
         AppUiState(
             servers = store.listServers(),
@@ -157,9 +169,9 @@ class UtaruRepository(
     @Volatile var i18n: I18n = I18n.load(context, store.language)
         private set
 
-    private var eventsSocket: WebSocket? = null
+    @Volatile private var eventsSocket: WebSocket? = null
     private var chatSocket: WebSocket? = null
-    private var splitSocket: WebSocket? = null
+    @Volatile private var splitSocket: WebSocket? = null
     private var eventsReconnectJob: Job? = null
     private var chatReconnectJob: Job? = null
     private var chatHeartbeatJob: Job? = null
@@ -179,11 +191,9 @@ class UtaruRepository(
     private var openSplitJob: Job? = null
     private var demoTimerJob: Job? = null
     private val refreshingToken = AtomicBoolean(false)
-    private val eventsLock = Any()
+    private var eventsProcessor: Job? = null
     private val messagesLock = Any()
     private val splitMessagesLock = Any()
-    private val pendingEvents = mutableListOf<String>()
-    private var bufferingEvents = false
     private var chatViewing = false
     private var splitChatViewing = false
     private val liveMessages = LinkedHashMap<String, ChatMessage>()
@@ -195,20 +205,10 @@ class UtaruRepository(
 
     private val draftCursorsLock = Any()
     private val draftCursors = mutableMapOf<String, Pair<Int, Int>>()
-    private val draftTexts = mutableMapOf<String, String>()
-    private val draftSkills = mutableMapOf<String, List<String>>()
-    private val draftUpdatedAt = mutableMapOf<String, Long>()
-    private var draftSyncJob: Job? = null
-    private data class PendingDraftUpload(
-        val serverId: String,
-        val profileId: String,
-        val projectName: String,
-        val chatId: String?,
-        val text: String,
-        val skills: List<String>,
-        val updatedAt: Long,
-    )
-    @Volatile private var pendingDraftUpload: PendingDraftUpload? = null
+    private val drafts = mutableMapOf<String, SyncedDraft>()
+    private val draftDbMutex = Mutex()
+    private val pendingDraftJobs = mutableMapOf<String, Job>()
+    private val attempts = PromptAttempts()
     private val soundLock = Any()
     private var activeSoundPlayer: MediaPlayer? = null
     private var soundsPrimed = false
@@ -294,7 +294,10 @@ class UtaruRepository(
         scope.launch {
             db.dao().loadSnapshot(server.id)?.let { cached ->
                 runCatching { JsonParsers.parseState(JSONObject(cached.json)) }.getOrNull()?.let { snap ->
-                    _ui.update { it.copy(state = snap, offlineMode = true) }
+                    _ui.update {
+                        if (it.activeServer?.id == server.id && it.state.profiles.isEmpty() && it.serverEpoch == 0L)
+                            it.copy(state = snap, offlineMode = true) else it
+                    }
                 }
             }
             if (authed && appInForeground) {
@@ -661,9 +664,7 @@ class UtaruRepository(
         NotificationHelper.syncBackgroundService(context, _ui.value.authenticated, store)
     }
 
-    suspend fun refreshNotificationSettings() {
-        NotificationHelper.initFirebaseIfConfigured(context, this)
-    }
+    suspend fun refreshNotificationSettings(): Boolean = NotificationHelper.initFirebaseIfConfigured(context, this)
 
     fun onAppPause() {
         appInForeground = false
@@ -674,6 +675,7 @@ class UtaruRepository(
         setSplitChatViewing(false)
     }
 
+    @Synchronized
     fun onAppStop() {
         appInForeground = false
         appPausedAtMs = System.currentTimeMillis()
@@ -681,6 +683,7 @@ class UtaruRepository(
         eventsReconnectJob?.cancel()
         eventsReconnectJob = null
         appEventsActive = false
+        eventsProcessor?.cancel()
         val ev = eventsSocket
         eventsSocket = null
         ev?.close(1000, "Background")
@@ -708,7 +711,7 @@ class UtaruRepository(
             if (!_ui.value.eventsConnected || eventsSocket == null) connectEvents()
             val active = _ui.value.activeChat
             if (active != null && !active.isDemo) {
-                launch { syncDraftFromServer(active.profileId, active.projectName, active.chatId) }
+                launch { syncDraftFromServer(active.profileId, active.projectName, active.draftChatId) }
             }
             if (active != null && !active.isDemo && active.sessionId != null) {
                 val ws = chatSocket
@@ -729,18 +732,24 @@ class UtaruRepository(
             } else {
                 launch { refreshState() }
                 launch { refreshNotificationSettings() }
-                _ui.value.state.profiles.forEach { launch { refreshUsage(it.id, force = false) } }
+                _ui.value.state.profiles.forEach { profile ->
+                    val previous = _ui.value.usages[profile.id]
+                    launch { refreshUsage(profile.id, force = previous?.retryOnResume(System.currentTimeMillis()) == true) }
+                }
             }
         }
     }
 
     suspend fun checkAuthStatus(rawUrl: String): AuthStatus? = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
         _ui.update { it.copy(busy = true, error = null) }
         try {
             val origin = UtaruUrls.normalizeHttpsOrigin(rawUrl)
             val status = api.authStatus(origin)
+            currentCoroutineContext().ensureActive()
+            if (_ui.value.serverEpoch != epoch) return@withContext null
             _ui.update {
-                it.copy(
+                if (it.serverEpoch != epoch) it else it.copy(
                     setupRequired = status.setupRequired,
                     setupCodeRequired = status.setupCodeRequired,
                     busy = false,
@@ -748,10 +757,10 @@ class UtaruRepository(
             }
             status
         } catch (e: CancellationException) {
-            _ui.update { it.copy(busy = false) }
+            _ui.update { if (it.serverEpoch != epoch) it else it.copy(busy = false) }
             throw e
         } catch (e: Exception) {
-            _ui.update { it.copy(busy = false, error = formatError(e)) }
+            _ui.update { if (it.serverEpoch != epoch) it else it.copy(busy = false, error = formatError(e)) }
             null
         }
     }
@@ -766,14 +775,15 @@ class UtaruRepository(
         setupCode: String? = null,
         totpCode: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
         _ui.update { it.copy(busy = true, error = null) }
         try {
             val origin = UtaruUrls.normalizeHttpsOrigin(rawUrl)
-            val fcmToken = NotificationHelper.cachedFcmToken(context)
+            // Register push only after loading this server's Firebase settings.
             val grant = if (setupMode) {
-                api.setup(origin, username, password, deviceName, setupCode, fcmToken)
+                api.setup(origin, username, password, deviceName, setupCode)
             } else {
-                api.login(origin, username, password, deviceName, totpCode, fcmToken)
+                api.login(origin, username, password, deviceName, totpCode)
             }
             val existing = store.listServers().firstOrNull { it.baseUrl == origin }
             val serverId = existing?.id ?: store.newServerId()
@@ -787,158 +797,71 @@ class UtaruRepository(
                 expiresAt = grant.expiresAt,
                 lastCursor = "",
             )
-            store.upsertServer(profile)
-            store.setActiveServer(serverId)
-            store.saveToken(serverId, grant.token)
-            _ui.update {
-                it.copy(
-                    servers = store.listServers(),
-                    activeServer = profile,
-                    authenticated = true,
-                    addingServer = false,
-                    unlocked = true,
-                    setupRequired = false,
-                    notificationChannel = store.notificationChannel(serverId),
-                    notificationsEnabled = store.notificationsEnabled(serverId),
-                    busy = false,
-                    error = null,
-                )
-            }
-            initialRefreshDone = true
-            connectEvents()
-            this@UtaruRepository.scope.launch {
-                refreshAll()
+            currentCoroutineContext().ensureActive()
+            synchronized(this@UtaruRepository) {
+                if (_ui.value.serverEpoch != epoch) return@withContext false
+                store.upsertServer(profile)
+                store.saveToken(serverId, grant.token)
+                activateServer(profile, signedIn = true)
             }
             true
         } catch (e: CancellationException) {
-            _ui.update { it.copy(busy = false) }
+            _ui.update { if (it.serverEpoch != epoch) it else it.copy(busy = false) }
             throw e
         } catch (e: UtaruException) {
-            _ui.update { it.copy(busy = false, error = if (e.code == "UTR-552") "UTR-552: ${e.message}" else formatError(e)) }
+            _ui.update { if (it.serverEpoch != epoch) it else it.copy(busy = false, error = if (e.code == "UTR-552") "UTR-552: ${e.message}" else formatError(e)) }
             false
         } catch (e: Exception) {
-            _ui.update { it.copy(busy = false, error = formatError(e)) }
+            _ui.update { if (it.serverEpoch != epoch) it else it.copy(busy = false, error = formatError(e)) }
             false
         }
     }
 
+    @Synchronized
     fun selectServer(serverId: String) {
         val target = store.listServers().firstOrNull { it.id == serverId } ?: return
+        activateServer(target)
+    }
+
+    @Synchronized
+    private fun activateServer(target: ServerProfile?, signedIn: Boolean = false) {
         disconnectSockets()
+        scope.cancel()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val serverId = target?.id
         store.setActiveServer(serverId)
-        val hasToken = !store.loadToken(serverId).isNullOrBlank()
+        val hasToken = serverId != null && !store.loadToken(serverId).isNullOrBlank()
+        initialRefreshDone = hasToken
         synchronized(messagesLock) { liveMessages.clear() }
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
         synchronized(draftCursorsLock) {
-            draftCursors.clear()
-            draftTexts.clear()
-            draftSkills.clear()
-            draftUpdatedAt.clear()
-            pendingDraftUpload = null
+            pendingDraftJobs.values.forEach { it.cancel() }
+            pendingDraftJobs.clear()
         }
-        draftSyncJob?.cancel()
         synchronized(chatCacheLock) {
             chatSettingsCache.clear()
             chatMessagesCache.clear()
             runningChatCache.clear()
         }
+        synchronized(soundLock) {
+            soundsPrimed = false
+            seenSoundEvents.clear()
+        }
         _ui.update {
             it.copy(
+                serverEpoch = it.serverEpoch + 1,
+                servers = store.listServers(),
                 activeServer = target,
                 authenticated = hasToken,
+                unlocked = signedIn || it.unlocked,
                 addingServer = false,
+                busy = false,
+                setupRequired = false,
+                setupCodeRequired = false,
                 state = StateSnapshot(),
-                usages = emptyMap(),
-                activeChat = null,
-                chatMessages = emptyList(),
-                chatInfo = null,
-                chatSettings = null,
-                split = SplitChatState(),
-                notificationChannel = store.notificationChannel(serverId),
-                notificationsEnabled = store.notificationsEnabled(serverId),
-                error = null,
-            )
-        }
-        NotificationHelper.syncBackgroundService(context, hasToken, store)
-        if (hasToken) {
-            initialRefreshDone = true
-            connectEvents()
-            scope.launch {
-                refreshAll()
-                NotificationHelper.initFirebaseIfConfigured(context, this@UtaruRepository)
-            }
-        }
-    }
-
-    fun removeServer(serverId: String) {
-        if (_ui.value.activeServer?.id == serverId) disconnectSockets()
-        scope.launch {
-            db.clearServer(serverId)
-            store.removeServer(serverId)
-            val next = store.activeServer()
-            val nextAuthed = next != null && !store.loadToken(next.id).isNullOrBlank()
-            _ui.update {
-                it.copy(
-                    servers = store.listServers(),
-                    activeServer = next,
-                    authenticated = nextAuthed,
-                    addingServer = false,
-                    state = StateSnapshot(),
-                    activeChat = null,
-                    chatMessages = emptyList(),
-                    split = SplitChatState(),
-                    notificationChannel = next?.let { store.notificationChannel(it.id) } ?: "direct",
-                    notificationsEnabled = next?.let { store.notificationsEnabled(it.id) } ?: true,
-                )
-            }
-            NotificationHelper.syncBackgroundService(context, nextAuthed, store)
-            if (next != null && nextAuthed) {
-                initialRefreshDone = true
-                connectEvents()
-                refreshAll()
-            }
-        }
-    }
-
-    fun logout(remoteRevoke: Boolean = true) {
-        val server = _ui.value.activeServer ?: return
-        val token = store.loadToken(server.id)
-        disconnectSockets()
-        scope.launch {
-            if (remoteRevoke && !token.isNullOrBlank()) {
-                runCatching { api.logout(server.baseUrl, token) }
-            }
-            wipeServerCredentials(server.id)
-        }
-    }
-
-    private suspend fun wipeServerCredentials(serverId: String) {
-        disconnectSockets()
-        store.clearToken(serverId)
-        db.clearServer(serverId)
-        store.updateCursor(serverId, "")
-        synchronized(messagesLock) { liveMessages.clear() }
-        synchronized(splitMessagesLock) { splitLiveMessages.clear() }
-        synchronized(draftCursorsLock) {
-            draftCursors.clear()
-            draftTexts.clear()
-            draftSkills.clear()
-            draftUpdatedAt.clear()
-            pendingDraftUpload = null
-        }
-        draftSyncJob?.cancel()
-        synchronized(chatCacheLock) {
-            chatSettingsCache.clear()
-            chatMessagesCache.clear()
-            runningChatCache.clear()
-        }
-        _ui.update {
-            it.copy(
-                authenticated = false,
-                addingServer = false,
-                servers = store.listServers(),
-                activeServer = store.activeServer(),
-                state = StateSnapshot(),
+                appearance = AppearanceSnapshot(),
+                serverInfo = null,
+                voiceConfig = VoiceConfig(),
                 usages = emptyMap(),
                 activeChat = null,
                 chatMessages = emptyList(),
@@ -946,59 +869,137 @@ class UtaruRepository(
                 chatSettings = null,
                 chatApprovals = emptyList(),
                 chatQueued = emptyList(),
+                chatSteps = emptyList(),
+                chatQueuePaused = false,
+                chatScheduledPending = 0,
+                chatScheduledMissed = 0,
+                chatElapsedMs = null,
+                chatPhase = null,
+                chatTurnId = null,
+                chatConnection = "idle",
                 split = SplitChatState(),
+                syncedDraft = null,
+                sharedDraftText = if (it.authenticated) null else it.sharedDraftText,
+                sharedDraftFiles = if (it.authenticated) emptyList() else it.sharedDraftFiles,
+                pendingOpenChatSignal = 0,
                 eventsConnected = false,
+                offlineMode = false,
+                notificationChannel = serverId?.let(store::notificationChannel) ?: "direct",
+                notificationsEnabled = serverId?.let(store::notificationsEnabled) ?: true,
+                error = null,
+                notice = null,
             )
         }
-        NotificationHelper.syncBackgroundService(context, false, store)
+        NotificationHelper.syncBackgroundService(context, hasToken, store)
+        if (hasToken) {
+            connectEvents()
+            scope.launch { refreshAll() }
+        }
+    }
+
+    @Synchronized
+    fun removeServer(serverId: String) {
+        store.removeServer(serverId)
+        clearLocalData(serverId)
+        if (_ui.value.activeServer?.id == serverId) activateServer(store.activeServer())
+        else _ui.update { it.copy(servers = store.listServers()) }
+    }
+
+    fun logout(remoteRevoke: Boolean = true) {
+        val server = _ui.value.activeServer ?: return
+        val token = store.loadToken(server.id)
+        wipeServerCredentials(server.id)
+        if (remoteRevoke && !token.isNullOrBlank()) {
+            persistenceScope.launch { runCatching { api.logout(server.baseUrl, token) } }
+        }
+    }
+
+    private fun clearLocalData(serverId: String) {
+        synchronized(draftCursorsLock) {
+            listOf(draftCursors, drafts).forEach { map ->
+                map.keys.removeAll { it.startsWith("$serverId|") }
+            }
+        }
+        persistenceScope.launch { draftDbMutex.withLock { db.clearServer(serverId) } }
+    }
+
+    @Synchronized
+    private fun wipeServerCredentials(serverId: String) {
+        if (_ui.value.activeServer?.id != serverId) return
+        store.clearToken(serverId)
+        store.updateCursor(serverId, "")
+        clearLocalData(serverId)
+        activateServer(store.activeServer())
     }
 
     suspend fun rotateToken(): Boolean = withContext(Dispatchers.IO) {
+        val state = _ui.value
+        val server = state.activeServer ?: return@withContext false
+        val token = store.loadToken(server.id) ?: return@withContext false
         if (!refreshingToken.compareAndSet(false, true)) return@withContext false
         try {
-            val server = _ui.value.activeServer ?: return@withContext false
-            val token = store.loadToken(server.id) ?: return@withContext false
             val grant = api.refreshToken(server.baseUrl, token)
-            store.saveToken(server.id, grant.token)
-            val updated = server.copy(expiresAt = grant.expiresAt, username = grant.username)
-            store.upsertServer(updated)
-            _ui.update { it.copy(activeServer = updated, servers = store.listServers(), notice = i18n(2054)) }
-            true
-        } catch (e: UtaruException) {
-            if (e.status == 401 && e.code == "UTR-006") {
-                _ui.value.activeServer?.let { wipeServerCredentials(it.id) }
+            synchronized(this@UtaruRepository) {
+                if (store.loadToken(server.id) != token) return@withContext false
+                val persisted = store.listServers().find { it.id == server.id } ?: return@withContext false
+                store.saveToken(server.id, grant.token)
+                val updated = persisted.copy(expiresAt = grant.expiresAt, username = grant.username)
+                store.upsertServer(updated)
+                _ui.update {
+                    if (it.serverEpoch == state.serverEpoch) it.copy(activeServer = updated, servers = store.listServers(), notice = i18n(2054))
+                    else it.copy(servers = store.listServers())
+                }
             }
-            _ui.update { it.copy(error = formatError(e)) }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            synchronized(this@UtaruRepository) {
+                if (_ui.value.serverEpoch != state.serverEpoch || store.loadToken(server.id) != token) return@withContext false
+                if (e is UtaruException && e.status == 401 && e.code == "UTR-006") wipeServerCredentials(server.id)
+                setError(formatError(e))
+            }
             false
         } finally {
             refreshingToken.set(false)
         }
     }
 
-    suspend fun <T> runAuthed(block: (baseUrl: String, token: String) -> T): T? = withContext(Dispatchers.IO) {
-        val server = _ui.value.activeServer ?: return@withContext null
-        val token = store.loadToken(server.id) ?: return@withContext null
-        try {
-            block(server.baseUrl, token)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: UtaruException) {
-            if (e.status == 401 && e.code == "UTR-006") {
-                wipeServerCredentials(server.id)
-                _ui.update { it.copy(error = "UTM-005 · ${e.message}") }
-            } else {
-                _ui.update { it.copy(error = formatError(e)) }
+    suspend fun <T> runAuthed(
+        onError: ((String) -> Unit)? = null,
+        block: (baseUrl: String, token: String) -> T,
+    ): T? {
+        val state = _ui.value
+        val server = state.activeServer ?: return null
+        return withContext(Dispatchers.IO) {
+            val token = store.loadToken(server.id) ?: return@withContext null
+            if (state.serverEpoch != _ui.value.serverEpoch) throw CancellationException("Server changed")
+            try {
+                val result = block(server.baseUrl, token)
+                currentCoroutineContext().ensureActive()
+                if (state.serverEpoch != _ui.value.serverEpoch) throw CancellationException("Server changed")
+                result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                synchronized(this@UtaruRepository) {
+                    if (state.serverEpoch != _ui.value.serverEpoch) throw CancellationException("Server changed")
+                    val expired = e is UtaruException && e.status == 401 && e.code == "UTR-006"
+                    if (expired && store.loadToken(server.id) == token) wipeServerCredentials(server.id)
+                    val error = if (expired) "UTM-005 · ${e.message}" else formatError(e)
+                    if (onError == null || expired) setError(error)
+                    onError?.invoke(error)
+                }
+                null
             }
-            null
-        } catch (e: Exception) {
-            _ui.update { it.copy(error = formatError(e)) }
-            null
         }
     }
 
     suspend fun refreshAll() = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
         val info = runAuthed { base, tok -> api.info(base, tok) }
-        if (info != null) _ui.update { it.copy(serverInfo = info, offlineMode = false) }
+        if (info != null) _ui.update { if (it.serverEpoch == epoch) it.copy(serverInfo = info, offlineMode = false) else it }
         val snap = refreshState()
         launch { refreshAppearance(refresh = false) }
         launch { refreshVoiceConfig() }
@@ -1014,20 +1015,36 @@ class UtaruRepository(
         }
     }
 
-    suspend fun refreshAppearance(refresh: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun refreshAppearance(refresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
         val baseUrl = currentBaseUrl()
-        val raw = runAuthed { base, tok -> api.appearanceRaw(base, tok, refresh) } ?: return@withContext
-        store.cachedAppearanceJson = raw.toString()
+        val raw = runAuthed { base, tok -> api.appearanceRaw(base, tok, refresh) } ?: return@withContext false
         val parsed = JsonParsers.parseAppearance(raw, baseUrl)
-        _ui.update { it.copy(appearance = parsed) }
+        synchronized(this@UtaruRepository) {
+            if (_ui.value.serverEpoch != epoch) return@withContext false
+            store.cachedAppearanceJson = raw.toString()
+            _ui.update { it.copy(appearance = parsed) }
+        }
+        true
     }
 
-    suspend fun refreshVoiceConfig() = withContext(Dispatchers.IO) {
-        val cfg = runAuthed { base, tok -> api.voiceConfig(base, tok) } ?: return@withContext
-        _ui.update { it.copy(voiceConfig = cfg) }
+    suspend fun refreshVoiceConfig(): Boolean = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
+        val cfg = runAuthed { base, tok -> api.voiceConfig(base, tok) } ?: return@withContext false
+        _ui.update { if (it.serverEpoch == epoch) it.copy(voiceConfig = cfg) else it }
+        _ui.value.serverEpoch == epoch
     }
 
     suspend fun refreshState(): StateSnapshot? = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
+        stateMutex.withLock {
+            if (_ui.value.serverEpoch != epoch) return@withContext null
+            loadCurrentState()
+        }
+    }
+
+    private suspend fun loadCurrentState(): StateSnapshot? = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
         val server = _ui.value.activeServer ?: return@withContext null
         val snap = runAuthed { base, tok -> api.state(base, tok) } ?: return@withContext null
         val serverShowAll = snap.preferences["showAllChats"] as? Boolean
@@ -1045,62 +1062,73 @@ class UtaruRepository(
         val serverSoundErrVol = (snap.preferences["soundTaskErrorVolume"] as? Number)?.toInt()?.coerceIn(0, 100)
 
         val followDeviceTheme = store.syncDeviceTheme || store.theme.equals("auto", ignoreCase = true)
-        if (serverShowAll != null) store.showAllChats = serverShowAll
-        if (serverDensity != null) store.chatDensity = serverDensity
-        if (!followDeviceTheme && serverTheme != null && !serverTheme.equals("auto", ignoreCase = true)) {
-            store.theme = serverTheme
-        }
-        if (serverThemeLight != null) store.themeLight = serverThemeLight
-        if (serverThemeDark != null) store.themeDark = serverThemeDark
-        if (serverBotLayout != null) store.botLayout = serverBotLayout
-        if (serverSubagentDays != null) store.subagentDays = serverSubagentDays
-        if (serverSoundDone != null) store.soundWorkDone = serverSoundDone
-        if (serverSoundDoneVol != null) store.soundWorkDoneVolume = serverSoundDoneVol
-        if (serverSoundWait != null) store.soundNeedsInput = serverSoundWait
-        if (serverSoundWaitVol != null) store.soundNeedsInputVolume = serverSoundWaitVol
-        if (serverSoundErr != null) store.soundTaskError = serverSoundErr
-        if (serverSoundErrVol != null) store.soundTaskErrorVolume = serverSoundErrVol
+        synchronized(this@UtaruRepository) {
+            if (_ui.value.serverEpoch != epoch) return@withContext null
+            if (serverShowAll != null) store.showAllChats = serverShowAll
+            if (serverDensity != null) store.chatDensity = serverDensity
+            if (!followDeviceTheme && serverTheme != null && !serverTheme.equals("auto", ignoreCase = true)) {
+                store.theme = serverTheme
+            }
+            if (serverThemeLight != null) store.themeLight = serverThemeLight
+            if (serverThemeDark != null) store.themeDark = serverThemeDark
+            if (serverBotLayout != null) store.botLayout = serverBotLayout
+            if (serverSubagentDays != null) store.subagentDays = serverSubagentDays
+            if (serverSoundDone != null) store.soundWorkDone = serverSoundDone
+            if (serverSoundDoneVol != null) store.soundWorkDoneVolume = serverSoundDoneVol
+            if (serverSoundWait != null) store.soundNeedsInput = serverSoundWait
+            if (serverSoundWaitVol != null) store.soundNeedsInputVolume = serverSoundWaitVol
+            if (serverSoundErr != null) store.soundTaskError = serverSoundErr
+            if (serverSoundErrVol != null) store.soundTaskErrorVolume = serverSoundErrVol
 
-        observeSessionSounds(snap.sessions)
+            observeSessionSounds(snap.sessions)
+            val previousProfiles = _ui.value.state.profiles
 
-        val activeBusyKeys = snap.sessions
-            .filter { isRunningSessionStatus(it.status) && !it.project.isNullOrBlank() && !it.chat.isNullOrBlank() }
-            .map { chatCacheKey(server.id, it.profile, it.project!!, it.chat) }
-            .toSet()
-        synchronized(chatCacheLock) {
-            val serverPrefix = "${server.id}|"
-            val iter = runningChatCache.entries.iterator()
-            while (iter.hasNext()) {
-                val entry = iter.next()
-                if (entry.key.startsWith(serverPrefix) && entry.key !in activeBusyKeys) {
-                    iter.remove()
+            val activeBusyKeys = snap.sessions
+                .filter { isRunningSessionStatus(it.status) && !it.project.isNullOrBlank() && !it.chat.isNullOrBlank() }
+                .map { chatCacheKey(server.id, it.profile, it.project!!, it.chat) }
+                .toSet()
+            synchronized(chatCacheLock) {
+                val serverPrefix = "${server.id}|"
+                val iter = runningChatCache.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next()
+                    if (entry.key.startsWith(serverPrefix) && entry.key !in activeBusyKeys) {
+                        iter.remove()
+                    }
+                }
+            }
+
+            _ui.update {
+                it.copy(
+                    state = snap,
+                    offlineMode = false,
+                    showAllChats = serverShowAll ?: it.showAllChats,
+                    density = serverDensity ?: it.density,
+                    theme = if (followDeviceTheme) "auto" else (serverTheme ?: it.theme),
+                    syncDeviceTheme = followDeviceTheme,
+                    themeLight = serverThemeLight ?: it.themeLight,
+                    themeDark = serverThemeDark ?: it.themeDark,
+                    botLayout = serverBotLayout ?: it.botLayout,
+                    subagentDays = serverSubagentDays ?: it.subagentDays,
+                    buildDays = (snap.preferences["buildDays"] as? Number)?.toInt()
+                        ?.takeIf { days -> days in setOf(0, 1, 2, 3, 7, 14, 30) } ?: 0,
+                    soundWorkDone = serverSoundDone ?: it.soundWorkDone,
+                    soundWorkDoneVolume = serverSoundDoneVol ?: it.soundWorkDoneVolume,
+                    soundNeedsInput = serverSoundWait ?: it.soundNeedsInput,
+                    soundNeedsInputVolume = serverSoundWaitVol ?: it.soundNeedsInputVolume,
+                    soundTaskError = serverSoundErr ?: it.soundTaskError,
+                    soundTaskErrorVolume = serverSoundErrVol ?: it.soundTaskErrorVolume,
+                )
+            }
+
+            for (profile in snap.profiles) {
+                if (profile.provider == "codex" && profile.signedIn && previousProfiles.any { it.id == profile.id && !it.signedIn }) {
+                    launch { refreshUsage(profile.id, force = false) }
                 }
             }
         }
-
-        _ui.update {
-            it.copy(
-                state = snap,
-                offlineMode = false,
-                showAllChats = serverShowAll ?: it.showAllChats,
-                density = serverDensity ?: it.density,
-                theme = if (followDeviceTheme) "auto" else (serverTheme ?: it.theme),
-                syncDeviceTheme = followDeviceTheme,
-                themeLight = serverThemeLight ?: it.themeLight,
-                themeDark = serverThemeDark ?: it.themeDark,
-                botLayout = serverBotLayout ?: it.botLayout,
-                subagentDays = serverSubagentDays ?: it.subagentDays,
-                buildDays = (snap.preferences["buildDays"] as? Number)?.toInt()
-                    ?.takeIf { days -> days in setOf(0, 1, 2, 3, 7, 14, 30) } ?: 0,
-                soundWorkDone = serverSoundDone ?: it.soundWorkDone,
-                soundWorkDoneVolume = serverSoundDoneVol ?: it.soundWorkDoneVolume,
-                soundNeedsInput = serverSoundWait ?: it.soundNeedsInput,
-                soundNeedsInputVolume = serverSoundWaitVol ?: it.soundNeedsInputVolume,
-                soundTaskError = serverSoundErr ?: it.soundTaskError,
-                soundTaskErrorVolume = serverSoundErrVol ?: it.soundTaskErrorVolume,
-            )
-        }
         db.dao().saveSnapshot(CachedSnapshotEntity(server.id, snap.raw.toString(), System.currentTimeMillis()))
+        if (_ui.value.serverEpoch != epoch) return@withContext null
         val curActive = _ui.value.activeChat
         val curInfo = _ui.value.chatInfo
         if (curActive != null && !curActive.isDemo && curActive.sessionId != null && isRunningSessionStatus(curInfo?.status)) {
@@ -1112,9 +1140,16 @@ class UtaruRepository(
         snap
     }
 
-    suspend fun refreshUsage(profileId: String, force: Boolean = true) = withContext(Dispatchers.IO) {
-        val u = runAuthed { base, tok -> api.usage(base, tok, profileId, force) } ?: return@withContext
-        _ui.update { it.copy(usages = it.usages + (profileId to u)) }
+    suspend fun refreshUsage(profileId: String, force: Boolean = true): UsageSnapshot? = withContext(Dispatchers.IO) {
+        val state = _ui.value
+        val profile = state.state.profiles.find { it.id == profileId } ?: return@withContext null
+        if (!force && profile.provider == "codex" && !profile.signedIn) return@withContext null
+        val u = runAuthed { base, tok -> api.usage(base, tok, profileId, force) } ?: return@withContext null
+        _ui.update {
+            if (it.serverEpoch != state.serverEpoch || (!force && it.usages[profileId] !== state.usages[profileId])) it
+            else it.copy(usages = it.usages + (profileId to u))
+        }
+        u.takeIf { _ui.value.serverEpoch == state.serverEpoch }
     }
 
     fun openChat(profileId: String, projectName: String, chatId: String?, fromNotification: Boolean = false) {
@@ -1123,7 +1158,7 @@ class UtaruRepository(
         demoTimerJob?.cancel()
         closeChatSocketQuietly("Switching chat")
         val serverId = _ui.value.activeServer?.id
-        scope.launch { syncDraftFromServer(profileId, projectName, chatId) }
+        val opening = ActiveChatScope(profileId, projectName, chatId)
         val liveBusySession = if (chatId != null) {
             _ui.value.state.sessions.firstOrNull {
                 it.profile == profileId && it.project == projectName && it.chat == chatId && isRunningSessionStatus(it.status)
@@ -1160,7 +1195,8 @@ class UtaruRepository(
         }
         _ui.update {
             it.copy(
-                activeChat = ActiveChatScope(profileId, projectName, chatId),
+                activeChat = opening,
+                syncedDraft = null,
                 chatMessages = initialMessages,
                 chatInfo = liveBusySession,
                 chatSettings = initialSettings,
@@ -1177,6 +1213,7 @@ class UtaruRepository(
                 pendingOpenChatSignal = if (fromNotification) it.pendingOpenChatSignal + 1 else it.pendingOpenChatSignal,
             )
         }
+        scope.launch { syncDraftFromServer(profileId, projectName, chatId) }
         openChatJob = scope.launch {
             val server = _ui.value.activeServer ?: return@launch
             if (initialSettings == null) {
@@ -1211,7 +1248,8 @@ class UtaruRepository(
                     _ui.update { it.copy(chatConnection = "offline") }
                     return@launch
                 }
-            val activeScope = ActiveChatScope(profileId, projectName, session.chat ?: chatId, session.id)
+            if (_ui.value.activeChat?.editorKey != opening.editorKey) return@launch
+            val activeScope = opening.copy(chatId = session.chat ?: chatId, sessionId = session.id)
             val sessionBusy = isRunningSessionStatus(session.status)
             if (!sessionBusy && activeScope.chatId != null) {
                 synchronized(chatCacheLock) {
@@ -1237,10 +1275,11 @@ class UtaruRepository(
         splitSocket?.close(1000, "Switch split")
         splitSocket = null
         synchronized(splitMessagesLock) { splitLiveMessages.clear() }
+        val opening = ActiveChatScope(profileId, projectName, chatId)
         _ui.update {
             it.copy(
                 split = SplitChatState(
-                    scope = ActiveChatScope(profileId, projectName, chatId),
+                    scope = opening,
                     connection = "connecting",
                 ),
             )
@@ -1251,7 +1290,8 @@ class UtaruRepository(
                     _ui.update { it.copy(split = it.split.copy(connection = "offline")) }
                     return@launch
                 }
-            val sScope = ActiveChatScope(profileId, projectName, session.chat ?: chatId, session.id)
+            if (_ui.value.split.scope?.editorKey != opening.editorKey) return@launch
+            val sScope = opening.copy(chatId = session.chat ?: chatId, sessionId = session.id)
             _ui.update { it.copy(split = it.split.copy(scope = sScope, info = session)) }
             connectSplitSocket(session.id)
         }
@@ -1423,13 +1463,13 @@ class UtaruRepository(
     fun peekDraft(profileId: String, projectName: String, chatId: String?): String? {
         val serverId = _ui.value.activeServer?.id ?: return null
         val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
-        return synchronized(draftCursorsLock) { draftTexts[fullKey] }
+        return synchronized(draftCursorsLock) { drafts[fullKey]?.text }
     }
 
     fun peekDraftSkills(profileId: String, projectName: String, chatId: String?): List<String>? {
         val serverId = _ui.value.activeServer?.id ?: return null
         val fullKey = "$serverId|$profileId/$projectName/${chatId ?: "new"}"
-        return synchronized(draftCursorsLock) { draftSkills[fullKey] }
+        return synchronized(draftCursorsLock) { drafts[fullKey]?.skills }
     }
 
     suspend fun loadDraftBundle(profileId: String, projectName: String, chatId: String?): SyncedDraft = withContext(Dispatchers.IO) {
@@ -1437,24 +1477,18 @@ class UtaruRepository(
         val key = "$profileId/$projectName/${chatId ?: "new"}"
         val fullKey = "$serverId|$key"
         synchronized(draftCursorsLock) {
-            val cachedText = draftTexts[fullKey]
-            val cachedSkills = draftSkills[fullKey]
-            val cachedAt = draftUpdatedAt[fullKey]
-            if (cachedText != null && cachedSkills != null && cachedAt != null) {
-                return@withContext SyncedDraft(scopeKey = key, text = cachedText, skills = cachedSkills, updatedAt = cachedAt)
-            }
+            drafts[fullKey]?.let { return@withContext it }
         }
-        val textEntity = db.dao().loadDraftEntity(serverId, key)
-        val skillsEntity = db.dao().loadDraftEntity(serverId, draftSkillsStorageKey(key))
-        val text = textEntity?.text.orEmpty()
-        val skills = parseSkillsJson(skillsEntity?.text)
-        val updatedAt = maxOf(textEntity?.updatedAt ?: 0L, skillsEntity?.updatedAt ?: 0L)
-        synchronized(draftCursorsLock) {
-            draftTexts.putIfAbsent(fullKey, text)
-            draftSkills.putIfAbsent(fullKey, skills)
-            draftUpdatedAt.putIfAbsent(fullKey, updatedAt)
+        draftDbMutex.withLock {
+            val text = db.dao().loadDraftEntity(serverId, key)
+            val skills = db.dao().loadDraftEntity(serverId, draftSkillsStorageKey(key))
+            val saved = SyncedDraft(key, text?.text.orEmpty(), parseSkillsJson(skills?.text), maxOf(text?.updatedAt ?: 0L, skills?.updatedAt ?: 0L))
+            synchronized(draftCursorsLock) { drafts.getOrPut(fullKey) { saved } }
         }
-        SyncedDraft(scopeKey = key, text = text, skills = skills, updatedAt = updatedAt)
+    }
+
+    fun isCurrentDraft(draft: SyncedDraft): Boolean = synchronized(draftCursorsLock) {
+        drafts["${_ui.value.activeServer?.id}|${draft.scopeKey}"] == draft
     }
 
     suspend fun loadDraft(profileId: String, projectName: String, chatId: String?): String =
@@ -1484,93 +1518,97 @@ class UtaruRepository(
         chatId: String?,
         text: String,
         skills: List<String>? = null,
-        syncRemote: Boolean = true,
     ) {
         val serverId = _ui.value.activeServer?.id ?: return
         val key = "$profileId/$projectName/${chatId ?: "new"}"
         val fullKey = "$serverId|$key"
-        val resolvedSkills: List<String>
-        val now: Long
         synchronized(draftCursorsLock) {
-            val prevAt = draftUpdatedAt[fullKey] ?: 0L
-            now = maxOf(System.currentTimeMillis(), prevAt + 1L)
-            draftTexts[fullKey] = text
-            resolvedSkills = skills ?: draftSkills[fullKey].orEmpty()
-            draftSkills[fullKey] = resolvedSkills
-            draftUpdatedAt[fullKey] = now
-            if (text.isEmpty()) draftCursors.remove(fullKey)
+            val previous = drafts[fullKey] ?: SyncedDraft(key)
+            val next = previous.edited(text, skills ?: previous.skills, System.currentTimeMillis())
+            cacheDraft(serverId, next)
+            scheduleDraftUpload(serverId, next)
         }
-        scope.launch {
-            db.dao().saveDraft(DraftEntity(serverId, key, text, now))
-            if (resolvedSkills.isEmpty()) db.dao().deleteDraft(serverId, draftSkillsStorageKey(key))
-            else db.dao().saveDraft(DraftEntity(serverId, draftSkillsStorageKey(key), JSONArray(resolvedSkills).toString(), now))
+    }
+
+    private fun cacheDraft(serverId: String, draft: SyncedDraft) {
+        val fullKey = "$serverId|${draft.scopeKey}"
+        pendingDraftJobs.remove(fullKey)?.cancel()
+        drafts[fullKey] = draft
+        if (draft.text.isEmpty()) draftCursors.remove(fullKey)
+        persistenceScope.launch {
+            draftDbMutex.withLock {
+                if (synchronized(draftCursorsLock) { drafts[fullKey] } != draft) return@withLock
+                db.dao().saveDraftPair(
+                    DraftEntity(serverId, draft.scopeKey, draft.text, draft.updatedAt),
+                    DraftEntity(serverId, draftSkillsStorageKey(draft.scopeKey), JSONArray(draft.skills).toString(), draft.updatedAt),
+                )
+            }
         }
-        if (syncRemote) {
-            val pending = PendingDraftUpload(serverId, profileId, projectName, chatId, text, resolvedSkills, now)
-            pendingDraftUpload = pending
-            draftSyncJob?.cancel()
-            draftSyncJob = scope.launch {
-                delay(800)
-                if (pendingDraftUpload === pending) {
-                    pendingDraftUpload = null
-                    uploadDraftToServer(pending)
-                }
+    }
+
+    private fun scheduleDraftUpload(serverId: String, draft: SyncedDraft, delayMs: Long = 800L) {
+        val fullKey = "$serverId|${draft.scopeKey}"
+        pendingDraftJobs.remove(fullKey)?.cancel()
+        pendingDraftJobs[fullKey] = scope.launch {
+            delay(delayMs)
+            // Even an empty draft is a pending write. Back off while offline and
+            // abandon the retry immediately when a newer edit replaces it.
+            var waitMs = 2_000L
+            for (attempt in 0..5) {
+                currentCoroutineContext().ensureActive()
+                if (uploadDraftToServer(serverId, draft) || !appInForeground || attempt == 5) break
+                delay(waitMs)
+                waitMs = (waitMs * 2).coerceAtMost(60_000L)
+            }
+            synchronized(draftCursorsLock) {
+                if (pendingDraftJobs[fullKey] === coroutineContext[Job]) pendingDraftJobs.remove(fullKey)
             }
         }
     }
 
     fun flushPendingDraft() {
-        draftSyncJob?.cancel()
-        draftSyncJob = null
-        val pending = pendingDraftUpload ?: return
-        pendingDraftUpload = null
-        scope.launch { uploadDraftToServer(pending) }
-    }
-
-    private suspend fun uploadDraftToServer(upload: PendingDraftUpload) {
-        val server = _ui.value.activeServer ?: return
-        if (server.id != upload.serverId) return
-        val token = store.loadToken(server.id) ?: return
-        runCatching {
-            api.saveDraft(
-                server.baseUrl,
-                token,
-                upload.profileId,
-                upload.projectName,
-                upload.chatId,
-                upload.text,
-                upload.skills,
-                upload.updatedAt,
-            )
+        val serverId = _ui.value.activeServer?.id ?: return
+        synchronized(draftCursorsLock) {
+            for (key in pendingDraftJobs.keys.toList()) {
+                drafts[key]?.let { scheduleDraftUpload(serverId, it, delayMs = 0) }
+            }
         }
     }
 
-    suspend fun syncDraftFromServer(profileId: String, projectName: String, chatId: String?) = withContext(Dispatchers.IO) {
-        val server = _ui.value.activeServer ?: return@withContext
-        val token = store.loadToken(server.id) ?: return@withContext
-        val key = "$profileId/$projectName/${chatId ?: "new"}"
-        val fullKey = "${server.id}|$key"
+    private fun uploadDraftToServer(serverId: String, draft: SyncedDraft): Boolean {
+        val server = _ui.value.activeServer?.takeIf { it.id == serverId } ?: return false
+        if (!isCurrentDraft(draft)) return true
+        val token = store.loadToken(serverId) ?: return false
+        val (profile, project, chat) = draft.scopeKey.split('/', limit = 3)
+        return runCatching {
+            api.saveDraft(server.baseUrl, token, profile, project, chat, draft.text, draft.skills, draft.updatedAt)
+        }.isSuccess
+    }
+
+    suspend fun syncDraftFromServer(profileId: String, projectName: String, chatId: String?): Boolean = withContext(Dispatchers.IO) {
+        val epoch = _ui.value.serverEpoch
+        val server = _ui.value.activeServer ?: return@withContext false
+        val token = store.loadToken(server.id) ?: return@withContext false
         val local = loadDraftBundle(profileId, projectName, chatId)
         val remote = runCatching {
             api.getDraft(server.baseUrl, token, profileId, projectName, chatId)
-        }.getOrNull() ?: return@withContext
-        val currentLocalAt = synchronized(draftCursorsLock) { draftUpdatedAt[fullKey] ?: local.updatedAt }
-        if (remote.updatedAt > currentLocalAt) {
-            synchronized(draftCursorsLock) {
-                draftTexts[fullKey] = remote.text
-                draftSkills[fullKey] = remote.skills
-                draftUpdatedAt[fullKey] = remote.updatedAt
-                if (remote.text.isEmpty()) draftCursors.remove(fullKey)
+        }.getOrNull() ?: return@withContext false
+        currentCoroutineContext().ensureActive()
+        val fullKey = "${server.id}|${local.scopeKey}"
+        val upload = synchronized(draftCursorsLock) {
+            if (_ui.value.serverEpoch != epoch) return@withContext false
+            val current = drafts[fullKey] ?: return@withContext false
+            when (decideDraftSync(local, current, remote)) {
+                DraftSync.ACCEPT -> {
+                    cacheDraft(server.id, remote)
+                    _ui.update { if (it.serverEpoch == epoch) it.copy(syncedDraft = remote) else it }
+                    null
+                }
+                DraftSync.UPLOAD -> current
+                DraftSync.KEEP -> null
             }
-            db.dao().saveDraft(DraftEntity(server.id, key, remote.text, remote.updatedAt))
-            if (remote.skills.isEmpty()) db.dao().deleteDraft(server.id, draftSkillsStorageKey(key))
-            else db.dao().saveDraft(DraftEntity(server.id, draftSkillsStorageKey(key), JSONArray(remote.skills).toString(), remote.updatedAt))
-            _ui.update { it.copy(syncedDraft = remote.copy(scopeKey = key)) }
-        } else if (currentLocalAt > remote.updatedAt && (local.text.isNotEmpty() || local.skills.isNotEmpty())) {
-            uploadDraftToServer(
-                PendingDraftUpload(server.id, profileId, projectName, chatId, local.text, local.skills, currentLocalAt),
-            )
         }
+        upload == null || uploadDraftToServer(server.id, upload)
     }
 
     suspend fun sendPrompt(text: String, files: List<AttachmentDraft>, skills: List<String>, queue: Boolean = false): Boolean {
@@ -1601,40 +1639,83 @@ class UtaruRepository(
             }
             return true
         }
-        var sessionId = active.sessionId ?: return false
-        var ok = runAuthed { base, tok ->
-            api.sendPrompt(base, tok, sessionId, text, files, skills, queue)
-            true
-        } ?: false
-        if (!ok && active.chatId != null) {
-            val reattached = reattachActiveChat(active)
-            val freshSessionId = _ui.value.activeChat?.sessionId
-            if (reattached && !freshSessionId.isNullOrBlank()) {
-                sessionId = freshSessionId
-                ok = runAuthed { base, tok ->
-                    api.sendPrompt(base, tok, sessionId, text, files, skills, queue)
-                    true
-                } ?: false
+        val state = _ui.value
+        val serverId = state.activeServer?.id ?: return false
+        val sessionId = active.sessionId ?: return false
+        val key = "${active.profileId}/${active.projectName}/${active.draftChatId ?: "new"}"
+        val current = synchronized(draftCursorsLock) { drafts["$serverId|$key"] }
+        val version = current?.takeIf { it.text == text && it.skills == skills }?.updatedAt ?: 0L
+        val ok = deliver(active, text, files, skills, queue, version)
+        if (ok && state.serverEpoch == _ui.value.serverEpoch) {
+            synchronized(draftCursorsLock) {
+                val draft = drafts["$serverId|$key"]
+                val cleared = draft?.acknowledge(version, text, skills)
+                if (cleared != null && version > 0) cacheDraft(serverId, cleared)
+                if (draft == null || cleared != null || (draft.text.isEmpty() && draft.skills.isEmpty())) {
+                    _ui.update {
+                        val now = it.activeChat
+                        if (now?.editorKey == active.editorKey && now.chatId != null) {
+                            it.copy(activeChat = now.copy(draftChatId = now.chatId))
+                        } else it
+                    }
+                }
+            }
+            if (_ui.value.activeChat?.sessionId == sessionId) {
+                if (chatSocket == null || _ui.value.chatConnection != "open") forceReconnectChat(sessionId)
+                else armChatSyncTimeout(sessionId, chatSocketGen, delayMs = 2_500L)
             }
         }
-        if (ok) {
-            saveDraft(active.profileId, active.projectName, active.chatId, "", emptyList(), syncRemote = false)
-            val ws = chatSocket
-            if (ws == null || _ui.value.chatConnection != "open") {
-                forceReconnectChat(sessionId)
-            } else {
-                armChatSyncTimeout(sessionId, chatSocketGen, delayMs = 2_500L)
+        return ok
+    }
+
+    private suspend fun deliver(
+        active: ActiveChatScope,
+        text: String,
+        files: List<AttachmentDraft>,
+        skills: List<String>,
+        queue: Boolean,
+        version: Long?,
+        split: Boolean = false,
+    ): Boolean {
+        val sid = active.sessionId ?: return false
+        val serverId = _ui.value.activeServer?.id ?: return false
+        val scopeKey = "$serverId|$split|${active.profileId}/${active.projectName}/${active.draftChatId ?: "new"}"
+        var ambiguous = false
+        var missing = false
+        val ok = runAuthed { base, tok ->
+            val fingerprint = promptFingerprint(text, files, skills, queue, version)
+            val id = attempts.begin(scopeKey, fingerprint)
+            try {
+                api.sendPrompt(base, tok, sid, text, files, skills, queue, id, version, active.draftChatId == null)
+                attempts.finish(scopeKey, id)
+                true
+            } catch (e: Exception) {
+                missing = e is UtaruException && e.code == "UTR-034"
+                ambiguous = e !is UtaruException || e.code == "UTR-678" || (e.status !in 400..499 && e.code != "UTM-009")
+                if (!ambiguous) attempts.finish(scopeKey, id)
+                throw e
+            }
+        } == true
+        if (!ok && (ambiguous || missing)) {
+            // A dropped HTTP response does not imply the server rejected the
+            // prompt. Reconcile the history and queue without another POST.
+            val same = if (split) _ui.value.split.scope?.editorKey else _ui.value.activeChat?.editorKey
+            if (same == active.editorKey) {
+                val snapshot = if (!missing) runAuthed { base, tok -> api.chatSnapshot(base, tok, sid) } else null
+                if (split && _ui.value.split.scope?.sessionId == sid) {
+                    if (snapshot != null) applySplitPacket(snapshot) else if (missing && active.chatId != null) reattachSplitChat(active)
+                } else if (!split && _ui.value.activeChat?.sessionId == sid) {
+                    if (snapshot != null) applyChatPacket(snapshot) else if (active.chatId != null) reattachActiveChat(active)
+                }
+                if (ambiguous) setError(i18n(2300))
             }
         }
         return ok
     }
 
     suspend fun sendSplitPrompt(text: String): Boolean {
-        val sid = _ui.value.split.scope?.sessionId ?: return false
-        return runAuthed { base, tok ->
-            api.sendPrompt(base, tok, sid, text, emptyList(), emptyList(), false)
-            true
-        } ?: false
+        val active = _ui.value.split.scope ?: return false
+        return deliver(active, text, emptyList(), emptyList(), false, null, split = true)
     }
 
     suspend fun chatCommand(action: String, extra: JSONObject = JSONObject()): JSONObject? {
@@ -1684,12 +1765,25 @@ class UtaruRepository(
             }
         }
         val sessionId = active.sessionId ?: return null
-        val payload = JSONObject(extra.toString()).put("id", sessionId)
+        val payload = JSONObject().apply { for (key in extra.keys()) put(key, extra.get(key)) }.put("id", sessionId)
         val res = runAuthed { base, tok -> api.chatAction(base, tok, action, payload) }
-        if ((action == "fork" || action == "edit") && res != null && res.optBoolean("forked")) {
-            val newChat = res.optString("chat").takeIf { it.isNotBlank() }
-            if (newChat != null) {
-                openChat(active.profileId, active.projectName, newChat)
+        if (res != null && (action == "fork" || (action == "edit" && res.optBoolean("forked")))) {
+            if (_ui.value.activeChat?.editorKey != active.editorKey) return res
+            val chat = if (res.isNull("chat")) null else res.optString("chat").takeIf { it.isNotBlank() }
+            val profile = res.optString("profile", active.profileId)
+            val project = res.optString("project", active.projectName)
+            val text = if (res.isNull("text")) "" else res.optString("text")
+            openChat(profile, project, chat)
+            if (text.isNotBlank()) {
+                val opening = _ui.value.activeChat
+                openChatJob?.join()
+                val target = _ui.value.activeChat
+                if (target != null && target.editorKey == opening?.editorKey) {
+                    if (target.sessionId == null || !deliver(target, text, emptyList(), emptyList(), false, null)) {
+                        receiveSharedInput(text, emptyList())
+                        return null
+                    }
+                }
             }
         }
         return res
@@ -1748,16 +1842,15 @@ class UtaruRepository(
         }
     }
 
+    @Synchronized
     private fun connectEvents() {
         if (!appInForeground) return
         eventsReconnectJob?.cancel()
         eventsSocket?.close(1000, "Reconnect")
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
-        synchronized(eventsLock) {
-            bufferingEvents = true
-            pendingEvents.clear()
-        }
+        eventsProcessor?.cancel()
+        val packets = Channel<JSONObject>(capacity = 256)
         eventsSocket = api.openEventsSocket(
             server.baseUrl,
             token,
@@ -1770,11 +1863,13 @@ class UtaruRepository(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (eventsSocket !== webSocket) return
-                    runCatching { handleEventsPacket(server.id, text) }
+                    val packet = runCatching { JSONObject(text) }.getOrNull()
+                    if (packet == null || packets.trySend(packet).isFailure) eventsOutOfSync(webSocket)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (eventsSocket !== webSocket) return
+                    packets.close()
                     eventsSocket = null
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
@@ -1787,6 +1882,7 @@ class UtaruRepository(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (eventsSocket !== webSocket) return
+                    packets.close()
                     eventsSocket = null
                     appEventsActive = false
                     _ui.update { it.copy(eventsConnected = false) }
@@ -1798,65 +1894,59 @@ class UtaruRepository(
                 }
             },
         )
+        val socket = eventsSocket ?: return
+        eventsProcessor = scope.launch {
+            for (packet in packets) {
+                if (eventsSocket !== socket) break
+                val ok = try {
+                    handleEventsPacket(server.id, socket, packet)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                if (!ok) {
+                    eventsOutOfSync(socket)
+                    break
+                }
+            }
+        }
     }
 
-    private fun handleEventsPacket(serverId: String, raw: String) {
-        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return
+    @Synchronized
+    private fun eventsOutOfSync(socket: WebSocket) {
+        if (eventsSocket !== socket) return
+        eventsSocket = null
+        appEventsActive = false
+        socket.cancel()
+        _ui.update { it.copy(eventsConnected = false) }
+        scheduleEventsReconnect()
+    }
+
+    private suspend fun handleEventsPacket(serverId: String, socket: WebSocket, o: JSONObject): Boolean {
         when (o.optString("type")) {
             "ready" -> {
-                val cursor = o.optString("cursor")
                 val saved = _ui.value.activeServer?.lastCursor.orEmpty()
-                scope.launch {
-                    var ok = true
-                    if (saved.isNotEmpty()) {
-                        val delta = runAuthed { base, tok -> api.changes(base, tok, saved) }
-                        if (delta == null) {
-                            ok = false
-                        } else if (delta.reset) {
-                            // Server restarted: reload everything and re-open active session cleanly
-                            ok = refreshState() != null
-                            _ui.value.activeChat?.takeIf { !it.isDemo }?.let { ac ->
-                                openChat(ac.profileId, ac.projectName, ac.chatId)
-                            }
-                        } else if (delta.domains.isNotEmpty()) {
-                            applyDomainChanges(delta.domains)
-                        }
-                    } else {
-                        ok = refreshState() != null
-                    }
-                    if (ok && cursor.isNotEmpty()) {
-                        store.updateCursor(serverId, cursor)
-                        _ui.update { it.copy(activeServer = store.activeServer()) }
-                    }
-                    val replay = synchronized(eventsLock) {
-                        bufferingEvents = false
-                        pendingEvents.toList().also { pendingEvents.clear() }
-                    }
-                    if (replay.isNotEmpty()) applyDomainChanges(replay)
+                if (saved.isEmpty()) {
+                    if (!applyDomainChanges(listOf("state", "drafts"))) return false
+                } else {
+                    val delta = runAuthed { base, tok -> api.changes(base, tok, saved) } ?: return false
+                    if (delta.reset) {
+                        if (!applyDomainChanges(listOf("state", "usage", "appearance", "voice", "notifications", "drafts"))) return false
+                        val active = _ui.value.activeChat
+                        if (active != null && !active.isDemo && !reattachActiveChat(active)) return false
+                        val split = _ui.value.split.scope
+                        if (split != null && !reattachSplitChat(split)) return false
+                    } else if (!applyDomainChanges(delta.domains + "drafts")) return false
                 }
             }
             "changed" -> {
-                val domains = o.optJSONArray("domains")?.let { arr -> List(arr.length()) { arr.optString(it) } }.orEmpty()
-                val cursor = o.optString("cursor")
-                val buffered = synchronized(eventsLock) {
-                    if (bufferingEvents) {
-                        pendingEvents.addAll(domains)
-                        true
-                    } else false
-                }
-                if (!buffered) {
-                    scope.launch {
-                        applyDomainChanges(domains)
-                        if (cursor.isNotEmpty()) {
-                            store.updateCursor(serverId, cursor)
-                            _ui.update { it.copy(activeServer = store.activeServer()) }
-                        }
-                    }
-                }
+                val domains = o.optJSONArray("domains")?.let { arr -> List(arr.length()) { arr.optString(it) } } ?: return false
+                if (!applyDomainChanges(domains)) return false
             }
             "notification" -> {
                 val channel = _ui.value.activeServer?.let { store.notificationChannel(it.id) } ?: _ui.value.notificationChannel
-                if (!NotificationHelper.shouldShowDirectSocketAlert(channel)) return
+                if (!NotificationHelper.shouldShowDirectSocketAlert(channel) || !store.notificationsEnabled(serverId)) return true
                 val title = o.optString("title")
                 val body = o.optString("body")
                 if (title.isNotBlank() || body.isNotBlank()) {
@@ -1867,39 +1957,48 @@ class UtaruRepository(
                         o.optString("project"),
                         o.optString("chat"),
                         o.optString("profile"),
+                        serverId,
+                        o.optString("botId"),
+                        o.optString("taskId"),
                     )
                 }
+                return true
+            }
+            else -> return true
+        }
+        val cursor = o.optString("cursor")
+        synchronized(this) {
+            if (socket !== eventsSocket || serverId != _ui.value.activeServer?.id) return false
+            if (cursor.isNotEmpty()) {
+                store.updateCursor(serverId, cursor)
+                _ui.update { it.copy(activeServer = it.activeServer?.copy(lastCursor = cursor)) }
             }
         }
+        return true
     }
 
-    private suspend fun applyDomainChanges(domains: List<String>) {
+    private suspend fun applyDomainChanges(domains: List<String>): Boolean {
         val set = domains.toSet()
         val stateDomains = setOf(
             "state", "projects", "project-lists", "profiles", "chats", "bots",
-            "preferences", "security", "policy", "auth", "cli", "recovery", "sessions", "schedule",
+            "preferences", "security", "policy", "auth", "cli", "recovery", "sessions", "schedule", "proxy",
         )
-        if (set.any { it in stateDomains }) {
-            refreshState()
-        }
+        var ok = true
+        if (set.any { it in stateDomains } && refreshState() == null) ok = false
         if ("usage" in set) {
-            _ui.value.state.profiles.forEach { refreshUsage(it.id, false) }
-        }
-        if ("appearance" in set) {
-            refreshAppearance(refresh = false)
-        }
-        if ("voice" in set) {
-            refreshVoiceConfig()
-        }
-        if ("notifications" in set) {
-            refreshNotificationSettings()
-        }
-        if ("drafts" in set) {
-            val active = _ui.value.activeChat
-            if (active != null && !active.isDemo) {
-                syncDraftFromServer(active.profileId, active.projectName, active.chatId)
+            for (profile in _ui.value.state.profiles) {
+                if (profile.provider == "codex" && !profile.signedIn) continue
+                if (refreshUsage(profile.id, false) == null) ok = false
             }
         }
+        if ("appearance" in set && !refreshAppearance()) ok = false
+        if ("voice" in set && !refreshVoiceConfig()) ok = false
+        if ("notifications" in set && !refreshNotificationSettings()) ok = false
+        if ("drafts" in set) {
+            val active = _ui.value.activeChat
+            if (active != null && !active.isDemo && !syncDraftFromServer(active.profileId, active.projectName, active.draftChatId)) ok = false
+        }
+        return ok
     }
 
     private fun scheduleEventsReconnect() {
@@ -1994,12 +2093,22 @@ class UtaruRepository(
         }
     }
 
+    private suspend fun reattachSplitChat(split: ActiveChatScope): Boolean {
+        val session = runAuthed { base, tok ->
+            api.startSession(base, tok, split.profileId, split.projectName, split.chatId)
+        } ?: return false
+        val updated = split.copy(chatId = session.chat ?: split.chatId, sessionId = session.id)
+        _ui.update { if (it.split.scope == split) it.copy(split = it.split.copy(scope = updated, info = session)) else it }
+        connectSplitSocket(session.id)
+        return true
+    }
+
     private suspend fun reattachActiveChat(active: ActiveChatScope, fromReconnect: Boolean = false): Boolean {
         val session = runAuthed { base, tok ->
             api.startSession(base, tok, active.profileId, active.projectName, active.chatId)
         } ?: return false
         val current = _ui.value.activeChat ?: return false
-        if (current.profileId != active.profileId || current.projectName != active.projectName || current.chatId != active.chatId) return false
+        if (current.editorKey != active.editorKey || current.sessionId != active.sessionId) return true
         val updated = current.copy(chatId = session.chat ?: current.chatId, sessionId = session.id)
         _ui.update { it.copy(activeChat = updated, chatInfo = session) }
         connectChatSocket(session.id, fromReconnect = fromReconnect)
@@ -2040,7 +2149,9 @@ class UtaruRepository(
         }
     }
 
+    @Synchronized
     private fun connectChatSocket(sessionId: String, fromReconnect: Boolean = false) {
+        if (!appInForeground || _ui.value.activeChat?.sessionId != sessionId) return
         if (fromReconnect) closeChatSocketOnly("Reconnect") else closeChatSocketQuietly("Reconnect")
         val server = _ui.value.activeServer ?: return
         val token = store.loadToken(server.id) ?: return
@@ -2109,7 +2220,9 @@ class UtaruRepository(
         chatSocket = api.openChatSocket(server.baseUrl, token, sessionId, listener)
     }
 
+    @Synchronized
     private fun connectSplitSocket(sessionId: String) {
+        if (!appInForeground || _ui.value.split.scope?.sessionId != sessionId) return
         splitReconnectJob?.cancel()
         splitSocket?.close(1000, "Reconnect split")
         val server = _ui.value.activeServer ?: return
@@ -2120,11 +2233,13 @@ class UtaruRepository(
             sessionId,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (splitSocket !== webSocket) return
                     _ui.update { it.copy(split = it.split.copy(connection = "open")) }
                     webSocket.send(JSONObject().put("viewing", splitChatViewing).toString())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (splitSocket !== webSocket) return
                     val o = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (o.optString("type")) {
                         "web-chat" -> runCatching { applySplitPacket(JsonParsers.parseChatPacket(o)) }
@@ -2159,6 +2274,8 @@ class UtaruRepository(
                         sentAt = item.sentAt ?: prev.sentAt,
                         durationMs = item.durationMs ?: prev.durationMs,
                         turnId = item.turnId ?: prev.turnId,
+                        forkTurn = item.forkTurn ?: prev.forkTurn,
+                        editTurn = if (item.raw.has("editTurn")) item.editTurn else prev.editTurn,
                         files = if (item.files.isNotEmpty()) item.files else prev.files,
                         skills = if (item.skills.isNotEmpty()) item.skills else prev.skills,
                     )
@@ -2287,8 +2404,11 @@ class UtaruRepository(
         }
     }
 
+    @Synchronized
     private fun disconnectSockets() {
+        chatSocketGen++
         appEventsActive = false
+        eventsProcessor?.cancel()
         eventsReconnectJob?.cancel()
         chatReconnectJob?.cancel()
         clearChatWatchdogs()
@@ -2305,7 +2425,14 @@ class UtaruRepository(
     private fun formatError(e: Exception): String = when (e) {
         is UtaruException -> {
             val req = e.requestId?.let { " [$it]" }.orEmpty()
-            "${e.code} · ${e.message}$req"
+            val message = when (e.code) {
+                "UTM-009", "UTR-245" -> i18n(1335)
+                "UTR-685" -> i18n(2301)
+                "UTR-686" -> i18n(2302)
+                "UTR-688" -> i18n(2303)
+                else -> e.message
+            }
+            "${e.code} · $message$req"
         }
         is IOException -> "UTM-004 · ${e.message ?: "Network request failed"}"
         is JSONException -> "UTM-003 · ${e.message ?: "Invalid server response"}"

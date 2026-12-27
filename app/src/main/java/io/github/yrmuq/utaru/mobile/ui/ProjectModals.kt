@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.StateSnapshot
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
@@ -576,6 +577,9 @@ fun ProjectSettingsDialog(
     val isRu = t.code == "ru"
 
     val remote = state.state.remotes[project.name]
+    var remoteBusy by remember(project.name) { mutableStateOf(false) }
+    var remoteError by remember(project.name) { mutableStateOf<String?>(null) }
+    var remoteUnknown by remember(project.name) { mutableStateOf(false) }
 
     LaunchedEffect(project.name) {
         val res = repo.runAuthed { b, tok -> repo.api.get(b, "policy?project=${UtaruUrls.encodeSegment(project.name)}", tok) }
@@ -729,29 +733,40 @@ fun ProjectSettingsDialog(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                val remStatus = remote?.status ?: "disabled"
+                                val remStatus = if (remoteUnknown) "unknown" else state.state.remoteStatusFor(project.name)
                                 val remEnabled = remStatus == "enabled" || remStatus == "starting"
                                 val remLabel = when (remStatus) {
                                     "enabled" -> t(62)
                                     "starting" -> t(63)
                                     "stopping" -> t(76)
+                                    "unknown" -> t(1061)
                                     else -> t(61)
                                 }
                                 UtaruActionButton(
+                                    enabled = !remoteBusy && remStatus != "stopping",
                                     danger = remEnabled,
                                     onClick = {
+                                        remoteBusy = true
+                                        remoteError = null
                                         scope.launch {
-                                            repo.runAuthed { b, tok ->
+                                            val toggling = remStatus != "unknown"
+                                            val result = if (!toggling) null else repo.runAuthed(onError = { remoteError = it }) { b, tok ->
                                                 repo.api.post(b, "projects/remote", tok, JSONObject().put("project", project.name).put("enabled", !remEnabled))
                                             }
-                                            repo.refreshState()
+                                            val refreshed = repo.refreshState()?.remoteStatusFor(project.name)
+                                            remoteUnknown = refreshed == null || refreshed == "unknown"
+                                            if (toggling && remoteError == null) {
+                                                val expected = if (remEnabled) setOf("disabled", "stopping") else setOf("enabled", "starting")
+                                                if (result?.optString("status") !in expected || refreshed !in expected) remoteError = t(2415)
+                                            }
+                                            remoteBusy = false
                                         }
                                     },
-                                ) { Text(remLabel, style = MaterialTheme.typography.bodySmall) }
+                                ) { Text(if (remoteBusy) t(378) else remLabel, style = MaterialTheme.typography.bodySmall) }
 
                                 if (remStatus == "enabled" && !remote?.url.isNullOrBlank()) {
                                     UtaruActionButton(onClick = {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, remote!!.url.toUri())) }
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, remote.url.toUri())) }
                                     }) {
                                         Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(14.dp))
                                         Text(t(75), style = MaterialTheme.typography.bodySmall)
@@ -762,6 +777,12 @@ fun ProjectSettingsDialog(
                                     Text(t(294), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            if (remoteUnknown || state.state.remoteStatusFor(project.name) == "unknown") {
+                                Text(t(2416), color = p.warning, style = MaterialTheme.typography.bodySmall)
+                            } else if (remote?.status == "failed") {
+                                Text(remote.error.ifBlank { t(2415) }, color = p.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            remoteError?.let { FormError(it) { remoteError = null } }
                         }
 
                         "tools" -> {
@@ -1380,5 +1401,13 @@ fun ProjectDiffDialog(
                 }
             }
         }
+    }
+}
+
+internal fun StateSnapshot.remoteStatusFor(project: String): String {
+    val entry = remotes[project] ?: return if (remotesKnown) "disabled" else "unknown"
+    return when (entry.status) {
+        "enabled", "starting", "stopping", "failed", "disabled" -> entry.status
+        else -> "unknown"
     }
 }

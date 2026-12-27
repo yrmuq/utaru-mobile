@@ -42,6 +42,22 @@ class I18n(
         }
     }
 
+    fun usageReason(issue: String) = invoke(when (issue) {
+        "network" -> 1682
+        "flags" -> 265
+        "auth", "setup" -> 268
+        "rate-limit" -> 269
+        "service" -> 270
+        "no-quota" -> 271
+        "invalid-response" -> 272
+        else -> 267
+    })
+
+    fun usageErrorText(usage: UsageSnapshot): String {
+        val issue = usage.issue?.takeIf { it.isNotBlank() } ?: return ""
+        return listOfNotNull(issue, usageReason(issue), usage.detail?.takeIf { it.isNotBlank() }).joinToString("\n")
+    }
+
     fun localizeEffort(id: String): String = when (id.lowercase(Locale.ROOT)) {
         "none" -> invoke(400)
         "minimal" -> invoke(401)

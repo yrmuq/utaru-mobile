@@ -89,6 +89,7 @@ class ServerStore(context: Context) {
             remove("notif_channel_$id")
             remove("notif_enabled_$id")
             remove("fcm_client_$id")
+            remove("cached_appearance_$id")
         }
     }
 
@@ -108,7 +109,7 @@ class ServerStore(context: Context) {
         prefs.edit { remove("tok_$serverId") }
     }
 
-    fun updateCursor(serverId: String, cursor: String) = synchronized(lock) {
+    fun updateCursor(serverId: String, cursor: String): Unit = synchronized(lock) {
         val existing = listServers()
         val idx = existing.indexOfFirst { it.id == serverId }
         if (idx < 0) return
@@ -257,9 +258,9 @@ class ServerStore(context: Context) {
         set(value) = prefs.edit { putStringSet("expanded_projects", value) }
 
     var cachedAppearanceJson: String?
-        get() = prefs.getString("cached_appearance", null)
+        get() = prefs.getString("cached_appearance_${activeServerId()}", null)
         set(value) = prefs.edit {
-            if (value == null) remove("cached_appearance") else putString("cached_appearance", value)
+            if (value == null) remove("cached_appearance_${activeServerId()}") else putString("cached_appearance_${activeServerId()}", value)
         }
 
     var devMetricsJson: String?

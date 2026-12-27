@@ -243,19 +243,38 @@ fun ChatRecoveryDialog(
     var loading by remember { mutableStateOf(true) }
     var deleteConfirmTarget by remember { mutableStateOf<JSONObject?>(null) }
     val targetProjects = remember { mutableStateMapOf<String, String>() }
+    var error by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<String?>(null) }
+    var failures by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+
+    fun request(action: suspend () -> Unit) {
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                action()
+                repo.refreshState()
+            } finally {
+                progress = null
+                loading = false
+            }
+        }
+    }
 
     fun reload() {
-        scope.launch {
-            loading = true
-            data = repo.runAuthed { b, tok -> repo.api.get(b, "recovery", tok) }
-            loading = false
-            repo.refreshState()
+        request {
+            val result = repo.runAuthed(onError = { error = it }) { b, tok -> repo.api.get(b, "recovery", tok) }
+            if (result != null) {
+                failures = emptyList()
+                data = result
+            }
         }
     }
     LaunchedEffect(Unit) { reload() }
 
     val issues = remember(data) { data?.optJSONArray("issues").toObjectList() }
     val projects = remember(data) { data?.optJSONArray("projects").toStringList() }
+    val unavailable = remember(data) { data?.optJSONArray("unavailable").toStringList() }
 
     fun defaultProjectFor(issue: JSONObject): String {
         val suggested = issue.optString("suggestedProject")
@@ -296,8 +315,9 @@ fun ChatRecoveryDialog(
             if (issues.isNotEmpty()) {
                 UtaruActionButton(
                     accent = true,
+                    enabled = !loading,
                     onClick = {
-                        val arr = JSONArray()
+                        val items = mutableListOf<JSONObject>()
                         issues.forEach { issue ->
                             val prof = issue.optString("profile")
                             val id = issue.optString("id")
@@ -306,11 +326,20 @@ fun ChatRecoveryDialog(
                             val entry = JSONObject().put("profile", prof).put("id", id)
                             if (kind.isNotBlank()) entry.put("kind", kind)
                             if (kind != "corrupt-ui-json" && chosenProj.isNotBlank()) entry.put("project", chosenProj)
-                            arr.put(entry)
+                            items.add(entry)
                         }
-                        scope.launch {
-                            data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix-all", tok, JSONObject().put("items", arr)) }
-                            repo.refreshState()
+                        request {
+                            failures = emptyList()
+                            var processed = 0
+                            for (batch in items.chunked(100)) {
+                                progress = t(2306, "done" to processed.toString(), "total" to items.size.toString())
+                                val result = repo.runAuthed(onError = { error = it }) { b, tok ->
+                                    repo.api.post(b, "recovery/fix-all", tok, JSONObject().put("items", JSONArray(batch)))
+                                } ?: break
+                                data = result
+                                failures = failures + result.optJSONArray("failures").toObjectList()
+                                processed += batch.size
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -321,9 +350,18 @@ fun ChatRecoveryDialog(
         },
     ) {
         Text(t(703), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        if (loading && data == null) {
-            Text(t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-        } else if (issues.isEmpty()) {
+        error?.let { Text(it, color = p.error, style = MaterialTheme.typography.bodySmall) }
+        if (loading) Text(progress ?: t(1206), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+        if (unavailable.isNotEmpty()) {
+            val profiles = repo.ui.value.state.profiles
+            val accounts = unavailable.joinToString { id -> profiles.find { it.id == id }?.label ?: id }
+            Text(t(2307, "accounts" to accounts), style = MaterialTheme.typography.bodySmall, color = p.warning)
+        }
+        if (failures.isNotEmpty()) {
+            val codes = failures.map { it.optString("code") }.distinct().joinToString()
+            Text(t(2308, "count" to failures.size.toString(), "codes" to codes), color = p.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (issues.isEmpty() && data != null && unavailable.isEmpty() && failures.isEmpty() && !loading && error == null) {
             UtaruPanelCard(
                 backgroundColor = p.buttons.copy(alpha = 0.4f),
                 cornerRadius = 10.dp,
@@ -357,6 +395,9 @@ fun ChatRecoveryDialog(
                         updatedAt.takeIf { it.isNotBlank() },
                     ).joinToString(" · ")
                     Text(meta, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    failures.find { it.optString("id") == id && it.optString("profile") == prof }?.let {
+                        Text(it.optString("code"), style = MaterialTheme.typography.labelSmall, color = p.error)
+                    }
                     if (!isCorruptUi && projects.isNotEmpty()) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -364,6 +405,7 @@ fun ChatRecoveryDialog(
                         ) {
                             projects.forEach { pr ->
                                 UtaruActionButton(
+                                    enabled = !loading,
                                     onClick = { targetProjects[key] = pr },
                                     selected = chosenProj == pr,
                                     padding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
@@ -376,13 +418,16 @@ fun ChatRecoveryDialog(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         UtaruActionButton(
                             accent = true,
+                            enabled = !loading && (isCorruptUi || chosenProj.isNotBlank()),
                             onClick = {
-                                scope.launch {
+                                request {
                                     val body = JSONObject().put("profile", prof).put("id", id)
                                     if (kind.isNotBlank()) body.put("kind", kind)
                                     if (!isCorruptUi && chosenProj.isNotBlank()) body.put("project", chosenProj)
-                                    data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/fix", tok, body) }
-                                    repo.refreshState()
+                                    repo.runAuthed(onError = { error = it }) { b, tok -> repo.api.post(b, "recovery/fix", tok, body) }?.let { result ->
+                                        failures = failures.filterNot { it.optString("profile") == prof && it.optString("id") == id }
+                                        data = result
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -390,6 +435,7 @@ fun ChatRecoveryDialog(
                         if (!isCorruptUi) {
                             UtaruActionButton(
                                 danger = true,
+                                enabled = !loading,
                                 onClick = { deleteConfirmTarget = issue },
                                 modifier = Modifier.weight(1f),
                             ) { Text(t(29), style = MaterialTheme.typography.labelMedium) }
@@ -412,9 +458,13 @@ fun ChatRecoveryDialog(
                 val prof = target.optString("profile")
                 val id = target.optString("id")
                 deleteConfirmTarget = null
-                scope.launch {
-                    data = repo.runAuthed { b, tok -> repo.api.post(b, "recovery/delete", tok, JSONObject().put("profile", prof).put("id", id)) }
-                    repo.refreshState()
+                request {
+                    repo.runAuthed(onError = { error = it }) { b, tok ->
+                        repo.api.post(b, "recovery/delete", tok, JSONObject().put("profile", prof).put("id", id))
+                    }?.let { result ->
+                        failures = failures.filterNot { it.optString("profile") == prof && it.optString("id") == id }
+                        data = result
+                    }
                 }
             },
             onDismiss = { deleteConfirmTarget = null },

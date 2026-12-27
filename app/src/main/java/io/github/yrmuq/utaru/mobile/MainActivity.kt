@@ -6,8 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +58,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
+import io.github.yrmuq.utaru.mobile.data.AttachmentInput
+import io.github.yrmuq.utaru.mobile.data.NotificationTarget
 import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
@@ -93,6 +94,7 @@ class MainActivity : FragmentActivity() {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repo: UtaruRepository
     private var appResumed by mutableStateOf(false)
+    private var pendingRoute by mutableStateOf<NotificationTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,7 +107,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
 
         setContent {
             val state by repo.ui.collectAsState()
@@ -140,11 +142,13 @@ class MainActivity : FragmentActivity() {
                             }
                             AuthScreen(state = state, repo = repo)
                         }
-                        else -> {
+                        else -> key(state.serverEpoch) {
                             UtaruWorkspaceShell(
                                 state = state,
                                 repo = repo,
                                 appResumed = appResumed,
+                                pendingRoute = pendingRoute,
+                                onRouteConsumed = { pendingRoute = null },
                                 onSyncBgService = ::syncBackgroundService,
                             )
                         }
@@ -220,11 +224,19 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         intent ?: return
-        val project = intent.getStringExtra("project")
-        val chat = intent.getStringExtra("chat")
-        val profile = intent.getStringExtra("profile")
-        if (!project.isNullOrBlank() && !profile.isNullOrBlank()) {
-            repo.openChat(profile, project, chat?.takeIf { it.isNotBlank() }, fromNotification = true)
+        val link = intent.data?.takeIf {
+            intent.action == Intent.ACTION_VIEW && it.scheme == "utaru" && it.host == "chat" && it.isHierarchical
+        }
+        if (link != null || intent.action == "io.github.yrmuq.utaru.mobile.OPEN_ALERT") {
+            fun field(key: String) = (if (link != null) link.getQueryParameter(key) else intent.getStringExtra(key))
+                .orEmpty().takeUnless { it == "null" }.orEmpty()
+            val source = if (link != null) repo.ui.value.activeServer?.id.orEmpty() else field("serverId")
+            val route = NotificationTarget(source, field("profile"), field("project"), field("chat"), field("botId"), field("taskId"))
+            if (route.chat.isBlank() && route.botId.isBlank() && link == null) return
+            if (source.isNotBlank() && source != repo.ui.value.activeServer?.id && repo.ui.value.servers.any { it.id == source }) {
+                repo.selectServer(source)
+            }
+            pendingRoute = route
             return
         }
         when (intent.action) {
@@ -236,10 +248,7 @@ class MainActivity : FragmentActivity() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                ioScope.launch {
-                    val files = listOfNotNull(uri?.let(::readSharedUri))
-                    if (!text.isNullOrBlank() || files.isNotEmpty()) repo.receiveSharedInput(text, files)
-                }
+                receiveShare(text, listOfNotNull(uri))
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -248,37 +257,23 @@ class MainActivity : FragmentActivity() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
                 }
-                ioScope.launch {
-                    val files = uris.orEmpty().take(8).mapNotNull(::readSharedUri)
-                    if (files.isNotEmpty()) repo.receiveSharedInput(null, files)
-                }
+                receiveShare(intent.getStringExtra(Intent.EXTRA_TEXT), uris.orEmpty())
             }
         }
     }
 
-    private fun readSharedUri(uri: Uri): AttachmentDraft? = runCatching {
-        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-        var name = "shared"
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) name = c.getString(0) ?: name
+    private fun receiveShare(text: String?, uris: List<Uri>) {
+        val epoch = repo.ui.value.serverEpoch
+        ioScope.launch {
+            val files = mutableListOf<AttachmentDraft>()
+            for (uri in uris.take(8)) {
+                AttachmentInput.read(this@MainActivity, uri, null, files)?.let { files.add(it) }
+            }
+            if (repo.ui.value.serverEpoch != epoch) return@launch
+            if (files.size != uris.size) repo.setError("UTM-009 · ${repo.i18n(1335)}")
+            if (!text.isNullOrBlank() || files.isNotEmpty()) repo.receiveSharedInput(text, files)
         }
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        if (bytes.size > 32 * 1024 * 1024) return null
-        val kind = when {
-            mime.startsWith("image/") -> "image"
-            mime == "application/pdf" || name.endsWith(".pdf", true) -> "pdf"
-            mime.startsWith("audio/") -> "audio"
-            mime.startsWith("video/") -> "video"
-            mime.startsWith("text/") -> "text"
-            else -> "file"
-        }
-        if (kind == "image" && bytes.size > 16 * 1024 * 1024) return null
-        if (kind == "text" && bytes.size <= 180_000) {
-            AttachmentDraft(name, kind, mime, text = String(bytes, Charsets.UTF_8))
-        } else {
-            AttachmentDraft(name, kind, mime, dataBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP))
-        }
-    }.getOrNull()
+    }
 }
 
 private enum class WorkspaceView { CHAT, BOT, GITHUB }
@@ -294,6 +289,8 @@ private fun UtaruWorkspaceShell(
     state: AppUiState,
     repo: UtaruRepository,
     appResumed: Boolean,
+    pendingRoute: NotificationTarget?,
+    onRouteConsumed: () -> Unit,
     onSyncBgService: () -> Unit,
 ) {
     val p = LocalUtaruColors.current
@@ -304,6 +301,8 @@ private fun UtaruWorkspaceShell(
     var showArchived by remember { mutableStateOf(false) }
     var pendingCreateAction by remember { mutableStateOf<SidebarCreateAction?>(null) }
     var workspaceView by remember { mutableStateOf(WorkspaceView.CHAT) }
+    var initialTaskId by remember { mutableStateOf<String?>(null) }
+    var botRouteVersion by remember { mutableIntStateOf(0) }
     var selectedBotId by remember { mutableStateOf<String?>(null) }
     var selectedGithubRepo by remember { mutableStateOf<String?>(null) }
     var githubOpenedFromAll by remember { mutableStateOf(false) }
@@ -349,6 +348,33 @@ private fun UtaruWorkspaceShell(
         val maxWidthPx = with(density) { containerWidth.toPx() }
         // On phone, sidebar is the primary full-screen home view; on wide, shown alongside workspace
         var sidebarOpen by remember(wide) { mutableStateOf(true) }
+
+        // Open existing targets only, after authentication, unlock and a fresh server snapshot.
+        LaunchedEffect(pendingRoute, appResumed) {
+            val route = pendingRoute ?: return@LaunchedEffect
+            if (!appResumed) return@LaunchedEffect
+            val knownServer = route.serverId.isNotBlank() && route.serverId == state.activeServer?.id
+            val snapshot = if (knownServer) repo.refreshState() else null
+            if (snapshot == null || !route.existsIn(snapshot)) {
+                sidebarOpen = true
+                settingsOpen = false
+                repo.setError(repo.i18n(2304))
+            } else {
+                settingsOpen = false
+                sidebarMode = SidebarMode.CHATS
+                if (!wide) sidebarOpen = false
+                if (route.botId.isNotEmpty()) {
+                    initialTaskId = route.taskId
+                    selectedBotId = route.botId
+                    botRouteVersion++
+                    workspaceView = WorkspaceView.BOT
+                } else {
+                    workspaceView = WorkspaceView.CHAT
+                    repo.openChat(route.profile, route.project, route.chat, fromNotification = true)
+                }
+            }
+            onRouteConsumed()
+        }
 
         // React to notification deep-links and Theme Demo requests
         LaunchedEffect(state.pendingOpenChatSignal) {
@@ -425,12 +451,12 @@ private fun UtaruWorkspaceShell(
 
         // On phone, disconnect chat socket immediately when returning to home/bots/projects
         // and clear live chat state after the 260ms slide transition completes (no flash).
-        val shouldClosePhoneChat = !wide && state.activeChat != null && !state.activeChat.isDemo && (sidebarOpen || workspaceView != WorkspaceView.CHAT)
+        val shouldClosePhoneChat = !wide && state.pendingOpenChatSignal == 0 && state.activeChat != null && !state.activeChat.isDemo && (sidebarOpen || workspaceView != WorkspaceView.CHAT)
         LaunchedEffect(shouldClosePhoneChat) {
             if (shouldClosePhoneChat) {
                 repo.detachChatSocket()
                 delay(280)
-                repo.closeChat()
+                if (repo.ui.value.activeChat?.editorKey == state.activeChat?.editorKey) repo.closeChat()
             }
         }
         val activeChatScope = if (inOpenChat) state.activeChat else null
@@ -542,6 +568,7 @@ private fun UtaruWorkspaceShell(
                             scope.launch { repo.restartChat(profId, projName, chatId) }
                         },
                         onOpenBot = { bid ->
+                            initialTaskId = null
                             selectedBotId = bid
                             workspaceView = WorkspaceView.BOT
                             if (!wide) sidebarOpen = false
@@ -565,13 +592,16 @@ private fun UtaruWorkspaceShell(
                         WorkspaceView.BOT -> {
                             val bid = selectedBotId
                             if (bid != null) {
-                                BotChatWorkspace(
-                                    botId = bid,
-                                    state = state,
-                                    repo = repo,
-                                    onClose = { workspaceView = WorkspaceView.CHAT; selectedBotId = null },
-                                    modifier = mod,
-                                )
+                                key(bid, botRouteVersion) {
+                                    BotChatWorkspace(
+                                        botId = bid,
+                                        state = state,
+                                        repo = repo,
+                                        onClose = { workspaceView = WorkspaceView.CHAT; selectedBotId = null },
+                                        modifier = mod,
+                                        initialTaskId = initialTaskId,
+                                    )
+                                }
                             } else {
                                 ChatScreen(
                                     state = state,
@@ -738,6 +768,7 @@ private fun UtaruWorkspaceShell(
                     if (!wide) sidebarOpen = false
                 },
                 onJumpToBot = { bid ->
+                    initialTaskId = null
                     selectedBotId = bid
                     workspaceView = WorkspaceView.BOT
                     if (!wide) sidebarOpen = false
@@ -783,6 +814,7 @@ private fun UtaruWorkspaceShell(
                 showCreateBot = false
                 scope.launch { repo.refreshState() }
                 if (!newId.isNullOrBlank()) {
+                    initialTaskId = null
                     selectedBotId = newId
                     workspaceView = WorkspaceView.BOT
                 }

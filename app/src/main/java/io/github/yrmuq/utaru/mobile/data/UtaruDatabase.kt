@@ -9,6 +9,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 
 @Entity(tableName = "cached_messages", primaryKeys = ["serverId", "profileId", "projectName", "chatId", "messageId"])
 data class CachedMessageEntity(
@@ -70,6 +71,12 @@ interface UtaruDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveDraft(entity: DraftEntity)
+
+    @Transaction
+    suspend fun saveDraftPair(text: DraftEntity, skills: DraftEntity) {
+        saveDraft(text)
+        saveDraft(skills)
+    }
 
     @Query("DELETE FROM drafts WHERE serverId = :serverId AND scopeKey = :scopeKey")
     suspend fun deleteDraft(serverId: String, scopeKey: String)

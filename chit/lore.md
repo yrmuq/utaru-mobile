@@ -11,3 +11,8 @@
 - Disable Firebase auto-initialization in the manifest and initialize the default `FirebaseApp` only when the server's notification channel is `firebase` and `FCM_CONFIG_FILE` is configured, selecting `devAppId` on `dev` builds and `appId` on release builds.
 - Run `UtaruBackgroundService` and display direct WebSocket notification alerts only when the active server's notification channel is `direct` (and enabled). Disconnect live app WebSockets on `onStop()` and never open them during headless background wake-ups (such as incoming FCM messages) so Firebase mode keeps zero persistent background connections.
 - Use the server preference for unused build retention. Default to disabled and apply changes only after the server accepts them.
+- Treat an interrupted send as unconfirmed. Keep the original request ID, reconcile the queue and preserve the editor until the outcome is known to avoid running a prompt twice.
+- Apply delayed responses only to the server and editor revision that initiated them. A new chat receiving its permanent ID must preserve unsent text, skills and attachments.
+- Preserve the exact scheduled instant and explicitly send empty attachment lists when editing a timer so removed files cannot be sent.
+- Stop the Direct connection and all reconnect attempts when Android reports its background time limit. Do not start a push fallback without the owner's channel selection.
+- Preserve bytes of untouched package files and keep local edits available on save conflicts.

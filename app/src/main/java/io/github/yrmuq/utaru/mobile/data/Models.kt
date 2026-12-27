@@ -122,6 +122,7 @@ data class BotSummary(
     val approval: Boolean = false,
     val unread: Int = 0,
     val activity: String = "idle",
+    val tabs: List<String> = emptyList(),
 ) {
     val name: String get() = title
 }
@@ -152,7 +153,11 @@ data class UsageSnapshot(
     val retryAt: Long? = null,
     val manualOnly: Boolean = false,
     val spend: JSONObject? = null,
+    val lastSuccessAt: Long? = null,
 )
+
+internal fun UsageSnapshot.retryOnResume(now: Long): Boolean =
+    unavailable && manualOnly && retryAt != null && now >= retryAt
 
 data class ReleaseItem(
     val provider: String,
@@ -170,6 +175,7 @@ data class AppReleaseInfo(
     val latest: String = "",
     val available: Boolean = false,
     val url: String = "",
+    val checkFailed: Boolean = false,
 )
 
 data class RemoteStatusItem(
@@ -187,6 +193,7 @@ data class StateSnapshot(
     val bots: List<BotSummary> = emptyList(),
     val releases: List<ReleaseItem> = emptyList(),
     val appRelease: AppReleaseInfo? = null,
+    val remotesKnown: Boolean = false,
     val remotes: Map<String, RemoteStatusItem> = emptyMap(),
     val avatars: List<String> = emptyList(),
     val preferences: Map<String, Any?> = emptyMap(),
@@ -245,6 +252,7 @@ data class ChatMessage(
     val turnOutcome: String? = null,
     val acpMessageId: String? = null,
     val editTurn: Boolean = false,
+    val forkTurn: String? = null,
     val autoReviewDecision: String? = null,
     val autoReviewReason: String? = null,
     val skills: List<String> = emptyList(),
@@ -385,6 +393,8 @@ data class ScheduleItem(
     val id: String,
     val text: String,
     val runAt: Long,
+    val wallHour: Int? = null,
+    val wallMinute: Int? = null,
     val status: String,
     val kind: String = "time",
     val mode: String? = null,
@@ -558,6 +568,7 @@ object JsonParsers {
                 approval = it.optBoolean("approval"),
                 unread = it.optInt("unread"),
                 activity = it.optString("activity", "idle"),
+                tabs = it.optJSONArray("tabs").toStringList(),
             )
         }
         val releases = o.optJSONArray("releases").toObjectList().map {
@@ -573,25 +584,35 @@ object JsonParsers {
             )
         }
         val appRel = o.optJSONObject("appRelease")?.let {
+            val update = it.optJSONObject("update")
             AppReleaseInfo(
                 current = it.optString("current"),
-                latest = it.optString("latest"),
-                available = it.optBoolean("available") || it.optBoolean("update"),
-                url = it.optString("url"),
+                latest = update?.optStringOrNull("version") ?: it.optString("latest"),
+                available = update != null || it.optBoolean("available") || it.optBoolean("update"),
+                url = update?.optStringOrNull("url") ?: it.optString("url"),
+                checkFailed = it.optBoolean("checkFailed"),
             )
         }
         val remotesMap = LinkedHashMap<String, RemoteStatusItem>()
+        fun addRemote(proj: String, r: JSONObject) {
+            if (proj.isBlank()) return
+            remotesMap[proj] = RemoteStatusItem(
+                project = proj,
+                status = r.optStringOrNull("status") ?: when (r.opt("enabled")) {
+                    true -> "enabled"
+                    false -> "disabled"
+                    else -> "unknown"
+                },
+                url = r.optString("url"),
+                error = r.optString("error"),
+            )
+        }
+        val remote = o.optJSONArray("remote")
         val remObj = o.optJSONObject("remotes")
-        if (remObj != null) {
-            for (proj in remObj.keys()) {
-                val r = remObj.optJSONObject(proj) ?: continue
-                remotesMap[proj] = RemoteStatusItem(
-                    project = proj,
-                    status = r.optString("status", if (r.optBoolean("enabled")) "enabled" else "disabled"),
-                    url = r.optString("url"),
-                    error = r.optString("error"),
-                )
-            }
+        if (remote != null) {
+            remote.toObjectList().forEach { addRemote(it.optString("project"), it) }
+        } else if (remObj != null) {
+            for (proj in remObj.keys()) addRemote(proj, remObj.optJSONObject(proj) ?: continue)
         }
         val prefsObj = o.optJSONObject("preferences")
         val prefs = LinkedHashMap<String, Any?>()
@@ -610,6 +631,7 @@ object JsonParsers {
             bots = bots,
             releases = releases,
             appRelease = appRel,
+            remotesKnown = remote != null || remObj != null,
             remotes = remotesMap,
             avatars = o.optJSONArray("avatars").toStringList(),
             preferences = prefs,
@@ -628,7 +650,8 @@ object JsonParsers {
             )
         },
         unavailable = o.optBoolean("unavailable"),
-        stale = o.optBoolean("stale"),
+        stale = o.optBoolean("stale") || (o.optBoolean("unavailable") && (o.optJSONArray("windows")?.length() ?: 0) > 0),
+        lastSuccessAt = o.optLong(if (o.optBoolean("unavailable")) "lastSuccessAt" else "at").takeIf { it > 0 },
         issue = o.optStringOrNull("issue"),
         detail = o.optStringOrNull("detail"),
         signedIn = if (o.has("signedIn") && !o.isNull("signedIn")) o.optBoolean("signedIn") else null,
@@ -697,13 +720,31 @@ object JsonParsers {
             turnId = o.optStringOrNull("turnId"),
             turnOutcome = o.optStringOrNull("turnOutcome"),
             acpMessageId = o.optStringOrNull("acpMessageId"),
-            editTurn = o.optBoolean("editTurn"),
+            editTurn = o.hasMarker("editTurn"),
+            forkTurn = o.optStringOrNull("forkTurn"),
             autoReviewDecision = review?.optStringOrNull("decision"),
             autoReviewReason = review?.optStringOrNull("reason"),
             skills = o.optJSONArray("skills").toStringList(),
             files = parsedFiles,
             raw = o,
         )
+    }
+
+    // Protocol markers are cursors/IDs on the server, booleans in older caches.
+    private fun JSONObject.hasMarker(key: String): Boolean = when (val value = opt(key)) {
+        is String -> value.isNotBlank() && value != "false" && value != "null"
+        else -> value == true
+    }
+
+    fun skillPaths(o: JSONObject): List<String> {
+        val array = o.optJSONArray("skills") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            when (val skill = array.opt(index)) {
+                is JSONObject -> skill.optStringOrNull("path")
+                is String -> skill.takeIf { it.isNotBlank() }
+                else -> null
+            }
+        }
     }
 
     fun parseChatSettings(s: JSONObject): ChatSettings {
@@ -735,7 +776,7 @@ object JsonParsers {
             summaryCurrent = summaryCur,
             summaries = summaryVals,
             commands = s.optJSONArray("commands").toStringList(),
-            history = s.optBoolean("history"),
+            history = s.hasMarker("history"),
             canFork = s.optBoolean("canFork"),
             thinking = if (s.has("thinking") && !s.isNull("thinking")) s.optBoolean("thinking") else null,
             attachmentsImage = att?.optBoolean("image", true) ?: true,
@@ -919,6 +960,8 @@ object JsonParsers {
                     id = it.optString("id"),
                     text = it.optString("text"),
                     runAt = it.optLong("runAt"),
+                    wallHour = it.optJSONObject("wall")?.optInt("hour", -1)?.takeIf { hour -> hour in 0..23 },
+                    wallMinute = it.optJSONObject("wall")?.optInt("minute", -1)?.takeIf { minute -> minute in 0..59 },
                     status = it.optString("status"),
                     kind = it.optString("kind", "time"),
                     mode = it.optStringOrNull("mode"),

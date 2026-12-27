@@ -37,9 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +87,7 @@ sealed class GitHubOverviewEntry {
         val issues: List<JSONObject>,
         val pulls: List<JSONObject>,
         val actions: List<JSONObject>,
+        val actionsError: String? = null,
     ) : GitHubOverviewEntry()
     data class Error(val message: String) : GitHubOverviewEntry()
 }
@@ -138,7 +141,10 @@ class GitHubProjectsController(
     private var overviewGen = 0
     private var overviewJob: Job? = null
     private var overviewRunningState: String? = null
-    private var repoGen = 0
+    private val epoch = repo.ui.value.serverEpoch
+    private val server = repo.ui.value.activeServer
+    private var listGen = 0
+    private val columnRequests = mutableMapOf<Pair<String, String>, Job>()
 
     fun displayRepoName(r: JSONObject): String {
         val full = r.optString("fullName").ifBlank { r.optString("name") }
@@ -210,19 +216,55 @@ class GitHubProjectsController(
         startOverviewQueue(refresh = false)
     }
 
-    private suspend fun postGitHub(body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
-        val base = repo.currentBaseUrl()
-        val tok = repo.currentToken()
+    private val visibleViews = mutableMapOf<Any, String?>()
+    private val lastChecked = mutableMapOf<String, Long>()
+
+    fun observeView(selectedRepo: String?): () -> Unit {
+        val token = Any()
+        visibleViews[token] = selectedRepo
+        return { visibleViews.remove(token) }
+    }
+
+    private fun errorAt(key: String, message: String): String {
+        val at = lastChecked[key] ?: return message
+        return message + "\n" + repo.i18n(2443, "time" to DateFormat.getDateTimeInstance().format(Date(at)))
+    }
+
+    private suspend fun postGitHub(body: JSONObject): Result<JSONObject> {
+        val target = when (body.optString("action")) {
+            "overview" -> null
+            "items" -> body.optString("repo")
+            else -> ""
+        }
+        val screens = visibleViews.filterValues { target == "" || it == target }.keys
+        val first = readGitHub(body)
+        val partial = first.getOrNull()?.optString("actionsError")
+        val fault = first.exceptionOrNull() as? UtaruException
+        val code = fault?.code ?: partial
+        if (code !in setOf("UTR-609", "UTR-610") || fault?.status == 400 || screens.isEmpty()) return first
+        delay(600)
+        if (screens.none { it in visibleViews }) return first
+        val second = readGitHub(body.put("refresh", true))
+        // Retain already fetched issues and pull requests if the retry itself fails.
+        return if (!partial.isNullOrBlank() && second.isFailure) first else second
+    }
+
+    private suspend fun readGitHub(body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
+        if (epoch != repo.ui.value.serverEpoch) throw CancellationException("Server switched")
+        val base = server?.baseUrl
+        val tok = server?.let { repo.store.loadToken(it.id) }
         if (base.isNullOrBlank() || tok.isNullOrBlank()) {
             return@withContext Result.failure(UtaruException("UTM-005", "Not signed in."))
         }
-        try {
+        val result: Result<JSONObject> = try {
             Result.success(repo.api.post(base, "github/projects", tok, body))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+        if (epoch != repo.ui.value.serverEpoch) throw CancellationException("Server switched")
+        result
     }
 
     private fun formatErr(err: Throwable): String = when (err) {
@@ -249,6 +291,7 @@ class GitHubProjectsController(
     }
 
     fun loadRepos(refresh: Boolean, selectedRepo: String?, onResetSelection: () -> Unit) {
+        val gen = ++listGen
         overviewGen++
         overviewJob?.cancel()
         scope.launch {
@@ -257,6 +300,8 @@ class GitHubProjectsController(
             notConnected = false
             if (refresh) {
                 overviewCache.clear()
+                columnRequests.values.forEach { it.cancel() }
+                columnRequests.clear()
                 repoColumns.clear()
             }
             val body = JSONObject()
@@ -265,7 +310,9 @@ class GitHubProjectsController(
                 .put("shared", includeShared)
                 .put("refresh", refresh)
             val result = postGitHub(body)
+            if (gen != listGen || epoch != repo.ui.value.serverEpoch) return@launch
             result.onSuccess { res ->
+                lastChecked["repos"] = System.currentTimeMillis()
                 login = res.optString("login")
                 repos = res.optJSONArray("repos").toObjectList()
                 reposLoaded = true
@@ -277,7 +324,7 @@ class GitHubProjectsController(
                     notConnected = true
                     repos = emptyList()
                 } else {
-                    reposError = formatErr(err)
+                    reposError = errorAt("repos", formatErr(err))
                 }
             }
             reposLoading = false
@@ -335,16 +382,22 @@ class GitHubProjectsController(
                                 )
                                 if (gen != overviewGen) return@async
                                 res.onSuccess { ov ->
+                                    val actionsError = (ov.opt("actionsError") as? String)?.takeIf(String::isNotBlank)
+                                    if (actionsError == null) {
+                                        lastChecked[cacheKey] = System.currentTimeMillis()
+                                        lastChecked["$fullName:actions"] = System.currentTimeMillis()
+                                    }
                                     overviewCache[cacheKey] = GitHubOverviewEntry.Ready(
                                         issues = ov.optJSONArray("issues").toObjectList(),
                                         pulls = ov.optJSONArray("pulls").toObjectList(),
                                         actions = ov.optJSONArray("actions").toObjectList(),
+                                        actionsError = actionsError?.let { errorAt("$fullName:actions", repo.i18n(2442) + " · " + it) },
                                     )
                                     val rl = ov.optJSONObject("rateLimit")
                                     val remaining = if (rl != null && rl.has("remaining") && !rl.isNull("remaining")) rl.optInt("remaining", 999) else 999
                                     delay(if (remaining < 60) 600L else 160L)
                                 }.onFailure { err ->
-                                    overviewCache[cacheKey] = GitHubOverviewEntry.Error(formatErr(err))
+                                    overviewCache[cacheKey] = GitHubOverviewEntry.Error(errorAt(cacheKey, formatErr(err)))
                                     if (err is UtaruException && (err.code == "UTR-608" || err.code == "UTR-607")) {
                                         rateLimited.set(true)
                                         if (err.code == "UTR-607") notConnected = true
@@ -364,11 +417,10 @@ class GitHubProjectsController(
     }
 
     fun loadSingleRepo(fullName: String, refresh: Boolean) {
-        val gen = ++repoGen
         listOf("issues", "pulls", "actions").forEach { kind ->
             val col = getColumn(fullName, kind)
             if (refresh || !col.loaded) {
-                loadColumnPage(fullName, kind, page = 1, refresh = refresh, expectedGen = gen)
+                loadColumnPage(fullName, kind, page = 1, refresh = refresh)
             }
         }
     }
@@ -378,10 +430,10 @@ class GitHubProjectsController(
         kind: String,
         page: Int = 1,
         refresh: Boolean = false,
-        expectedGen: Int = repoGen,
     ) {
-        val cur = getColumn(fullName, kind)
-        if (cur.loading) return
+        val requestKey = fullName to kind
+        if (columnRequests[requestKey]?.isActive == true && !refresh) return
+        columnRequests[requestKey]?.cancel()
         updateColumn(fullName, kind) {
             it.copy(
                 loading = true,
@@ -390,7 +442,7 @@ class GitHubProjectsController(
                 hasMore = if (page == 1) false else it.hasMore,
             )
         }
-        scope.launch {
+        columnRequests[requestKey] = scope.launch {
             val res = postGitHub(
                 JSONObject()
                     .put("action", "items")
@@ -399,8 +451,8 @@ class GitHubProjectsController(
                     .put("page", page)
                     .put("refresh", refresh),
             )
-            if (expectedGen != repoGen) return@launch
             res.onSuccess { obj ->
+                if (page == 1) lastChecked["$fullName:$kind"] = System.currentTimeMillis()
                 val incoming = obj.optJSONArray("items").toObjectList()
                 updateColumn(fullName, kind) { col ->
                     val base = if (page == 1) emptyList() else col.items
@@ -425,7 +477,8 @@ class GitHubProjectsController(
                 }
             }.onFailure { err ->
                 updateColumn(fullName, kind) {
-                    it.copy(loading = false, error = formatErr(err))
+                    val message = if (kind == "actions") repo.i18n(2442) + " · " + formatErr(err) else formatErr(err)
+                    it.copy(loading = false, error = errorAt("$fullName:$kind", message))
                 }
             }
         }
@@ -449,8 +502,11 @@ class GitHubProjectsController(
 
 @Composable
 fun rememberGitHubProjectsController(repo: UtaruRepository): GitHubProjectsController {
-    val scope = rememberCoroutineScope()
-    return remember(repo) { GitHubProjectsController(repo, scope) }
+    // Disposing this key cancels every list, overview and column load for the old server.
+    return key(repo, repo.ui.value.serverEpoch) {
+        val scope = rememberCoroutineScope()
+        remember { GitHubProjectsController(repo, scope) }
+    }
 }
 
 // ==================== SIDEBAR REPO LIST ====================
@@ -469,7 +525,11 @@ fun GitHubSidebarList(
     val p = LocalUtaruColors.current
     val sbInk = p.sidebarInk
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(controller, selectedRepo) {
+        val remove = controller.observeView(selectedRepo)
+        onDispose { remove() }
+    }
+    LaunchedEffect(controller) {
         controller.ensureLoaded(selectedRepo) { onSelectRepo(null) }
     }
 
@@ -615,10 +675,14 @@ fun GitHubProjectsView(
     val p = LocalUtaruColors.current
     val context = LocalContext.current
 
-    var activeKind by remember(selectedRepo) { mutableStateOf("issues") }
-    var detailTarget by remember { mutableStateOf<GitHubDetailTarget?>(null) }
+    var activeKind by remember(controller, selectedRepo) { mutableStateOf("issues") }
+    var detailTarget by remember(controller) { mutableStateOf<GitHubDetailTarget?>(null) }
 
-    LaunchedEffect(selectedRepo) {
+    DisposableEffect(controller, selectedRepo) {
+        val remove = controller.observeView(selectedRepo)
+        onDispose { remove() }
+    }
+    LaunchedEffect(controller, selectedRepo) {
         if (!controller.reposLoaded) {
             controller.ensureLoaded(selectedRepo) { onSelectRepo(null) }
         } else if (selectedRepo != null) {
@@ -826,8 +890,8 @@ fun GitHubProjectsView(
                         )
                         tabs.forEach { (id, label, col) ->
                             val selected = activeKind == id
-                            val tone = ghCountTone(id, col.items, col.loaded)
-                            val countText = if (col.loaded) "${col.items.size}" else "…"
+                            val tone = if (col.error != null) GhBadgeTone.DANGER else ghCountTone(id, col.items, col.loaded)
+                            val countText = if (col.error != null) "!" else if (col.loaded) "${col.items.size}" else "…"
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -899,7 +963,10 @@ fun GitHubProjectsView(
                         }
                     }
 
-                    // Items list
+                    // A failed refresh must remain visible even when the previous page is still available.
+                    if (currentCol.error != null && currentCol.items.isNotEmpty()) {
+                        Text(currentCol.error, style = MaterialTheme.typography.bodySmall, color = p.error)
+                    }
                     when {
                         currentCol.error != null && currentCol.items.isEmpty() -> {
                             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1052,12 +1119,13 @@ private fun GitHubOverviewRepoCard(
             sections.forEach { (kind, heading, pair) ->
                 val (detailKind, items) = pair
                 val expanded = controller.isSectionOpen(repoFullName, kind)
-                val badgeText = when (entry) {
+                val actionsError = ready?.actionsError?.takeIf { kind == "actions" }
+                val badgeText = if (actionsError != null) "!" else when (entry) {
                     is GitHubOverviewEntry.Loading -> "…"
                     is GitHubOverviewEntry.Error -> "!"
                     is GitHubOverviewEntry.Ready -> "${items.size}"
                 }
-                val tone = when (entry) {
+                val tone = if (actionsError != null) GhBadgeTone.DANGER else when (entry) {
                     is GitHubOverviewEntry.Error -> GhBadgeTone.DANGER
                     is GitHubOverviewEntry.Ready -> ghCountTone(kind, items, ready = true)
                     else -> GhBadgeTone.NEUTRAL
@@ -1093,7 +1161,9 @@ private fun GitHubOverviewRepoCard(
                         GhCountBadge(badgeText, tone)
                     }
 
-                    if (expanded) {
+                    if (actionsError != null) {
+                        Text(actionsError, style = MaterialTheme.typography.labelSmall, color = p.error, modifier = Modifier.padding(8.dp))
+                    } else if (expanded) {
                         UtaruDivider(alpha = 0.55f)
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),

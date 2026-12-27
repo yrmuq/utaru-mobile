@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppUiState
+import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.SelectOption
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
@@ -74,6 +76,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+import java.util.UUID
 
 // Valid bot conversation memory window values in minutes (-1 = unlimited)
 private val botMemoryChoices = listOf(0, 15, 30, 60, 180, 360, 720, 1440, -1)
@@ -96,6 +103,27 @@ private data class BotModelCatalogState(
     val failedAccounts: List<String> = emptyList(),
 )
 
+internal fun JSONObject.botFlag(key: String) = optBoolean(key) || optInt(key) != 0
+
+internal fun JSONObject.canMessageTask() =
+    !botFlag("archived") && !botFlag("suspended") && !isNull("project") && optString("project").isNotBlank()
+
+internal data class BotDraft(
+    val text: String = "",
+    val sending: Boolean = false,
+    val error: String? = null,
+    val requestId: String? = null,
+) {
+    fun beginSend() = copy(sending = true, error = null, requestId = requestId ?: UUID.randomUUID().toString())
+
+    fun sendRequest(botId: String, taskId: String): JSONObject = JSONObject()
+        .put("action", "send").put("id", botId).put("taskId", taskId)
+        .put("message", text.trim()).put("idempotencyKey", checkNotNull(requestId))
+}
+
+internal fun clearTaskRequest(botId: String, taskId: String): JSONObject = JSONObject()
+    .put("action", "clearTask").put("id", botId).put("taskId", taskId)
+
 @Composable
 fun BotChatWorkspace(
     botId: String,
@@ -103,6 +131,7 @@ fun BotChatWorkspace(
     repo: UtaruRepository,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    initialTaskId: String? = null,
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
@@ -111,55 +140,45 @@ fun BotChatWorkspace(
 
     val summary = state.state.bots.firstOrNull { it.id == botId }
     var readData by remember(botId) { mutableStateOf<JSONObject?>(null) }
-    var selectedTaskId by remember(botId) { mutableStateOf<String?>(null) }
-    var composerText by remember(botId, selectedTaskId) { mutableStateOf("") }
+    var selectedTaskId by remember(botId, initialTaskId) { mutableStateOf(initialTaskId) }
+    val drafts = remember(botId) { mutableStateMapOf<String, BotDraft>() }
+    var refresh by remember(botId) { mutableIntStateOf(0) }
 
     var showSettings by remember { mutableStateOf(false) }
     var settingsPayload by remember { mutableStateOf<JSONObject?>(null) }
     var showTaskEditor by remember { mutableStateOf<Pair<Boolean, JSONObject?>?>(null) } // (isNew, existingTask)
     var showLogs by remember { mutableStateOf<List<JSONObject>?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var confirmClearTaskId by remember { mutableStateOf<String?>(null) }
-    var confirmDeleteTask by remember { mutableStateOf<Pair<String, String>?>(null) } // (taskId, taskName)
+    var confirmClearTask by remember(botId) { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmDeleteTask by remember(botId) { mutableStateOf<JSONObject?>(null) }
 
-    fun reloadBot(taskId: String? = selectedTaskId) {
-        scope.launch {
-            val body = JSONObject().put("action", "read").put("id", botId)
-            if (!taskId.isNullOrBlank()) body.put("taskId", taskId)
-            val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
-            if (res != null) {
-                readData = res
-                val sel = res.optJSONObject("selected")?.optString("id")?.takeIf { it.isNotBlank() }
-                    ?: res.optString("selected").takeIf { it.isNotBlank() && !it.startsWith("{") }
-                if (sel != null) selectedTaskId = sel
-            }
-        }
-    }
+    fun reloadBot() { refresh++ }
 
-    LaunchedEffect(botId) { reloadBot(null) }
-
-    LaunchedEffect(botId, selectedTaskId) {
+    // Only the latest selection may publish a response. Keep polling sequential.
+    LaunchedEffect(botId, selectedTaskId, refresh) {
         while (true) {
-            delay(3000)
-            val body = JSONObject().put("action", "read").put("id", botId)
             val tid = selectedTaskId
+            val body = JSONObject().put("action", "read").put("id", botId)
             if (!tid.isNullOrBlank()) body.put("taskId", tid)
             val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
-            if (res != null) {
+            if (res != null && tid == selectedTaskId) {
+                val selected = res.optJSONObject("selected")?.optString("id")
+                    ?: (res.opt("selected") as? String)
                 readData = res
-                val sel = res.optJSONObject("selected")?.optString("id")?.takeIf { it.isNotBlank() }
-                    ?: res.optString("selected").takeIf { it.isNotBlank() && !it.startsWith("{") }
-                if (sel != null && selectedTaskId.isNullOrBlank()) selectedTaskId = sel
+                selectedTaskId = selected?.takeIf { it.isNotBlank() }
             }
+            delay(3000)
         }
     }
 
     val botObj = readData?.optJSONObject("bot")
     val tabs = remember(readData) { readData?.optJSONArray("tabs").toObjectList() }
-    val activeTab = tabs.firstOrNull { it.optString("id") == selectedTaskId } ?: tabs.firstOrNull()
-    val requests = remember(readData) { readData?.optJSONArray("requests").toObjectList() }
-    val jobs = remember(readData) { readData?.optJSONArray("jobs").toObjectList() }
-    val isPaused = botObj?.optBoolean("paused") ?: summary?.paused ?: false
+    val activeTab = tabs.firstOrNull { it.optString("id") == selectedTaskId }
+    val loadedId = readData?.optJSONObject("selected")?.optString("id") ?: (readData?.opt("selected") as? String)
+    val transcript = readData?.takeIf { loadedId == selectedTaskId }
+    val requests = remember(transcript) { transcript?.optJSONArray("requests").toObjectList() }
+    val jobs = remember(transcript) { transcript?.optJSONArray("jobs").toObjectList() }
+    val isPaused = botObj?.botFlag("paused") ?: summary?.paused ?: false
     val botTitle = botObj?.optString("name")?.ifBlank { summary?.title } ?: summary?.title ?: t(1175)
     val botAvatar = normalizeBotAvatar(botObj?.opt("avatar") ?: summary?.avatar)
 
@@ -207,6 +226,11 @@ fun BotChatWorkspace(
             }
             UtaruDivider()
 
+            state.error?.let { FormError(it, repo::clearMessages) }
+            if (isPaused) {
+                Text(t(947), style = MaterialTheme.typography.bodySmall, color = p.warning, modifier = Modifier.padding(horizontal = 10.dp))
+            }
+
             // Horizontal task tabs bar (.bot-task-tabs)
             Row(
                 modifier = Modifier
@@ -221,12 +245,13 @@ fun BotChatWorkspace(
                     val tid = tab.optString("id")
                     val sel = tid == activeTab?.optString("id")
                     UtaruActionButton(
-                        onClick = { selectedTaskId = tid; reloadBot(tid) },
+                        onClick = { selectedTaskId = tid },
                         selected = sel,
                         padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Text(tab.optString("name", tid), style = MaterialTheme.typography.labelMedium)
-                        if (tab.optBoolean("suspended")) UtaruStatusDot(p.error, size = 6.dp)
+                        val prefix = if (tab.botFlag("archived")) t(1139) + " · " else ""
+                        Text(prefix + tab.optString("name", tid), style = MaterialTheme.typography.labelMedium)
+                        if (tab.botFlag("suspended")) UtaruStatusDot(p.warning, size = 6.dp)
                     }
                 }
                 UtaruActionButton(
@@ -242,8 +267,11 @@ fun BotChatWorkspace(
             // Active task controls bar
             if (activeTab != null) {
                 val tid = activeTab.optString("id")
-                val suspended = activeTab.optBoolean("suspended")
-                if (suspended) {
+                val archived = activeTab.botFlag("archived")
+                val suspended = activeTab.botFlag("suspended")
+                if (!archived && activeTab.isNull("project")) {
+                    Text(t(1142), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                } else if (!archived && suspended) {
                     Row(
                         modifier = Modifier.fillMaxWidth().background(p.warning.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -253,7 +281,7 @@ fun BotChatWorkspace(
                         UtaruActionButton(accent = true, onClick = {
                             scope.launch {
                                 repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "resumeTask").put("id", botId).put("taskId", tid)) }
-                                reloadBot(tid)
+                                reloadBot()
                             }
                         }) { Text(t(812), style = MaterialTheme.typography.labelMedium) }
                     }
@@ -263,11 +291,16 @@ fun BotChatWorkspace(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     UtaruActionButton(
+                        enabled = !archived,
                         onClick = {
                             scope.launch {
-                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "settings").put("id", botId)) }
-                                val fullTask = res?.optJSONArray("tasks")?.toObjectList()?.firstOrNull { it.optString("id") == tid }
-                                showTaskEditor = false to (fullTask ?: activeTab)
+                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "settings").put("id", botId)) } ?: return@launch
+                                val fullTask = res.optJSONArray("tasks").toObjectList().firstOrNull { it.optString("id") == tid }
+                                if (tid == selectedTaskId && fullTask != null && !fullTask.botFlag("archived")) {
+                                    showTaskEditor = false to fullTask
+                                } else {
+                                    reloadBot()
+                                }
                             }
                         },
                         padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
@@ -275,10 +308,10 @@ fun BotChatWorkspace(
                         Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp))
                         Text(t(861), style = MaterialTheme.typography.labelSmall)
                     }
-                    UtaruActionButton(onClick = {
+                    UtaruActionButton(enabled = activeTab.canMessageTask(), onClick = {
                         scope.launch {
                             repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "check").put("id", botId).put("taskId", tid)) }
-                            reloadBot(tid)
+                            reloadBot()
                         }
                     }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(922), style = MaterialTheme.typography.labelSmall) }
                     UtaruActionButton(onClick = {
@@ -290,12 +323,12 @@ fun BotChatWorkspace(
                     }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(895), style = MaterialTheme.typography.labelSmall) }
                     UtaruActionButton(
                         danger = true,
-                        onClick = { confirmClearTaskId = tid },
+                        onClick = { confirmClearTask = tid to activeTab.optString("name", tid) },
                         padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
                     ) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
                     UtaruActionButton(
                         danger = true,
-                        onClick = { confirmDeleteTask = tid to activeTab.optString("name", tid) },
+                        onClick = { confirmDeleteTask = activeTab },
                         padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
                     ) { Text(t(908), style = MaterialTheme.typography.labelSmall) }
                 }
@@ -308,7 +341,9 @@ fun BotChatWorkspace(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (activeTab == null) {
+                if (transcript == null) {
+                    item { Text(t(378), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
+                } else if (activeTab == null) {
                     item { Text(t(1144), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
                 } else if (jobs.isEmpty() && requests.isEmpty()) {
                     item { Text(t(939), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
@@ -475,9 +510,28 @@ fun BotChatWorkspace(
                 }
             }
 
-            // Bottom rounded bot composer (sends { action: "send", id, taskId, message }!)
-            if (activeTab != null) {
+            if (activeTab != null && activeTab.canMessageTask()) {
                 val tid = activeTab.optString("id")
+                val draft = drafts[tid] ?: BotDraft()
+                val canSend = draft.text.isNotBlank() && !draft.sending
+                fun sendDraft() {
+                    if (!canSend || drafts[tid] !== draft) return
+                    val attempt = draft.beginSend()
+                    drafts[tid] = attempt
+                    scope.launch {
+                        var error: String? = null
+                        val sent = repo.runAuthed(onError = { error = it }) { b, tok ->
+                            repo.api.post(b, "bots", tok, attempt.sendRequest(botId, tid))
+                        }
+                        if (drafts[tid] !== attempt) return@launch
+                        if (sent?.optString("jobId").isNullOrBlank()) {
+                            drafts[tid] = attempt.copy(sending = false, error = error ?: t(13))
+                        } else {
+                            drafts.remove(tid)
+                            if (selectedTaskId == tid) reloadBot()
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -490,8 +544,11 @@ fun BotChatWorkspace(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     UtaruInputField(
-                        value = composerText,
-                        onValueChange = { composerText = it },
+                        value = draft.text,
+                        enabled = !draft.sending,
+                        onValueChange = { value ->
+                            if (drafts[tid]?.sending != true && drafts[tid]?.text != value) drafts[tid] = BotDraft(value)
+                        },
                         placeholder = t(912),
                         singleLine = false,
                         maxLines = 4,
@@ -501,20 +558,17 @@ fun BotChatWorkspace(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (composerText.isNotBlank()) p.accent else p.accent.copy(alpha = 0.45f))
-                            .clickable(enabled = composerText.isNotBlank()) {
-                                val msg = composerText.trim()
-                                composerText = ""
-                                scope.launch {
-                                    repo.runAuthed { b, tok ->
-                                        repo.api.post(b, "bots", tok, JSONObject().put("action", "send").put("id", botId).put("taskId", tid).put("message", msg))
-                                    }
-                                    reloadBot(tid)
-                                }
-                            },
+                            .background(if (canSend) p.accent else p.accent.copy(alpha = 0.45f))
+                            .clickable(enabled = canSend, onClick = ::sendDraft),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.ArrowUpward, t(913), tint = p.accentInk.fg, modifier = Modifier.size(22.dp))
+                    }
+                }
+                draft.error?.let { error ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                        UtaruActionButton(onClick = ::sendDraft) { Text(t(2400)) }
                     }
                 }
             }
@@ -539,7 +593,11 @@ fun BotChatWorkspace(
             state = state,
             repo = repo,
             onDismiss = { showTaskEditor = null },
-            onSaved = { showTaskEditor = null; reloadBot() },
+            onSaved = { savedId ->
+                showTaskEditor = null
+                selectedTaskId = savedId
+                reloadBot()
+            },
         )
     }
 
@@ -567,37 +625,38 @@ fun BotChatWorkspace(
         )
     }
 
-    confirmClearTaskId?.let { tid ->
+    confirmClearTask?.let { (tid, name) ->
         UtaruConfirmDialog(
             title = t(809),
-            message = t(858),
+            message = t(2401, "name" to name),
             confirmLabel = t(809),
             cancelLabel = t(12),
             danger = true,
             onConfirm = {
-                confirmClearTaskId = null
+                confirmClearTask = null
                 scope.launch {
-                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "clear").put("id", botId).put("taskId", tid)) }
-                    reloadBot(tid)
+                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, clearTaskRequest(botId, tid)) }
+                    reloadBot()
                 }
             },
-            onDismiss = { confirmClearTaskId = null },
+            onDismiss = { confirmClearTask = null },
         )
     }
 
-    confirmDeleteTask?.let { (tid, taskName) ->
+    confirmDeleteTask?.let { task ->
+        val tid = task.optString("id")
         UtaruConfirmDialog(
             title = t(908),
-            message = if (t.code == "ru") "Удалить задачу «$taskName»?" else "Delete task \"$taskName\"?",
+            message = task.optString("name", tid) + "\n" + t(if (task.botFlag("archived")) 1149 else 1148),
             confirmLabel = t(908),
             cancelLabel = t(12),
             danger = true,
             onConfirm = {
                 confirmDeleteTask = null
                 scope.launch {
-                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "removeTask").put("id", botId).put("taskId", tid)) }
-                    selectedTaskId = null
-                    reloadBot(null)
+                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "removeTask").put("id", botId).put("taskId", tid)) } ?: return@launch
+                    if (selectedTaskId == tid) selectedTaskId = null
+                    reloadBot()
                 }
             },
             onDismiss = { confirmDeleteTask = null },
@@ -617,7 +676,7 @@ fun BotChatWorkspace(
                 UtaruActionButton(danger = true, onClick = {
                     showDeleteConfirm = false
                     scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "delete").put("id", botId)) }
+                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "delete").put("id", botId)) } ?: return@launch
                         repo.refreshState()
                         onClose()
                     }
@@ -690,6 +749,7 @@ fun BotSettingsDialog(
     var privateFiles by remember(botId, initial) { mutableStateOf(cfg.optBoolean("privateFiles", false)) }
     var webSearch by remember(botId, initial) { mutableStateOf(cfg.optBoolean("webSearch", true)) }
     var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     var codexCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
     var agyCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
@@ -1039,6 +1099,7 @@ fun BotSettingsDialog(
                 }
 
                 UtaruDivider()
+                saveError?.let { FormError(it) { saveError = null } }
                 Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(814), style = MaterialTheme.typography.bodySmall) }
                     UtaruActionButton(
@@ -1075,9 +1136,11 @@ fun BotSettingsDialog(
                                     .put("action", if (botId == null) "create" else "save")
                                     .put("config", nextCfg)
                                 if (botId != null) body.put("id", botId)
-                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
+                                saveError = null
+                                val res = repo.runAuthed(onError = { saveError = it }) { b, tok -> repo.api.post(b, "bots", tok, body) }
                                 saving = false
                                 if (res != null) onSaved(res.optString("id").takeIf { it.isNotBlank() } ?: botId)
+                                else if (saveError == null) saveError = t(13)
                             }
                         },
                     ) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
@@ -1099,6 +1162,158 @@ fun BotSettingsDialog(
     }
 }
 
+private data class GitHubMonitorKind(
+    val label: Int,
+    val events: Map<String, Int>,
+    val filters: Map<String, Int>,
+    val flag: Pair<String, Int>,
+)
+
+private val monitorKinds = mapOf(
+    "releases" to GitHubMonitorKind(2435, mapOf("published" to 2438),
+        mapOf("filter" to 879, "ignore" to 880), "prerelease" to 878),
+    "issues" to GitHubMonitorKind(2436, mapOf("opened" to 881, "closed" to 882, "reopened" to 883),
+        mapOf("labels" to 886), "omitBots" to 885),
+    "pulls" to GitHubMonitorKind(2437, mapOf("opened" to 881, "closed" to 882, "merged" to 884),
+        mapOf("author" to 887, "branch" to 888), "omitDraft" to 889),
+)
+private val commonMonitorFlags = listOf("combine" to 890, "latest" to 891)
+private val repositoryPattern = Regex("[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+")
+
+internal data class MonitoredRepository(val name: String = "", val comment: String = "") {
+    val validName get() = name.trim().length <= 160 && repositoryPattern.matches(name.trim()) &&
+        name.trim().substringAfter('/') !in setOf(".", "..")
+}
+
+internal data class BotGitHubSource(
+    val kind: String,
+    val repositories: List<MonitoredRepository>,
+    val eventsByKind: Map<String, List<String>>,
+    val filters: Map<String, String>,
+    val flags: Map<String, Boolean>,
+) {
+    companion object {
+        fun read(task: JSONObject?): BotGitHubSource? {
+            if (task?.optString("service") != "github") return null
+            val kind = task.optString("kind")
+            val flagKeys = monitorKinds.values.map { it.flag } + commonMonitorFlags
+            return BotGitHubSource(
+                kind = kind,
+                repositories = task.optJSONArray("repos").toObjectList().map {
+                    MonitoredRepository(it.optString("name"), it.optString("comment"))
+                },
+                eventsByKind = mapOf(kind to task.optJSONArray("events").toStringList()),
+                filters = monitorKinds.values.flatMap { it.filters.keys }.associateWith { task.optString(it) },
+                flags = flagKeys.associate { (key, _) -> key to task.optBoolean(key) },
+            )
+        }
+    }
+
+    // Remember each kind's choices while the editor is open. The server accepts only the active kind's events.
+    val events: List<String> get() = eventsByKind[kind] ?: monitorKinds[kind]?.events?.keys.orEmpty().take(1)
+    val duplicateNames get() = repositories.distinctBy { it.name.trim().lowercase(Locale.ROOT) }.size != repositories.size
+    val valid get() = repositories.size in 1..100 && !duplicateNames &&
+        repositories.all { it.validName && it.comment.trim().length <= 2000 } &&
+        events.isNotEmpty() && events.all { monitorKinds[kind]?.events?.containsKey(it) == true } &&
+        filters.values.all { it.trim().length <= 512 }
+
+    fun toggleEvent(event: String): BotGitHubSource {
+        val selected = if (event in events) events - event else events + event
+        return copy(eventsByKind = eventsByKind + (kind to selected))
+    }
+
+    fun writeTo(task: JSONObject) {
+        task.put("kind", kind).put("events", JSONArray(events))
+        task.put("repos", JSONArray(repositories.map {
+            JSONObject().put("name", it.name.trim()).put("comment", it.comment.trim())
+        }))
+        filters.forEach { (key, value) -> task.put(key, value.trim()) }
+        flags.forEach { (key, value) -> task.put(key, value) }
+    }
+}
+
+@Composable
+private fun GitHubTaskFields(source: BotGitHubSource, t: I18n, onChange: (BotGitHubSource) -> Unit) {
+    val p = LocalUtaruColors.current
+    val kind = monitorKinds[source.kind]
+    Text("GitHub · " + t(2408), style = MaterialTheme.typography.labelLarge, color = p.windowInk.fg)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        monitorKinds.forEach { (id, option) ->
+            UtaruActionButton(selected = source.kind == id, onClick = { onChange(source.copy(kind = id)) }) {
+                Text(t(option.label), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    Text(t(874), style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted)
+    kind?.events?.forEach { (event, label) ->
+        UtaruSwitchRow(
+            label = t(label),
+            checked = event in source.events,
+            enabled = kind.events.size > 1 || event !in source.events,
+            onCheckedChange = { onChange(source.toggleEvent(event)) },
+        )
+    }
+    if (source.events.isEmpty()) Text(t(2439), color = p.error)
+    Text(t(875), style = MaterialTheme.typography.labelLarge, color = p.windowInk.fg)
+    source.repositories.forEachIndexed { index, entry ->
+        fun update(next: MonitoredRepository?) {
+            val rows = source.repositories.toMutableList()
+            if (next == null) rows.removeAt(index) else rows[index] = next
+            onChange(source.copy(repositories = rows))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            UtaruInputField(
+                value = entry.name, onValueChange = { update(entry.copy(name = it)) },
+                placeholder = "owner/repository", modifier = Modifier.weight(1f),
+            )
+            UtaruIconBtn(danger = true, onClick = { update(null) }) {
+                Icon(Icons.Rounded.Delete, t(933), modifier = Modifier.size(16.dp))
+            }
+        }
+        if (!entry.validName) Text(t(943), color = p.error, style = MaterialTheme.typography.bodySmall)
+        UtaruInputField(
+            value = entry.comment, onValueChange = { update(entry.copy(comment = it)) },
+            placeholder = t(876), singleLine = false, maxLines = 4,
+        )
+        if (entry.comment.trim().length > 2000) Text(t(2440, "count" to 2000), color = p.error)
+    }
+    if (source.duplicateNames || source.repositories.size !in 1..100) Text(t(2441), color = p.error)
+    UtaruActionButton(
+        enabled = source.repositories.size < 100,
+        onClick = { onChange(source.copy(repositories = source.repositories + MonitoredRepository())) },
+    ) { Text(t(877), style = MaterialTheme.typography.labelSmall) }
+    kind?.filters?.forEach { (key, label) ->
+        val value = source.filters[key].orEmpty()
+        Text(t(label), style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted)
+        UtaruInputField(value = value, onValueChange = { onChange(source.copy(filters = source.filters + (key to it))) })
+        if (value.trim().length > 512) Text(t(2440, "count" to 512), color = p.error)
+    }
+    (listOfNotNull(kind?.flag) + commonMonitorFlags).forEach { (key, label) ->
+        UtaruSwitchRow(
+            label = t(label), checked = source.flags[key] == true,
+            onCheckedChange = { onChange(source.copy(flags = source.flags + (key to it))) },
+        )
+    }
+}
+
+// Keep configured filters and overrides, but never send server-owned ids, flags or tokens as settings.
+internal fun botTaskConfig(
+    existing: JSONObject?, trigger: String, every: Int?, time: String, date: String, days: Set<Int>,
+    github: BotGitHubSource? = BotGitHubSource.read(existing),
+): JSONObject = JSONObject().apply {
+    put("trigger", trigger)
+    put("service", if (trigger == "webhook") "none" else existing?.optString("service").orEmpty().ifBlank { "none" })
+    for (key in listOf("overrides", "combine", "latest")) {
+        if (existing != null && !existing.isNull(key)) put(key, existing.get(key))
+    }
+    if (trigger != "webhook") github?.writeTo(this)
+    when (trigger) {
+        "interval", "delay" -> put("every", every)
+        "schedule" -> put("time", time).put("days", JSONArray(days.sorted()))
+        "once" -> put("time", time).put("date", date)
+    }
+}
+
 @Composable
 private fun BotTaskEditorDialog(
     botId: String,
@@ -1106,7 +1321,7 @@ private fun BotTaskEditorDialog(
     state: AppUiState,
     repo: UtaruRepository,
     onDismiss: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
@@ -1116,7 +1331,10 @@ private fun BotTaskEditorDialog(
 
     val taskId = existing?.optString("id")?.takeIf { it.isNotBlank() }
     var name by remember(existing) { mutableStateOf(existing?.optString("name").orEmpty()) }
-    var project by remember(existing) { mutableStateOf(existing?.optString("project").orEmpty().ifBlank { state.state.projects.firstOrNull()?.name.orEmpty() }) }
+    var project by remember(existing) {
+        mutableStateOf(if (existing == null) state.state.projects.firstOrNull()?.name.orEmpty()
+            else existing.optString("project").takeUnless { existing.isNull("project") }.orEmpty())
+    }
     var enabled by remember(existing) { mutableStateOf(existing?.optBoolean("enabled", true) ?: true) }
     var webhook by remember(existing) { mutableStateOf(existing?.optBoolean("webhook", false) ?: false) }
     var trigger by remember(existing) { mutableStateOf(existing?.optString("trigger", "webhook").orEmpty().ifBlank { "webhook" }) }
@@ -1125,89 +1343,162 @@ private fun BotTaskEditorDialog(
     var message by remember(existing) { mutableStateOf(existing?.optString("message").orEmpty()) }
     var webhookToken by remember(existing) { mutableStateOf(existing?.optString("token").orEmpty()) }
 
+    var github by remember(existing) { mutableStateOf(BotGitHubSource.read(existing)) }
+    var date by remember(existing) { mutableStateOf(existing?.optString("date").orEmpty()) }
+    var days by remember(existing) {
+        val raw = existing?.optJSONArray("days")
+        mutableStateOf(if (raw == null) (1..5).toSet() else (0 until raw.length()).map { raw.optInt(it) }.toSet())
+    }
+    val locale = remember(t.code) { Locale.forLanguageTag(t.code) }
+    val hasProject = state.state.projects.any { it.name == project }
+    val validMinutes = every.toIntOrNull()?.let { it in 1..525600 } == true
+    val validTime = time.trim().matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))
+    val validDate = remember(date) { runCatching { LocalDate.parse(date.trim()) }.isSuccess }
+    val validSchedule = when (trigger) {
+        "interval", "delay" -> validMinutes
+        "schedule" -> validTime && days.isNotEmpty()
+        "once" -> validTime && validDate
+        else -> trigger == "webhook"
+    }
+    val validMessage = (trigger == "webhook" || message.isNotBlank()) && message.trim().length <= 32000
+    var saving by remember { mutableStateOf(false) }
+    var confirmMove by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    fun save() {
+        if (saving) return
+        val task = botTaskConfig(existing, trigger, every.toIntOrNull(), time.trim(), date.trim(), days, github)
+            .put("name", name.trim())
+            .put("project", project)
+            .put("enabled", enabled)
+            .put("webhook", webhook || trigger == "webhook")
+            .put("message", message.trim())
+        val body = JSONObject().put("action", "task").put("id", botId).put("task", task)
+        if (taskId != null) body.put("taskId", taskId)
+        saving = true
+        saveError = null
+        scope.launch {
+            val res = repo.runAuthed(onError = { saveError = it }) { b, tok -> repo.api.post(b, "bots", tok, body) }
+            saving = false
+            val savedId = (res?.opt("taskId") as? String)?.takeIf(String::isNotBlank)
+            if (savedId != null) onSaved(savedId)
+            else if (saveError == null) saveError = t(2402)
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         containerColor = p.windows,
         titleContentColor = winInk.fg,
         textContentColor = winInk.fg,
         title = { Text(if (taskId == null) t(860) else t(861), style = MaterialTheme.typography.titleSmall) },
         text = {
-            Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t(823), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                UtaruInputField(value = name, onValueChange = { name = it }, placeholder = t(929))
-
-                Text(t(856), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    state.state.projects.forEach { proj ->
-                        UtaruActionButton(onClick = { project = proj.name }, selected = project == proj.name) {
-                            Text(proj.name, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
+            Column {
+                saveError?.let { FormError(it) { saveError = null } }
+                if (saving) {
+                    Text(t(378), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    return@Column
                 }
+                Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(t(823), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    UtaruInputField(value = name, onValueChange = { name = it }, placeholder = t(929))
+                    if (name.trim().length > 120) Text(t(2403), color = p.error)
 
-                UtaruSwitchRow(label = t(907), checked = enabled, onCheckedChange = { enabled = it })
-                UtaruSwitchRow(label = t(852), checked = webhook, onCheckedChange = { webhook = it })
-
-                Text(t(862), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("webhook" to t(1145), "interval" to t(863), "schedule" to t(864), "delay" to t(866)).forEach { (id, label) ->
-                        UtaruActionButton(onClick = { trigger = id }, selected = trigger == id) { Text(label, style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-                if (trigger == "interval" || trigger == "delay") {
-                    Text(t(867), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = every, onValueChange = { every = it.filter(Char::isDigit) })
-                }
-                if (trigger == "schedule") {
-                    Text(t(870), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                    UtaruInputField(value = time, onValueChange = { time = it }, placeholder = "09:00")
-                }
-
-                Text(t(892), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
-                UtaruInputField(value = message, onValueChange = { message = it }, singleLine = false, minLines = 3, maxLines = 6)
-
-                if (taskId != null && webhookToken.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(t(925), style = MaterialTheme.typography.labelSmall, color = winInk.muted, modifier = Modifier.weight(1f))
-                        UtaruActionButton(onClick = { copyTextToClipboard(context, "webhook-token", webhookToken, t(854)) }) {
-                            Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(13.dp))
-                            Text(t(853), style = MaterialTheme.typography.labelSmall)
-                        }
-                        UtaruActionButton(danger = true, onClick = {
-                            scope.launch {
-                                val r = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "rotate").put("id", botId).put("taskId", taskId)) }
-                                r?.optString("token")?.takeIf { it.isNotBlank() }?.let { webhookToken = it }
+                    Text(t(856), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        state.state.projects.forEach { proj ->
+                            UtaruActionButton(onClick = { project = proj.name }, selected = project == proj.name) {
+                                Text(proj.name, style = MaterialTheme.typography.labelSmall)
                             }
-                        }) { Text(t(855), style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+
+                    if (!hasProject) Text(t(944), color = p.error)
+                    UtaruSwitchRow(label = t(907), checked = enabled, onCheckedChange = { enabled = it })
+                    if (trigger != "webhook") UtaruSwitchRow(label = t(852), checked = webhook, onCheckedChange = { webhook = it })
+
+                    Text(t(862), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("webhook" to t(1145), "interval" to t(863), "schedule" to t(864), "delay" to t(866), "once" to t(865)).forEach { (id, label) ->
+                            UtaruActionButton(enabled = id != "webhook" || existing?.optString("service") != "github", onClick = { trigger = id }, selected = trigger == id) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                    if (trigger == "interval" || trigger == "delay") {
+                        Text(t(867), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        UtaruInputField(value = every, onValueChange = { every = it.filter(Char::isDigit) })
+                        if (!validMinutes) Text(t(2404), color = p.error)
+                    }
+                    if (trigger == "once") {
+                        Text(t(871), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        UtaruInputField(value = date, onValueChange = { date = it }, placeholder = "YYYY-MM-DD")
+                        if (!validDate) Text(t(2405), color = p.error)
+                    }
+                    if (trigger == "schedule" || trigger == "once") {
+                        Text(listOfNotNull(t(870), state.serverInfo?.timezone).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        UtaruInputField(value = time, onValueChange = { time = it }, placeholder = "09:00")
+                        if (!validTime) Text(t(2406), color = p.error)
+                    }
+                    if (trigger == "schedule") {
+                        Text(t(869), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            DayOfWeek.values().forEach { day ->
+                                val id = day.value % 7
+                                UtaruActionButton(
+                                    selected = id in days,
+                                    onClick = { days = if (id in days) days - id else days + id },
+                                    padding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                ) { Text(day.getDisplayName(TextStyle.SHORT, locale), style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                        if (days.isEmpty()) Text(t(2407), color = p.error)
+                    }
+
+                    val source = github
+                    if (source != null) {
+                        GitHubTaskFields(source, t) { github = it }
+                    } else if (trigger != "webhook") {
+                        Text(t(872) + " · " + t(873), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    }
+
+                    Text(t(892), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                    UtaruInputField(value = message, onValueChange = { message = it }, singleLine = false, minLines = 3, maxLines = 6)
+                    if (!validMessage) Text(t(2409), color = p.error)
+
+                    if (taskId != null && webhookToken.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(t(925), style = MaterialTheme.typography.labelSmall, color = winInk.muted, modifier = Modifier.weight(1f))
+                            UtaruActionButton(onClick = { copyTextToClipboard(context, "webhook-token", webhookToken, t(854)) }) {
+                                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(13.dp))
+                                Text(t(853), style = MaterialTheme.typography.labelSmall)
+                            }
+                            UtaruActionButton(danger = true, onClick = {
+                                scope.launch {
+                                    val r = repo.runAuthed(onError = { saveError = it }) { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "rotate").put("id", botId).put("taskId", taskId)) }
+                                    r?.optString("token")?.takeIf { it.isNotBlank() }?.let { webhookToken = it }
+                                }
+                            }) { Text(t(855), style = MaterialTheme.typography.labelSmall) }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            UtaruActionButton(enabled = name.isNotBlank() && project.isNotBlank(), accent = true, onClick = {
-                val taskObj = JSONObject()
-                    .put("name", name.trim())
-                    .put("project", project)
-                    .put("enabled", enabled)
-                    .put("webhook", webhook)
-                    .put("trigger", trigger)
-                    .put("message", message.trim())
-                existing?.optString("service")?.takeIf { it.isNotBlank() }?.let { taskObj.put("service", it) }
-                existing?.optString("date")?.takeIf { it.isNotBlank() }?.let { taskObj.put("date", it) }
-                existing?.optJSONArray("days")?.let { taskObj.put("days", it) }
-                existing?.optJSONObject("overrides")?.let { taskObj.put("overrides", it) }
-                if (existing?.has("combine") == true) taskObj.put("combine", existing.optBoolean("combine"))
-                if (existing?.has("latest") == true) taskObj.put("latest", existing.optBoolean("latest"))
-                if (trigger == "interval" || trigger == "delay") taskObj.put("every", every.toIntOrNull() ?: 60)
-                if (trigger == "schedule") taskObj.put("time", time.trim())
-                scope.launch {
-                    val body = JSONObject().put("action", "task").put("id", botId).put("task", taskObj)
-                    if (taskId != null) body.put("taskId", taskId)
-                    val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
-                    if (res != null) onSaved()
-                }
-            }) { Text(t(815), style = MaterialTheme.typography.bodySmall) }
+            UtaruActionButton(
+                enabled = !saving && name.trim().length in 1..120 && hasProject && validSchedule && validMessage && github?.valid != false,
+                accent = true,
+                onClick = {
+                    if (taskId != null && project != existing.optString("project")) confirmMove = true
+                    else save()
+                },
+            ) { Text(t(if (saveError == null) 815 else 2400), style = MaterialTheme.typography.bodySmall) }
         },
-        dismissButton = { UtaruActionButton(onClick = onDismiss) { Text(t(814), style = MaterialTheme.typography.bodySmall) } },
+        dismissButton = { UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(814), style = MaterialTheme.typography.bodySmall) } },
     )
+    if (confirmMove) {
+        UtaruConfirmDialog(
+            title = t(861), message = t(1140), confirmLabel = t(815), cancelLabel = t(12),
+            onConfirm = { confirmMove = false; save() },
+            onDismiss = { confirmMove = false },
+        )
+    }
 }

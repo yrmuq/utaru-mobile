@@ -21,7 +21,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -192,6 +191,12 @@ import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ApprovalItem
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
+import io.github.yrmuq.utaru.mobile.data.AttachmentInput
+import io.github.yrmuq.utaru.mobile.data.JsonParsers
+import io.github.yrmuq.utaru.mobile.data.applyScheduleEdit
+import io.github.yrmuq.utaru.mobile.data.scheduleBody
+import io.github.yrmuq.utaru.mobile.data.scheduleZone
+import io.github.yrmuq.utaru.mobile.data.wallClock
 import io.github.yrmuq.utaru.mobile.data.ChatFileRef
 import io.github.yrmuq.utaru.mobile.data.ChatMessage
 import io.github.yrmuq.utaru.mobile.data.ChatSettings
@@ -722,8 +727,9 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     val active = state.activeChat
-    // Keyed by profile/project/chatId (excluding sessionId) so session attachment never resets composer state
-    val chatScopeKey = "${active?.profileId}/${active?.projectName}/${active?.chatId ?: "new"}"
+    val chatScopeKey = active?.editorKey
+    val draftKey = "${active?.profileId}/${active?.projectName}/${active?.draftChatId ?: "new"}"
+    val provider = state.state.profiles.firstOrNull { it.id == active?.profileId }?.provider ?: state.chatSettings?.provider
     val settings = state.chatSettings
 
     fun clampSelection(range: TextRange, textLength: Int): TextRange =
@@ -731,15 +737,15 @@ fun ChatScreen(
 
     // Seed draft text, skills & cursor synchronously from memory cache so re-entering a chat never flickers
     val initialCachedDraft = remember(chatScopeKey) {
-        if (active != null && !active.isDemo) repo.peekDraft(active.profileId, active.projectName, active.chatId) else ""
+        if (active != null && !active.isDemo) repo.peekDraft(active.profileId, active.projectName, active.draftChatId) else ""
     }
     val initialCachedSkills = remember(chatScopeKey) {
-        if (active != null && !active.isDemo) repo.peekDraftSkills(active.profileId, active.projectName, active.chatId) else emptyList()
+        if (active != null && !active.isDemo) repo.peekDraftSkills(active.profileId, active.projectName, active.draftChatId) else emptyList()
     }
     val initialSelection = remember(chatScopeKey) {
         val text = initialCachedDraft.orEmpty()
         if (active != null && !active.isDemo) {
-            repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
+            repo.loadDraftCursor(active.profileId, active.projectName, active.draftChatId)
                 ?.let { clampSelection(TextRange(it.first, it.second), text.length) }
                 ?: TextRange(text.length)
         } else {
@@ -749,7 +755,10 @@ fun ChatScreen(
 
     // Scoped per active chat so nothing leaks across chats
     var draft by remember(chatScopeKey) { mutableStateOf(TextFieldValue(initialCachedDraft.orEmpty(), initialSelection)) }
-    var lastLocalDraftEditAt by remember(chatScopeKey) { mutableLongStateOf(0L) }
+    var draftLoaded by remember(chatScopeKey) { mutableStateOf(initialCachedDraft != null && initialCachedSkills != null) }
+    var editRevision by remember(chatScopeKey) { mutableLongStateOf(0L) }
+    var sending by remember(chatScopeKey) { mutableStateOf(false) }
+    var loadingAttachments by remember(chatScopeKey) { mutableStateOf(false) }
     var savedCursorSelection by remember(chatScopeKey) { mutableStateOf<TextRange?>(initialSelection) }
     var pendingCursorRestore by remember(chatScopeKey) { mutableStateOf(false) }
     var composerFocused by remember(chatScopeKey) { mutableStateOf(false) }
@@ -769,19 +778,21 @@ fun ChatScreen(
     val seenKeys = remember(chatScopeKey) { mutableSetOf<String>() }
     val animatingKeys = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
 
-    var availableSkills by remember { mutableStateOf<List<SkillItem>>(emptyList()) }
-    var skillsLoading by remember { mutableStateOf(false) }
-    var showScheduleDialog by remember { mutableStateOf(false) }
-    var scheduleResponse by remember { mutableStateOf(ScheduleResponse()) }
-    var editMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
-    var editMessageText by remember { mutableStateOf("") }
-    var editQueueTarget by remember { mutableStateOf<Triple<QueueItem, Boolean, Pair<List<String>, List<AttachmentDraft>>>?>(null) }
-    var editQueueText by remember { mutableStateOf("") }
-    var interruptConfirmQueue by remember { mutableStateOf<QueueItem?>(null) }
-    var rangeEditIdx by remember { mutableStateOf<Int?>(null) }
-    var rangeEditText by remember { mutableStateOf("") }
-    var galleryImages by remember { mutableStateOf<Pair<List<GalleryItem>, Int>?>(null) }
-    var markdownViewer by remember { mutableStateOf<Triple<String, String, File>?>(null) }
+    var availableSkills by remember(chatScopeKey) { mutableStateOf<List<SkillItem>>(emptyList()) }
+    var skillsLoading by remember(chatScopeKey) { mutableStateOf(false) }
+    var showScheduleDialog by remember(chatScopeKey) { mutableStateOf(false) }
+    var scheduleResponse by remember(chatScopeKey) { mutableStateOf(ScheduleResponse()) }
+    var editMessageTarget by remember(chatScopeKey) { mutableStateOf<ChatMessage?>(null) }
+    var editMessageText by remember(chatScopeKey) { mutableStateOf("") }
+    var editQueueTarget by remember(chatScopeKey) { mutableStateOf<Triple<QueueItem, Boolean, Pair<List<String>, List<AttachmentDraft>>>?>(null) }
+    var savingEdit by remember(chatScopeKey) { mutableStateOf(false) }
+    var editError by remember(chatScopeKey) { mutableStateOf<String?>(null) }
+    var editQueueText by remember(chatScopeKey) { mutableStateOf("") }
+    var interruptConfirmQueue by remember(chatScopeKey) { mutableStateOf<QueueItem?>(null) }
+    var rangeEditIdx by remember(chatScopeKey) { mutableStateOf<Int?>(null) }
+    var rangeEditText by remember(chatScopeKey) { mutableStateOf("") }
+    var galleryImages by remember(chatScopeKey) { mutableStateOf<Pair<List<GalleryItem>, Int>?>(null) }
+    var markdownViewer by remember(chatScopeKey) { mutableStateOf<Triple<String, String, File>?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     var recording by remember { mutableStateOf(false) }
@@ -798,7 +809,7 @@ fun ChatScreen(
             if (active != null && !active.isDemo) {
                 if (draft.text.isNotEmpty()) {
                     val sel = clampSelection(savedCursorSelection ?: draft.selection, draft.text.length)
-                    repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, sel.start, sel.end)
+                    repo.saveDraftCursor(active.profileId, active.projectName, active.draftChatId, sel.start, sel.end)
                 }
                 repo.flushPendingDraft()
             }
@@ -846,9 +857,11 @@ fun ChatScreen(
 
     LaunchedEffect(chatScopeKey) {
         if (active != null && !active.isDemo && (initialCachedDraft == null || initialCachedSkills == null)) {
-            val loaded = repo.loadDraftBundle(active.profileId, active.projectName, active.chatId)
+            val loaded = repo.loadDraftBundle(active.profileId, active.projectName, active.draftChatId)
+            draftLoaded = true
+            if (editRevision != 0L || !repo.isCurrentDraft(loaded)) return@LaunchedEffect
             if (loaded.text != draft.text && draft.text.isEmpty()) {
-                val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.chatId)
+                val savedRange = repo.loadDraftCursor(active.profileId, active.projectName, active.draftChatId)
                 val initialSel = savedRange?.let { clampSelection(TextRange(it.first, it.second), loaded.text.length) }
                     ?: TextRange(loaded.text.length)
                 draft = TextFieldValue(loaded.text, initialSel)
@@ -860,10 +873,11 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(state.syncedDraft, chatScopeKey) {
+    LaunchedEffect(state.syncedDraft, draftKey, sending) {
+        if (sending) return@LaunchedEffect
         val synced = state.syncedDraft ?: return@LaunchedEffect
-        if (active == null || active.isDemo || synced.scopeKey != chatScopeKey) return@LaunchedEffect
-        if (System.currentTimeMillis() - lastLocalDraftEditAt < 1500L) return@LaunchedEffect
+        if (active == null || active.isDemo || synced.scopeKey != draftKey) return@LaunchedEffect
+        if (!repo.isCurrentDraft(synced)) return@LaunchedEffect
         if (synced.text != draft.text) {
             val endSel = TextRange(synced.text.length)
             draft = TextFieldValue(synced.text, endSel)
@@ -875,7 +889,8 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(state.sharedDraftText, state.sharedDraftFiles) {
+    LaunchedEffect(state.sharedDraftText, state.sharedDraftFiles, chatScopeKey, draftLoaded) {
+        if (active == null || active.isDemo || !draftLoaded) return@LaunchedEffect
         val text = state.sharedDraftText
         val files = state.sharedDraftFiles
         if (!text.isNullOrBlank() || files.isNotEmpty()) {
@@ -883,7 +898,11 @@ fun ChatScreen(
                 val merged = if (draft.text.isBlank()) text else "${draft.text}\n$text"
                 draft = TextFieldValue(merged, TextRange(merged.length))
             }
-            files.take((8 - attachments.size).coerceAtLeast(0)).forEach { attachments.add(it) }
+            val supported = files.filter { AttachmentInput.kind(it.name, it.mime, settings) == it.kind }
+            if (supported.size != files.size || supported.size + attachments.size > 8) repo.setError("UTM-009 · ${t(1335)}")
+            attachments.addAll(supported.take((8 - attachments.size).coerceAtLeast(0)))
+            editRevision++
+            repo.saveDraft(active.profileId, active.projectName, active.draftChatId, draft.text, selectedSkills.toList())
             repo.consumeSharedDraft()
         }
     }
@@ -1014,7 +1033,7 @@ fun ChatScreen(
             val curSel = clampSelection(draft.selection, draft.text.length)
             savedCursorSelection = curSel
             if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
-                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, curSel.start, curSel.end)
+                repo.saveDraftCursor(active.profileId, active.projectName, active.draftChatId, curSel.start, curSel.end)
             }
             pendingClearFocusAfterImeHide = false
             focusManager.clearFocus(force = false)
@@ -1045,7 +1064,7 @@ fun ChatScreen(
                                 val curSel = clampSelection(draft.selection, draft.text.length)
                                 savedCursorSelection = curSel
                                 if (active != null && !active.isDemo && draft.text.isNotEmpty()) {
-                                    repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, curSel.start, curSel.end)
+                                    repo.saveDraftCursor(active.profileId, active.projectName, active.draftChatId, curSel.start, curSel.end)
                                 }
                                 pendingCursorRestore = true
                                 currentHideKeyboardSmoothly()
@@ -1066,10 +1085,15 @@ fun ChatScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        loadingAttachments = true
         scope.launch {
-            uris.take((8 - attachments.size).coerceAtLeast(0)).forEach { uri ->
-                readUriAsAttachment(context, uri, settings)?.let { attachments.add(it) }
-                    ?: repo.setError("UTM-009 · ${t(1335)}")
+            try {
+                for (uri in uris) {
+                    val file = readUriAsAttachment(context, uri, settings, attachments.toList())
+                    if (file != null) attachments.add(file) else repo.setError("UTM-009 · ${t(1335)}")
+                }
+            } finally {
+                loadingAttachments = false
             }
         }
     }
@@ -1083,11 +1107,11 @@ fun ChatScreen(
             else -> "$base $clean"
         }
         draft = TextFieldValue(merged, TextRange(merged.length))
-        lastLocalDraftEditAt = System.currentTimeMillis()
+        editRevision++
         savedCursorSelection = null
         pendingCursorRestore = false
         if (active != null && !active.isDemo) {
-            repo.saveDraft(active.profileId, active.projectName, active.chatId, merged, selectedSkills.toList())
+            repo.saveDraft(active.profileId, active.projectName, active.draftChatId, merged, selectedSkills.toList())
         }
     }
 
@@ -1354,7 +1378,8 @@ fun ChatScreen(
     }
 
     fun submitComposer(queue: Boolean) {
-        if (active == null) return
+        if (active == null || sending || loadingAttachments || !draftLoaded) return
+        if (!active.isDemo && active.sessionId == null) return
         val raw = draft.text.trim()
         // Intercept slash commands in composer
         if (!queue && attachments.isEmpty() && selectedSkills.isEmpty() && raw.startsWith("/")) {
@@ -1366,7 +1391,7 @@ fun ChatScreen(
                     draft = TextFieldValue("")
                     savedCursorSelection = null
                     pendingCursorRestore = false
-                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, "")
+                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.draftChatId, "")
                     btwCard = Triple(cmdArg, null, true)
                     scope.launch {
                         val res = repo.chatCommand("btw", JSONObject().put("question", cmdArg))
@@ -1398,25 +1423,32 @@ fun ChatScreen(
                 }
             }
         }
+        if ((draft.text.isBlank() && attachments.isEmpty()) || draft.text.length > 200_000) {
+            repo.setError("UTM-009 · ${t(1335)}")
+            return
+        }
         val textToSend = draft.text
         val filesToSend = attachments.toList()
         val skillsToSend = selectedSkills.toList()
-        draft = TextFieldValue("")
-        savedCursorSelection = null
-        pendingCursorRestore = false
-        attachments.clear()
-        selectedSkills.clear()
+        val revision = editRevision
+        sending = true
         followBottom = true
         forceScrollSignal += 1
         hideKeyboardSmoothly()
         scope.launch {
-            val sent = repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
-            if (!sent && draft.text.isEmpty() && textToSend.isNotEmpty()) {
-                draft = TextFieldValue(textToSend, TextRange(textToSend.length))
-                if (attachments.isEmpty()) attachments.addAll(filesToSend)
-                if (selectedSkills.isEmpty()) selectedSkills.addAll(skillsToSend)
+            try {
+                if (repo.ui.value.activeChat?.editorKey != chatScopeKey) return@launch
+                val sent = repo.sendPrompt(textToSend, filesToSend, skillsToSend, queue = queue)
+                if (sent && editRevision == revision && draft.text == textToSend && selectedSkills.toList() == skillsToSend) {
+                    draft = TextFieldValue("")
+                    savedCursorSelection = null
+                    pendingCursorRestore = false
+                    selectedSkills.clear()
+                    attachments.removeAll { current -> filesToSend.any { it === current } }
+                }
+            } finally {
+                sending = false
             }
-            followBottom = true
         }
     }
 
@@ -1516,11 +1548,11 @@ fun ChatScreen(
                             when (entry) {
                                 is TimelineEntry.Single -> {
                                     val allowEdit = !isBusy && state.chatQueued.isEmpty() && state.chatApprovals.isEmpty() &&
-                                        (entry.item.editTurn || (settings?.canFork == true && settings.provider == "antigravity"))
+                                        (entry.item.editTurn || (settings?.canFork == true && provider == "antigravity"))
                                     ChatTimelineItem(
                                         item = entry.item,
                                         allowEdit = allowEdit,
-                                        canFork = settings?.canFork == true,
+                                        canFork = !isBusy && settings?.canFork == true,
                                         isIdle = !isBusy,
                                         baseUrl = baseUrl.orEmpty(),
                                         projectName = active.projectName,
@@ -1538,7 +1570,7 @@ fun ChatScreen(
                                                 galleryImages = listOf(GalleryItem(model = url, downloadUrl = url.takeIf { it.startsWith("https://") })) to 0
                                             }
                                         },
-                                        onEdit = { editMessageTarget = entry.item; editMessageText = entry.item.text },
+                                        onEdit = { editError = null; editMessageTarget = entry.item; editMessageText = entry.item.text },
                                         onFork = { scope.launch { repo.chatCommand("fork", JSONObject().put("itemId", entry.item.id)) } },
                                     )
                                 }
@@ -1856,11 +1888,12 @@ fun ChatScreen(
                                         scope.launch {
                                             val res = repo.chatCommand("get-queued", JSONObject().put("itemId", q.id))
                                             if (res != null) {
-                                                val sk = res.optJSONArray("skills")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+                                                val sk = JsonParsers.skillPaths(res)
+                                                editError = null
                                                 val fl = res.optJSONArray("files")?.let { a ->
                                                     List(a.length()) { i ->
                                                         val fo = a.optJSONObject(i) ?: return@List null
-                                                        AttachmentDraft(fo.optString("name"), fo.optString("kind"), fo.optString("mime"), fo.optString("text").takeIf { it.isNotEmpty() }, fo.optString("data").takeIf { it.isNotEmpty() }, fo.optString("range").takeIf { it.isNotEmpty() })
+                                                        parseDraftAttachment(fo)
                                                     }.filterNotNull()
                                                 }.orEmpty()
                                                 editQueueTarget = Triple(q, res.optBoolean("resume"), sk to fl)
@@ -1918,6 +1951,13 @@ fun ChatScreen(
                     }
                 }
 
+                val canSend = !sending && !loadingAttachments && draftLoaded && (active.sessionId != null || active.isDemo)
+                if (isBusy && provider == "codex" && (draft.text.isNotBlank() || attachments.isNotEmpty())) {
+                    UtaruActionButton(enabled = canSend, onClick = { submitComposer(queue = true) }) {
+                        Text(t(2052), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
                 // Shared floating #web-chat-input-panel (also reused by ScheduleDialog)
                 val systemSpeechAvailable = remember(context) { isSystemSpeechAvailable(context) }
                 val voiceAvailable = if (state.voiceConfig.engine == "custom") {
@@ -1942,18 +1982,18 @@ fun ChatScreen(
                         val textChanged = next.text != draft.text
                         if (textChanged) {
                             stopArmed = false
-                            lastLocalDraftEditAt = System.currentTimeMillis()
+                            editRevision++
                         }
                         draft = next
                         if (imeBottomPx > 0 || textChanged) {
                             val clamped = clampSelection(next.selection, next.text.length)
                             savedCursorSelection = clamped
                             if (!active.isDemo && next.text.isNotEmpty()) {
-                                repo.saveDraftCursor(active.profileId, active.projectName, active.chatId, clamped.start, clamped.end)
+                                repo.saveDraftCursor(active.profileId, active.projectName, active.draftChatId, clamped.start, clamped.end)
                             }
                         }
                         if (!active.isDemo && textChanged) {
-                            repo.saveDraft(active.profileId, active.projectName, active.chatId, next.text, selectedSkills.toList())
+                            repo.saveDraft(active.profileId, active.projectName, active.draftChatId, next.text, selectedSkills.toList())
                         }
                     },
                     attachments = attachments,
@@ -1967,9 +2007,9 @@ fun ChatScreen(
                     onRemoveSkill = { idx ->
                         if (idx !in selectedSkills.indices) return@UtaruComposerBar
                         selectedSkills.removeAt(idx)
-                        lastLocalDraftEditAt = System.currentTimeMillis()
+                        editRevision++
                         if (!active.isDemo) {
-                            repo.saveDraft(active.profileId, active.projectName, active.chatId, draft.text, selectedSkills.toList())
+                            repo.saveDraft(active.profileId, active.projectName, active.draftChatId, draft.text, selectedSkills.toList())
                         }
                     },
                     settings = settings,
@@ -2005,9 +2045,9 @@ fun ChatScreen(
                     },
                     onToggleSkill = { path ->
                         if (path in selectedSkills) selectedSkills.remove(path) else selectedSkills.add(path)
-                        lastLocalDraftEditAt = System.currentTimeMillis()
+                        editRevision++
                         if (!active.isDemo) {
-                            repo.saveDraft(active.profileId, active.projectName, active.chatId, draft.text, selectedSkills.toList())
+                            repo.saveDraft(active.profileId, active.projectName, active.draftChatId, draft.text, selectedSkills.toList())
                         }
                     },
                     showScheduleButton = !active.isDemo && active.chatId != null,
@@ -2018,7 +2058,7 @@ fun ChatScreen(
                         scope.launch {
                             scheduleResponse = repo.runAuthed { b, tok ->
                                 repo.api.getSchedule(b, tok, active.profileId, active.projectName, chatId)
-                            } ?: ScheduleResponse()
+                            } ?: return@launch
                             availableSkills = repo.runAuthed { b, tok -> repo.api.skills(b, tok, active.projectName) }.orEmpty()
                             showScheduleDialog = true
                         }
@@ -2030,12 +2070,13 @@ fun ChatScreen(
                         toggleVoice { transcribed ->
                             val merged = if (draft.text.isBlank()) transcribed else "${draft.text} $transcribed"
                             draft = TextFieldValue(merged, TextRange(merged.length))
-                            lastLocalDraftEditAt = System.currentTimeMillis()
+                            editRevision++
                             savedCursorSelection = null
                             pendingCursorRestore = false
-                            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.chatId, merged, selectedSkills.toList())
+                            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.draftChatId, merged, selectedSkills.toList())
                         }
                     },
+                    sendEnabled = canSend,
                     onSubmit = { submitComposer(queue = false) },
                     focusRequester = composerFocusRequester,
                     interceptTapWhenClosed = imeBottomPx == 0,
@@ -2282,6 +2323,7 @@ fun ChatScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t(750), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                    editError?.let { Text(it, color = p.error, style = MaterialTheme.typography.bodySmall) }
                     if (target.files.isNotEmpty()) {
                         Text(t(751), style = MaterialTheme.typography.bodySmall, color = p.warning)
                     }
@@ -2289,10 +2331,19 @@ fun ChatScreen(
                 }
             },
             confirmButton = {
-                UtaruActionButton(enabled = editMessageText.isNotBlank(), danger = target.editTurn, accent = !target.editTurn, onClick = {
+                UtaruActionButton(enabled = !savingEdit && editMessageText.isNotBlank(), danger = target.editTurn, accent = !target.editTurn, onClick = {
                     val latest = state.chatMessages.lastOrNull()?.id ?: target.id
-                    val nextText = editMessageText; editMessageTarget = null
-                    scope.launch { repo.chatCommand("edit", JSONObject().put("itemId", target.id).put("latest", latest).put("text", nextText)) }
+                    val nextText = editMessageText
+                    savingEdit = true
+                    scope.launch {
+                        try {
+                            if (repo.chatCommand("edit", JSONObject().put("itemId", target.id).put("latest", latest).put("text", nextText)) != null) {
+                                editMessageTarget = null
+                            } else editError = repo.ui.value.error
+                        } finally {
+                            savingEdit = false
+                        }
+                    }
                 }) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
             },
             dismissButton = { UtaruActionButton(onClick = { editMessageTarget = null }) { Text(t(12), style = MaterialTheme.typography.bodySmall) } },
@@ -2305,6 +2356,7 @@ fun ChatScreen(
         val (sk, fl) = extras
         AlertDialog(
             onDismissRequest = {
+                if (savingEdit) return@AlertDialog
                 editQueueTarget = null
                 if (resume) scope.launch { repo.chatCommand("resume-queue", JSONObject().put("itemId", q.id)) }
             },
@@ -2314,22 +2366,29 @@ fun ChatScreen(
             title = { Text(t(1306), style = MaterialTheme.typography.titleSmall) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    editError?.let { Text(it, color = p.error, style = MaterialTheme.typography.bodySmall) }
                     UtaruInputField(value = editQueueText, onValueChange = { editQueueText = it }, singleLine = false, minLines = 2, maxLines = 6)
                     if (fl.isNotEmpty()) Text(fl.joinToString(", ") { it.name }, style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                 }
             },
             confirmButton = {
-                UtaruActionButton(accent = true, onClick = {
-                    val nextText = editQueueText; editQueueTarget = null
+                UtaruActionButton(accent = true, enabled = !savingEdit && (fl.isNotEmpty() || editQueueText.isNotBlank()), onClick = {
+                    val nextText = editQueueText
+                    savingEdit = true
                     scope.launch {
-                        val body = JSONObject().put("itemId", q.id).put("text", nextText).put("skills", JSONArray(sk)).put("resume", resume)
-                        if (fl.isNotEmpty()) body.put("files", JSONArray().apply { fl.forEach { put(it.toJson()) } })
-                        repo.chatCommand("edit-queued", body)
+                        try {
+                            val body = JSONObject().put("itemId", q.id).put("text", nextText).put("skills", JSONArray(sk)).put("resume", resume)
+                            if (fl.isNotEmpty()) body.put("files", JSONArray().apply { fl.forEach { put(it.toJson()) } })
+                            if (repo.chatCommand("edit-queued", body) != null) editQueueTarget = null
+                            else editError = repo.ui.value.error
+                        } finally {
+                            savingEdit = false
+                        }
                     }
                 }) { Text(t(1305), style = MaterialTheme.typography.bodySmall) }
             },
             dismissButton = {
-                UtaruActionButton(onClick = {
+                UtaruActionButton(enabled = !savingEdit, onClick = {
                     editQueueTarget = null
                     if (resume) scope.launch { repo.chatCommand("resume-queue", JSONObject().put("itemId", q.id)) }
                 }) { Text(t(1307), style = MaterialTheme.typography.bodySmall) }
@@ -2390,7 +2449,8 @@ fun SplitChatPane(
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val scope = rememberCoroutineScope()
-    var draft by remember(split.scope?.sessionId) { mutableStateOf("") }
+    var draft by remember(split.scope?.editorKey) { mutableStateOf("") }
+    var sending by remember(split.scope?.editorKey) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     Column(modifier = modifier.fillMaxSize().background(p.background)) {
@@ -2464,9 +2524,17 @@ fun SplitChatPane(
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(p.accent)
-                    .clickable(enabled = draft.isNotBlank()) {
-                        val txt = draft; draft = ""
-                        scope.launch { repo.sendSplitPrompt(txt) }
+                    .clickable(enabled = !sending && draft.isNotBlank() && split.scope?.sessionId != null) {
+                        val txt = draft
+                        sending = true
+                        scope.launch {
+                            try {
+                                if (repo.ui.value.split.scope?.editorKey == split.scope?.editorKey &&
+                                    repo.sendSplitPrompt(txt) && draft == txt) draft = ""
+                            } finally {
+                                sending = false
+                            }
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -2725,7 +2793,7 @@ private fun ChatTimelineItem(
                         }
                     }
                 }
-                val showFork = canFork && (!item.turnId.isNullOrBlank() || !item.acpMessageId.isNullOrBlank())
+                val showFork = canFork && (!item.forkTurn.isNullOrBlank() || !item.acpMessageId.isNullOrBlank())
                 val dur = item.durationMs?.takeIf { it > 0L && item.final }
                 if (item.text.isNotEmpty() || showFork || dur != null) {
                     Row(
@@ -3253,6 +3321,7 @@ private fun UtaruComposerBar(
     transcribing: Boolean = false,
     onToggleVoice: () -> Unit = {},
     onSubmit: () -> Unit,
+    sendEnabled: Boolean = true,
     focusRequester: FocusRequester? = null,
     interceptTapWhenClosed: Boolean = false,
     onComposerTap: (() -> Unit)? = null,
@@ -3610,7 +3679,7 @@ private fun UtaruComposerBar(
 
                 Spacer(Modifier.weight(1f))
 
-                val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty() || selectedSkills.isNotEmpty()
+                val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty()
 
                 // Mode shield (#web-chat-mode)
                 if (!settings?.modes.isNullOrEmpty()) {
@@ -3851,12 +3920,12 @@ private fun UtaruComposerBar(
                         .background(
                             when {
                                 recording -> p.error
-                                hasPayload -> p.accent
+                                hasPayload && sendEnabled -> p.accent
                                 voiceAvailable -> p.buttons
                                 else -> p.accent.copy(alpha = 0.45f)
                             },
                         )
-                        .clickable(enabled = recording || hasPayload || (voiceAvailable && !transcribing)) {
+                        .clickable(enabled = recording || (sendEnabled && (hasPayload || (voiceAvailable && !transcribing)))) {
                             when {
                                 recording -> onToggleVoice()
                                 hasPayload -> {
@@ -4165,7 +4234,10 @@ private fun ScheduleDialog(
     val settings = state.chatSettings
 
     var response by remember { mutableStateOf(initialResponse) }
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<ScheduleItem?>(null) }
+    var scheduleBusy by remember { mutableStateOf(false) }
+    val zone = remember(response.timezone) { scheduleZone(response.timezone) }
+    val dateFormat = remember(zone) { java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(zone) }
     var kind by remember { mutableStateOf("time") } // Web defaults to Exact time!
     var exactHour by remember { mutableIntStateOf((initialResponse.serverWallHour ?: 12).coerceIn(0, 23)) }
     var exactMinute by remember { mutableIntStateOf((initialResponse.serverWallMinute ?: 0).coerceIn(0, 59)) }
@@ -4184,19 +4256,26 @@ private fun ScheduleDialog(
     var formError by remember { mutableStateOf<String?>(null) }
 
     val scheduleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        scheduleBusy = true
         scope.launch {
-            uris.take((8 - scheduleAttachments.size).coerceAtLeast(0)).forEach { uri ->
-                readUriAsAttachment(context, uri, settings)?.let { scheduleAttachments.add(it) }
-                    ?: repo.setError("UTM-009 · ${t(1335)}")
+            try {
+                for (uri in uris) {
+                    val file = readUriAsAttachment(context, uri, settings, scheduleAttachments.toList())
+                    if (file != null) scheduleAttachments.add(file) else formError = "UTM-009 · ${t(1335)}"
+                }
+            } finally {
+                scheduleBusy = false
             }
         }
     }
 
     fun submitSchedule() {
+        if (scheduleBusy) return
         formError = null
         val trimmed = draft.text.trim()
-        if (trimmed.isEmpty() && scheduleAttachments.isEmpty()) return
-        val body = JSONObject().put("kind", kind).put("text", trimmed)
+        if (trimmed.isEmpty() && scheduleAttachments.isEmpty() && scheduleSkills.isEmpty()) return
+        val item = editing
+        val body = active.scheduleBody().put("kind", kind).put("text", trimmed)
         if (kind == "time") {
             body.put("hour", exactHour).put("minute", exactMinute)
         } else {
@@ -4209,24 +4288,35 @@ private fun ScheduleDialog(
         if (selMode != null) body.put("mode", selMode)
         if (selModel != null) body.put("model", selModel)
         if (selEffort != null) body.put("effort", selEffort)
-        if (scheduleAttachments.isNotEmpty()) body.put("files", JSONArray().apply { scheduleAttachments.forEach { put(it.toJson()) } })
-        if (scheduleSkills.isNotEmpty()) body.put("skills", JSONArray(scheduleSkills))
-
+        val files = scheduleAttachments.toList()
+        val skills = scheduleSkills.toList()
+        body.applyScheduleEdit(item, response.timezone, files, skills)
+        scheduleBusy = true
         scope.launch {
-            val updated = if (editingId == null) {
-                body.put("profile", active.profileId).put("project", active.projectName).put("chat", chatId)
-                repo.runAuthed { b, tok -> repo.api.createSchedule(b, tok, body) }
-            } else {
-                body.put("id", editingId)
-                repo.runAuthed { b, tok -> repo.api.updateSchedule(b, tok, body) }
-            }
-            if (updated != null) {
+            try {
+                val updated = repo.runAuthed(onError = { formError = it }) { b, tok ->
+                    if (item == null) repo.api.createSchedule(b, tok, body)
+                    else repo.api.updateSchedule(b, tok, body)
+                } ?: return@launch
                 response = updated
                 onUpdated(updated)
-                editingId = null
-                draft = TextFieldValue("")
-                scheduleAttachments.clear()
-                scheduleSkills.clear()
+                if (item != null && item.labels.isNotEmpty() && files.isEmpty() && skills.isEmpty()) {
+                    val check = repo.runAuthed(onError = { formError = it }) { b, tok ->
+                        repo.api.getScheduleItem(b, tok, active.profileId, active.projectName, chatId, item.id)
+                    } ?: return@launch
+                    if ((check.optJSONArray("files")?.length() ?: 0) != 0 || JsonParsers.skillPaths(check).isNotEmpty()) {
+                        formError = t(2305)
+                        return@launch
+                    }
+                }
+                editing = null
+                if (draft.text.trim() == trimmed && scheduleAttachments.toList() == files && scheduleSkills.toList() == skills) {
+                    draft = TextFieldValue("")
+                    scheduleAttachments.clear()
+                    scheduleSkills.clear()
+                }
+            } finally {
+                scheduleBusy = false
             }
         }
     }
@@ -4343,7 +4433,16 @@ private fun ScheduleDialog(
                     }
                 }
 
-                if (editingId != null) {
+                if (kind == "time") {
+                    val now = java.time.Instant.ofEpochMilli(response.serverNow).atZone(zone)
+                    val selected = editing
+                    val unchanged = selected != null && selected.wallClock(response.timezone) == (exactHour to exactMinute)
+                    val day = if (unchanged) java.time.Instant.ofEpochMilli(selected.runAt).atZone(zone).toLocalDate()
+                        else now.toLocalDate().plusDays(if (exactHour * 60 + exactMinute <= now.hour * 60 + now.minute) 1 else 0)
+                    val displayTime = day.atTime(exactHour, exactMinute).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+                    Text("$displayTime · ${response.timezone}", style = MaterialTheme.typography.labelMedium, color = winInk.muted)
+                }
+                if (editing != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -4351,8 +4450,9 @@ private fun ScheduleDialog(
                     ) {
                         Text(t(726), style = MaterialTheme.typography.labelMedium, color = p.link)
                         UtaruActionButton(
+                            enabled = !scheduleBusy,
                             onClick = {
-                                editingId = null
+                                editing = null
                                 draft = TextFieldValue("")
                                 scheduleAttachments.clear()
                                 scheduleSkills.clear()
@@ -4399,6 +4499,7 @@ private fun ScheduleDialog(
                     },
                     showScheduleButton = false,
                     voiceAvailable = false,
+                    sendEnabled = !scheduleBusy,
                     onSubmit = { submitSchedule() },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -4423,7 +4524,7 @@ private fun ScheduleDialog(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(item.runAt)),
+                                        dateFormat.format(java.time.Instant.ofEpochMilli(item.runAt)) + " · " + response.timezone,
                                         style = UtaruMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                         color = winInk.fg,
                                     )
@@ -4433,35 +4534,46 @@ private fun ScheduleDialog(
                                 }
                                 Text(item.text, style = MaterialTheme.typography.bodySmall, color = winInk.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
-                            UtaruIconBtn(onClick = {
+                            UtaruIconBtn(enabled = !scheduleBusy, onClick = {
+                                scheduleBusy = true
+                                formError = null
                                 scope.launch {
-                                    val full = repo.runAuthed { b, tok -> repo.api.getScheduleItem(b, tok, active.profileId, active.projectName, chatId, item.id) }
-                                    editingId = item.id
-                                    draft = TextFieldValue(item.text, TextRange(item.text.length))
-                                    kind = "time"
-                                    val cal = Calendar.getInstance().apply { timeInMillis = item.runAt }
-                                    exactHour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
-                                    exactMinute = cal.get(Calendar.MINUTE).coerceIn(0, 59)
-                                    editSyncNonce += 1
-                                    selMode = item.mode
-                                    selModel = item.model
-                                    selEffort = item.effort
-                                    scheduleSkills.clear()
-                                    scheduleSkills.addAll(full?.optJSONArray("skills")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty())
-                                    scheduleAttachments.clear()
-                                    scheduleAttachments.addAll(
-                                        full?.optJSONArray("files").toObjectList().map { fo ->
-                                            AttachmentDraft(fo.optString("name"), fo.optString("kind"), fo.optString("mime"), fo.optString("text").takeIf { it.isNotEmpty() }, fo.optString("data").takeIf { it.isNotEmpty() }, fo.optString("range").takeIf { it.isNotEmpty() })
-                                        },
-                                    )
+                                    try {
+                                        val full = repo.runAuthed(onError = { formError = it }) { b, tok ->
+                                            repo.api.getScheduleItem(b, tok, active.profileId, active.projectName, chatId, item.id)
+                                        } ?: return@launch
+                                        editing = item
+                                        draft = TextFieldValue(item.text, TextRange(item.text.length))
+                                        kind = "time"
+                                        val (hour, minute) = item.wallClock(response.timezone)
+                                        exactHour = hour
+                                        exactMinute = minute
+                                        editSyncNonce += 1
+                                        selMode = item.mode
+                                        selModel = item.model
+                                        selEffort = item.effort
+                                        scheduleSkills.clear()
+                                        scheduleSkills.addAll(JsonParsers.skillPaths(full))
+                                        scheduleAttachments.clear()
+                                        scheduleAttachments.addAll(full.optJSONArray("files").toObjectList().map(::parseDraftAttachment))
+                                    } finally {
+                                        scheduleBusy = false
+                                    }
                                 }
                             }, size = 24.dp) { Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(14.dp)) }
-                            UtaruIconBtn(danger = true, onClick = {
+                            UtaruIconBtn(enabled = !scheduleBusy, danger = true, onClick = {
+                                scheduleBusy = true
+                                formError = null
                                 scope.launch {
-                                    val updated = repo.runAuthed { b, tok -> repo.api.deleteSchedule(b, tok, item.id) }
-                                    if (updated != null) {
+                                    try {
+                                        val updated = repo.runAuthed(onError = { formError = it }) { b, tok ->
+                                            repo.api.deleteSchedule(b, tok, active, item.id)
+                                        } ?: return@launch
+                                        if (editing?.id == item.id) editing = null
                                         response = updated
                                         onUpdated(updated)
+                                    } finally {
+                                        scheduleBusy = false
                                     }
                                 }
                             }, size = 24.dp) { Icon(Icons.Rounded.Delete, t(29), modifier = Modifier.size(14.dp)) }
@@ -4611,42 +4723,22 @@ private fun ZoomableGalleryDialog(
     }
 }
 
+private fun parseDraftAttachment(file: JSONObject) = AttachmentDraft(
+    name = file.optString("name"),
+    kind = file.optString("kind"),
+    mime = file.optString("mime"),
+    text = file.opt("text") as? String,
+    dataBase64 = file.opt("data") as? String,
+    range = file.opt("range") as? String,
+)
+
 private suspend fun readUriAsAttachment(
     context: Context,
     uri: Uri,
-    settings: io.github.yrmuq.utaru.mobile.data.ChatSettings?,
+    settings: ChatSettings?,
+    current: List<AttachmentDraft>,
 ): AttachmentDraft? = withContext(Dispatchers.IO) {
-    runCatching {
-        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-        var name = "file"
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) name = c.getString(0) ?: name
-        }
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-        val ext = name.substringAfterLast('.', "").lowercase()
-        val textExts = setOf("txt", "md", "json", "yml", "yaml", "xml", "csv", "log", "kt", "java", "js", "mjs", "ts", "py", "sh", "css", "html", "ini", "toml", "c", "h", "cpp", "rs", "go")
-        val kind = when {
-            mime.startsWith("image/") -> "image"
-            mime == "application/pdf" || ext == "pdf" -> "pdf"
-            mime.startsWith("audio/") -> "audio"
-            mime.startsWith("video/") -> "video"
-            mime.startsWith("text/") || ext in textExts -> "text"
-            else -> "file"
-        }
-        // Respect server capability flags and web size limits
-        if (kind == "image" && (settings?.attachmentsImage == false || bytes.size > 16 * 1024 * 1024)) return@runCatching null
-        if (kind == "text" && (settings?.attachmentsText == false || bytes.size > 200 * 1024)) return@runCatching null
-        if (kind == "pdf" && settings?.attachmentsPdf == false) return@runCatching null
-        if (kind == "audio" && settings?.attachmentsAudio == false) return@runCatching null
-        if (kind == "video" && settings?.attachmentsVideo == false) return@runCatching null
-        if (bytes.size > 32 * 1024 * 1024) return@runCatching null
-
-        if (kind == "text") {
-            AttachmentDraft(name, kind, mime, text = String(bytes, Charsets.UTF_8), sizeBytes = bytes.size.toLong())
-        } else {
-            AttachmentDraft(name, kind, mime, dataBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP), sizeBytes = bytes.size.toLong())
-        }
-    }.getOrNull()
+    AttachmentInput.read(context, uri, settings, current)
 }
 
 private suspend fun saveFileToDownloads(context: Context, file: File): Boolean = withContext(Dispatchers.IO) {

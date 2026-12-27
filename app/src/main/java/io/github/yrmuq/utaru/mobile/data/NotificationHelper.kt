@@ -40,17 +40,22 @@ object NotificationHelper {
         )
     }
 
-    fun showAlert(context: Context, title: String, body: String, project: String = "", chat: String = "", profile: String = "") {
+    fun showAlert(context: Context, title: String, body: String, project: String = "", chat: String = "", profile: String = "",
+                  serverId: String = "", botId: String = "", taskId: String = "") {
         ensureChannels(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("project", project)
             putExtra("chat", chat)
             putExtra("profile", profile)
+            putExtra("serverId", serverId)
+            putExtra("botId", botId)
+            putExtra("taskId", taskId)
+            action = "io.github.yrmuq.utaru.mobile.OPEN_ALERT"
         }
         val pi = PendingIntent.getActivity(
             context,
-            (project + chat + title).hashCode(),
+            listOf(serverId, profile, project, chat, botId, taskId).hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -66,13 +71,6 @@ object NotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify((System.currentTimeMillis() and 0x7fffffff).toInt(), notification)
     }
-
-    fun cacheFcmToken(context: Context, token: String) {
-        context.getSharedPreferences("utaru_fcm", Context.MODE_PRIVATE).edit { putString("token", token) }
-    }
-
-    fun cachedFcmToken(context: Context): String? =
-        context.getSharedPreferences("utaru_fcm", Context.MODE_PRIVATE).getString("token", null)
 
     fun selectFirebaseAppId(appId: String, devAppId: String, buildType: String = BuildConfig.BUILD_TYPE): String =
         devAppId.trim().takeIf { it.isNotEmpty() && buildType == "dev" } ?: appId.trim()
@@ -130,15 +128,14 @@ object NotificationHelper {
         context: Context,
         repo: UtaruRepository,
         prefetched: AppNotificationSettings? = null,
-    ) {
-        val n = prefetched ?: repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) }?.second ?: return
+    ): Boolean {
+        val serverId = repo.ui.value.activeServer?.id ?: return false
+        val n = prefetched ?: repo.runAuthed { base, tok -> repo.api.mobileStatus(base, tok) }?.second ?: return false
+        if (serverId != repo.ui.value.activeServer?.id) return false
         repo.applyNotificationSettings(n)
         val targetAppId = selectFirebaseAppId(n.firebaseAppId, n.firebaseDevAppId)
-        if (n.channel != "firebase" || !n.firebaseConfigured || targetAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return
-        val serverId = repo.ui.value.activeServer?.id ?: repo.store.activeServerId()
-        if (serverId != null) {
-            repo.store.saveFirebaseClientConfig(serverId, n.firebaseProjectId, targetAppId, n.firebaseApiKey, n.firebaseSenderId)
-        }
+        if (n.channel != "firebase" || !n.firebaseConfigured || targetAppId.isBlank() || n.firebaseApiKey.isBlank() || n.firebaseProjectId.isBlank()) return true
+        repo.store.saveFirebaseClientConfig(serverId, n.firebaseProjectId, targetAppId, n.firebaseApiKey, n.firebaseSenderId)
         val signature = "${n.firebaseProjectId}|$targetAppId|${n.firebaseApiKey}|${n.firebaseSenderId}"
         try {
             val options = FirebaseOptions.Builder()
@@ -168,20 +165,22 @@ object NotificationHelper {
             }
             app.get(FirebaseMessaging::class.java).token
                 .addOnSuccessListener { token ->
-                    if (initGen != firebaseInitGen) return@addOnSuccessListener
-                    cacheFcmToken(context, token)
+                    if (initGen != firebaseInitGen || serverId != repo.ui.value.activeServer?.id) return@addOnSuccessListener
                     notifScope.launch {
                         repo.runAuthed { base, authTok ->
+                            if (serverId != repo.ui.value.activeServer?.id) return@runAuthed
                             repo.api.post(base, "auth/devices/push-token", authTok, JSONObject().put("fcmToken", token))
                         }
                     }
                 }
                 .addOnFailureListener { err ->
-                    if (initGen != firebaseInitGen) return@addOnFailureListener
+                    if (initGen != firebaseInitGen || serverId != repo.ui.value.activeServer?.id) return@addOnFailureListener
                     repo.setError("UTM-016: ${err.message ?: "Firebase registration failed"}")
                 }
+            return true
         } catch (err: Throwable) {
             repo.setError("UTM-016: ${err.message ?: "Firebase initialization failed"}")
+            return false
         }
     }
 }

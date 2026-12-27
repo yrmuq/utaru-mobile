@@ -76,7 +76,10 @@ class UtaruApi(
         if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
         if (body != null) {
             if (!idempotencyKey.isNullOrBlank()) builder.header("Idempotency-Key", idempotencyKey)
-            builder.post(body.toString().toRequestBody(jsonMedia))
+            val payload = if (body.has("files") && path in setOf("chat/prompt", "chat/edit-queued", "schedule", "schedule/update")) {
+                AttachmentRequestBody(body, jsonMedia)
+            } else body.toString().toRequestBody(jsonMedia)
+            builder.post(payload)
         } else {
             builder.get()
         }
@@ -257,15 +260,20 @@ class UtaruApi(
     fun chatSnapshot(baseUrl: String, token: String, sessionId: String): ChatPacket =
         JsonParsers.parseChatPacket(get(baseUrl, "chat/snapshot?id=${UtaruUrls.encodeSegment(sessionId)}", token))
 
-    fun sendPrompt(baseUrl: String, token: String, sessionId: String, text: String, files: List<AttachmentDraft>, skills: List<String>, queue: Boolean = false) {
-        val body = JSONObject().apply {
-            put("id", sessionId)
-            put("text", text)
-            if (queue) put("queue", true)
-            if (files.isNotEmpty()) put("files", JSONArray().apply { files.forEach { put(it.toJson()) } })
-            if (skills.isNotEmpty()) put("skills", JSONArray(skills))
-        }
-        post(baseUrl, "chat/prompt", token, body, idempotent = true)
+    fun sendPrompt(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+        text: String,
+        files: List<AttachmentDraft>,
+        skills: List<String>,
+        queue: Boolean = false,
+        requestId: String = UUID.randomUUID().toString(),
+        draftUpdatedAt: Long? = null,
+        draftIsNew: Boolean = false,
+    ) {
+        val body = promptBody(sessionId, text, files, skills, queue, draftUpdatedAt, draftIsNew)
+        executeJson(buildRequest(baseUrl, "chat/prompt", token, body, requestId))
     }
 
     fun chatAction(baseUrl: String, token: String, action: String, payload: JSONObject): JSONObject =
@@ -323,8 +331,8 @@ class UtaruApi(
     fun updateSchedule(baseUrl: String, token: String, payload: JSONObject): ScheduleResponse =
         JsonParsers.parseScheduleResponse(post(baseUrl, "schedule/update", token, payload, idempotent = true))
 
-    fun deleteSchedule(baseUrl: String, token: String, id: String): ScheduleResponse =
-        JsonParsers.parseScheduleResponse(post(baseUrl, "schedule/delete", token, JSONObject().put("id", id)))
+    fun deleteSchedule(baseUrl: String, token: String, scope: ActiveChatScope, id: String): ScheduleResponse =
+        JsonParsers.parseScheduleResponse(post(baseUrl, "schedule/delete", token, scope.scheduleBody().put("id", id)))
 
     fun notifications(baseUrl: String, token: String): AppNotificationSettings =
         JsonParsers.parseNotifications(get(baseUrl, "notifications", token))

@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -123,6 +124,7 @@ import io.github.yrmuq.utaru.mobile.data.NotificationHelper
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.ProjectItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -228,6 +230,8 @@ fun SettingsScreen(
                 }
                 UtaruDivider()
             }
+
+            state.error?.let { FormError(it, repo::clearMessages) }
 
             // Animated vertical list <-> tab detail
             AnimatedContent(
@@ -433,6 +437,50 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun FormError(message: String, onDismiss: () -> Unit) {
+    val p = LocalUtaruColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().background(p.error.copy(alpha = 0.1f)).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(message, modifier = Modifier.weight(1f).heightIn(max = 100.dp).verticalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.bodySmall, color = p.error)
+        UtaruIconBtn(onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = p.error) }
+    }
+}
+
+// Keep a modal's error and busy state with its inputs. Only the success callback may close it.
+internal class SettingsSubmission(private val repo: UtaruRepository, private val scope: CoroutineScope) {
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+
+    fun submit(path: String, body: JSONObject, onSaved: (JSONObject) -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            var failure: String? = null
+            val result = repo.runAuthed(onError = { failure = it }) { b, tok -> repo.api.post(b, path, tok, body) }
+            busy = false
+            if (result == null) error = failure ?: repo.i18n(13)
+            else onSaved(result)
+        }
+    }
+
+    @Composable
+    fun Error() {
+        error?.let { FormError(it) { error = null } }
+    }
+}
+
+@Composable
+internal fun rememberSettingsSubmission(repo: UtaruRepository): SettingsSubmission {
+    val scope = rememberCoroutineScope()
+    return remember(repo, scope) { SettingsSubmission(repo, scope) }
 }
 
 // ==================== DATA TAB ====================
@@ -1307,6 +1355,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
     val isRu = t.code == "ru"
 
     var checking by remember { mutableStateOf(false) }
+    var serverCheckFailed by remember { mutableStateOf(false) }
     var mobileChecked by remember { mutableStateOf(false) }
     var mobileLatest by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -1315,7 +1364,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
         scope.launch {
             checking = true
             try {
-                repo.refreshState()
+                serverCheckFailed = repo.refreshState() == null
                 mobileLatest = withContext(Dispatchers.IO) { repo.api.fetchLatestMobileRelease() }
                 mobileChecked = true
             } finally {
@@ -1479,6 +1528,9 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
                 color = winInk.muted,
             )
         }
+        val unknown = appRel == null || appRel.checkFailed || serverCheckFailed || appRel.current.isBlank() ||
+            (appRel.available && appRel.latest.isBlank())
+        if (unknown) Text(t(2410), style = MaterialTheme.typography.bodySmall, color = p.warning)
         if (appRel?.available == true && appRel.latest.isNotBlank()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1501,7 +1553,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
                     }
                 }
             }
-        } else {
+        } else if (!unknown) {
             Text(
                 text = if (isRu) "Установлена последняя версия" else "Up to date",
                 style = MaterialTheme.typography.labelSmall,
@@ -2826,7 +2878,7 @@ private fun SecurityCredentialsDialog(
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
-    val scope = rememberCoroutineScope()
+    val form = rememberSettingsSubmission(repo)
 
     var curPass by remember { mutableStateOf("") }
     var first by remember { mutableStateOf("") }
@@ -2838,31 +2890,29 @@ private fun SecurityCredentialsDialog(
 
     UtaruModalDialog(
         title = if (isPassword) t(731) else t(730),
-        onDismiss = onDismiss,
+        onDismiss = { if (!form.busy) onDismiss() },
         closeContentDescription = t(12),
         maxHeight = 460.dp,
         footer = {
-            UtaruActionButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+            UtaruActionButton(enabled = !form.busy, onClick = onDismiss, modifier = Modifier.weight(1f)) {
                 Text(t(12), style = MaterialTheme.typography.bodySmall)
             }
             UtaruActionButton(
-                enabled = valid,
+                enabled = !form.busy && valid,
                 accent = true,
                 onClick = {
                     val body = JSONObject().put("currentPassword", curPass)
                     if (isPassword) body.put("newPassword", first) else body.put("username", first.trim())
-                    scope.launch {
-                        val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/password", tok, body) }
-                        if (r != null) {
-                            repo.setNotice(t(1371))
-                            onSaved()
-                        }
+                    form.submit("auth/password", body) {
+                        repo.setNotice(t(1371))
+                        onSaved()
                     }
                 },
                 modifier = Modifier.weight(1f),
             ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
         },
     ) {
+        form.Error()
         Text(t(625), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
         UtaruInputField(
             value = curPass,
@@ -2908,7 +2958,7 @@ private fun SecurityTotpDialog(
     val p = LocalUtaruColors.current
     val winInk = p.windowInk
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val form = rememberSettingsSubmission(repo)
 
     var curPass by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
@@ -2919,13 +2969,14 @@ private fun SecurityTotpDialog(
 
     UtaruModalDialog(
         title = t(628),
-        onDismiss = onDismiss,
+        onDismiss = { if (!form.busy) onDismiss() },
         closeContentDescription = t(27),
         maxHeight = 560.dp,
         footer = {
-            UtaruActionButton(onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
+            UtaruActionButton(enabled = !form.busy, onClick = onDismiss) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
         },
     ) {
+        form.Error()
         Text(t(625), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
         UtaruInputField(
             value = curPass,
@@ -2953,23 +3004,23 @@ private fun SecurityTotpDialog(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 UtaruActionButton(
                     danger = true,
-                    enabled = curPass.isNotBlank(),
+                    enabled = !form.busy && curPass.isNotBlank(),
                     onClick = {
-                        scope.launch {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/recovery", tok, JSONObject().put("currentPassword", curPass)) }
-                            recoveryCodes = r?.optJSONArray("recoveryCodes").toStringList()
+                        form.submit("auth/totp/recovery", JSONObject().put("currentPassword", curPass)) { r ->
+                            recoveryCodes = r.optJSONArray("recoveryCodes").toStringList()
                             onChanged()
                         }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text(t(637), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 UtaruActionButton(
-                    enabled = curPass.isNotBlank() && totpCode.isNotBlank(),
+                    enabled = !form.busy && curPass.isNotBlank() && totpCode.isNotBlank(),
                     danger = true,
                     onClick = {
-                        scope.launch {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/disable", tok, JSONObject().put("currentPassword", curPass).put("code", totpCode.trim())) }
-                            if (r != null) { totpCode = ""; onChanged(); onDismiss() }
+                        form.submit("auth/totp/disable", JSONObject().put("currentPassword", curPass).put("code", totpCode.trim())) {
+                            totpCode = ""
+                            onChanged()
+                            onDismiss()
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -2978,12 +3029,12 @@ private fun SecurityTotpDialog(
         } else {
             if (totpQrSvg == null) {
                 UtaruActionButton(
-                    enabled = curPass.isNotBlank(),
+                    enabled = !form.busy && curPass.isNotBlank(),
                     accent = true,
                     onClick = {
-                        scope.launch {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/begin", tok, JSONObject().put("currentPassword", curPass)) }
-                            if (r != null) { totpQrSvg = r.optString("qrSvg"); totpSecret = r.optString("secret") }
+                        form.submit("auth/totp/begin", JSONObject().put("currentPassword", curPass)) { r ->
+                            totpQrSvg = r.optString("qrSvg")
+                            totpSecret = r.optString("secret")
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -3019,16 +3070,13 @@ private fun SecurityTotpDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
                 UtaruActionButton(
-                    enabled = totpCode.isNotBlank(),
+                    enabled = !form.busy && totpCode.isNotBlank(),
                     accent = true,
                     onClick = {
-                        scope.launch {
-                            val r = repo.runAuthed { b, tok -> repo.api.post(b, "auth/totp/enable", tok, JSONObject().put("code", totpCode.trim())) }
-                            if (r != null) {
-                                recoveryCodes = r.optJSONArray("recoveryCodes").toStringList()
-                                totpQrSvg = null; totpSecret = null; totpCode = ""
-                                onChanged()
-                            }
+                        form.submit("auth/totp/enable", JSONObject().put("code", totpCode.trim())) { r ->
+                            recoveryCodes = r.optJSONArray("recoveryCodes").toStringList()
+                            totpQrSvg = null; totpSecret = null; totpCode = ""
+                            onChanged()
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -3171,6 +3219,11 @@ private fun SettingsNotificationsTab(
 
     var bgNotif by remember { mutableStateOf(repo.store.bgNotifications) }
     var current by remember { mutableStateOf(AppNotificationSettings()) }
+    var notificationBusy by remember { mutableStateOf(false) }
+    var settingsLoaded by remember { mutableStateOf(false) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
+    var notificationError by remember { mutableStateOf<String?>(null) }
+    var notificationResult by remember { mutableStateOf<String?>(null) }
     var policyNotify by remember { mutableStateOf(true) }
     var enabled by remember { mutableStateOf(false) }
     var onlyAway by remember { mutableStateOf(false) }
@@ -3190,6 +3243,7 @@ private fun SettingsNotificationsTab(
     var ntfyPass by remember { mutableStateOf("") }
 
     fun applyLoaded(n: AppNotificationSettings) {
+        settingsLoaded = true
         current = n
         enabled = n.enabled; onlyAway = n.onlyWhenAway; channel = n.channel; detail = n.detailLevel; lang = n.language
         weeklyReset = n.weeklyReset; fiveReset = n.fiveHourReset; weeklyMin = n.weeklyMinimum.toString()
@@ -3201,18 +3255,28 @@ private fun SettingsNotificationsTab(
         ntfyToken = ""; ntfyPass = ""
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(loadAttempt) {
+        notificationError = null
         if (state.appearance.soundsDone.isEmpty()) {
             repo.refreshAppearance(refresh = false)
         }
-        repo.runAuthed { b, tok -> repo.api.notifications(b, tok) }?.let { loaded ->
-            applyLoaded(loaded)
-            repo.applyNotificationSettings(loaded)
-            onSyncBgService()
+        val loaded = repo.runAuthed(onError = { notificationError = it }) { b, tok -> repo.api.notifications(b, tok) }
+        if (loaded == null) {
+            if (notificationError == null) notificationError = t(13)
+            return@LaunchedEffect
         }
+        applyLoaded(loaded)
+        repo.applyNotificationSettings(loaded)
+        onSyncBgService()
         repo.runAuthed { b, tok -> repo.api.post(b, "security/settings", tok, JSONObject()) }?.let { pol ->
             policyNotify = pol.optBoolean("notify", true)
         }
+    }
+
+    if (!settingsLoaded) {
+        Text(notificationError ?: t(378), color = if (notificationError == null) winInk.muted else p.error)
+        if (notificationError != null) UtaruActionButton(onClick = { loadAttempt++ }) { Text(t(2400)) }
+        return
     }
 
     // 1. Push & System notifications (includes Background notifications moved from Main!)
@@ -3405,13 +3469,32 @@ private fun SettingsNotificationsTab(
         }
     }
 
-    // 6. Footer actions: Test + Save (50/50)
+    // The test endpoint uses the saved channel and destination.
+    val destinationChanged = channel != current.channel || (channel == "ntfy" &&
+        (ntfyUrl.trim() != current.ntfyUrl.ifBlank { "https://ntfy.sh" } || ntfyTopic.trim() != current.ntfyTopic ||
+            ntfyAuth != current.ntfyAuthKind.ifBlank { "none" }.let { if (it == "token") "bearer" else it } ||
+            ntfyUser.trim() != current.ntfyUsername || ntfyToken.isNotBlank() || ntfyPass.isNotBlank()))
+    if (destinationChanged) Text(t(2411), style = MaterialTheme.typography.bodySmall, color = p.warning)
+    else notificationResult?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.success) }
+    notificationError?.let { FormError(it) { notificationError = null } }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         UtaruActionButton(
+            enabled = settingsLoaded && !notificationBusy && !destinationChanged,
             onClick = {
+                notificationBusy = true
+                notificationError = null
+                notificationResult = null
                 scope.launch {
-                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications/test", tok, JSONObject().put("language", lang)) }
-                    if (r != null) repo.setNotice(t(690).ifBlank { t(353) })
+                    val r = repo.runAuthed(onError = {
+                        notificationError = if (it.startsWith("UTR-687")) t(2412) else it
+                    }) { b, tok -> repo.api.post(b, "notifications/test", tok, JSONObject().put("language", lang)) }
+                    notificationBusy = false
+                    val failure = notificationTestError(current.channel, r)
+                    if (failure != null) {
+                        if (notificationError == null) notificationError = t(failure)
+                    } else {
+                        notificationResult = if (current.channel == "firebase") t(2413, "count" to r?.optInt("sent")) else t(690)
+                    }
                 }
             },
             modifier = Modifier.weight(1f),
@@ -3419,7 +3502,11 @@ private fun SettingsNotificationsTab(
 
         UtaruActionButton(
             accent = true,
+            enabled = settingsLoaded && !notificationBusy,
             onClick = {
+                notificationBusy = true
+                notificationError = null
+                notificationResult = null
                 val proxyObj = JSONObject()
                 listOf("lost", "restored", "switched", "subscription", "update").forEach { k ->
                     proxyObj.put(k, proxyAlerts[k] != false)
@@ -3442,7 +3529,8 @@ private fun SettingsNotificationsTab(
                     body.put("ntfy", nf)
                 }
                 scope.launch {
-                    val r = repo.runAuthed { b, tok -> repo.api.post(b, "notifications", tok, body) }
+                    val r = repo.runAuthed(onError = { notificationError = it }) { b, tok -> repo.api.post(b, "notifications", tok, body) }
+                    notificationBusy = false
                     if (r != null) {
                         val saved = JsonParsers.parseNotifications(r)
                         applyLoaded(saved)
@@ -3451,11 +3539,19 @@ private fun SettingsNotificationsTab(
                         if (saved.channel == "firebase" && saved.firebaseConfigured) {
                             NotificationHelper.initFirebaseIfConfigured(context, repo, saved)
                         }
-                        repo.setNotice(t(689))
+                        notificationResult = t(689)
                     }
                 }
             },
             modifier = Modifier.weight(1f),
         ) { Text(t(14), style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+internal fun notificationTestError(channel: String, result: JSONObject?): Int? = when {
+    result == null || !result.optBoolean("ok") || result.optString("channel") != channel -> 663
+    channel != "firebase" -> null
+    result.optInt("sent", -1) == 0 -> 2412
+    result.optInt("sent", -1) < 0 -> 2414
+    else -> null
 }

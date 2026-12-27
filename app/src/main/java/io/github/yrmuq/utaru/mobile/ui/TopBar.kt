@@ -1,6 +1,8 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,11 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -42,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +76,12 @@ import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UsageSnapshot
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 
 /**
@@ -520,10 +531,12 @@ fun UsageQuotaWidget(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var issueDialog by remember { mutableStateOf(false) }
-    var resetDialog by remember { mutableStateOf(false) }
-    var resetPendingKey by remember { mutableStateOf<String?>(null) }
-    var resetBusy by remember { mutableStateOf(false) }
+    val server = repo.ui.value.activeServer ?: return
+    val epoch = repo.ui.value.serverEpoch
+    val slot = usageResetSlot(server.id, profile.id)
+    var issueDialog by remember(slot, usage?.issue) { mutableStateOf(false) }
+    var resetDialog by remember(slot) { mutableStateOf(false) }
+    var refreshing by remember(slot) { mutableStateOf(false) }
 
     val sortedWindows = remember(usage?.windows) {
         val ws = usage?.windows.orEmpty()
@@ -549,6 +562,26 @@ fun UsageQuotaWidget(
 
     val providerColor = resolveAccountAccent(profile.accent, profile.provider)
     val isStale = usage.stale
+    val hasIssue = usage.unavailable || isStale || !usage.issue.isNullOrBlank()
+    var retryAllowed by remember(slot, usage.retryAt, usage.unavailable) {
+        mutableStateOf(usage.canRefreshAt(System.currentTimeMillis()))
+    }
+    LaunchedEffect(slot, usage.retryAt, usage.unavailable) {
+        val deadline = usage.retryAt ?: return@LaunchedEffect
+        while (!retryAllowed) {
+            delay((deadline - System.currentTimeMillis()).coerceIn(1L, 60_000L))
+            retryAllowed = usage.canRefreshAt(System.currentTimeMillis())
+        }
+    }
+
+    fun refresh() {
+        if (refreshing || !retryAllowed) return
+        refreshing = true
+        scope.launch {
+            repo.refreshUsage(profile.id, force = true)
+            refreshing = false
+        }
+    }
 
     Row(
         modifier = modifier
@@ -564,15 +597,10 @@ fun UsageQuotaWidget(
                 )
             }
             .combinedClickable(
-                onClick = { scope.launch { repo.refreshUsage(profile.id, force = true) } },
+                onClick = { if (hasIssue) issueDialog = true else refresh() },
                 onLongClick = {
-                    if (profile.provider == "codex") {
-                        resetPendingKey = UUID.randomUUID().toString()
-                        resetDialog = true
-                        if (usage.availableResets == null) {
-                            scope.launch { repo.refreshUsage(profile.id, force = true) }
-                        }
-                    }
+                    if (hasIssue) issueDialog = true
+                    else if (profile.provider == "codex" && !refreshing) resetDialog = true
                 },
             )
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -650,7 +678,7 @@ fun UsageQuotaWidget(
                                 modifier = Modifier.width(pctWidth),
                             )
                             Text(
-                                text = countdown,
+                                text = if (isStale) t(2427) else countdown,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                                 fontSize = resetFontSize.sp,
                                 color = ink.muted,
@@ -690,7 +718,7 @@ fun UsageQuotaWidget(
                             softWrap = false,
                         )
                         Text(
-                            text = countdown,
+                            text = if (isStale) t(2427) else countdown,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                             fontSize = resetFontSize.sp,
                             color = ink.muted,
@@ -722,7 +750,7 @@ fun UsageQuotaWidget(
             }
         }
 
-        if (!usage.issue.isNullOrBlank()) {
+        if (hasIssue) {
             val sevColor = if (usage.stale) p.warning else p.error
             Box(
                 modifier = Modifier
@@ -738,17 +766,35 @@ fun UsageQuotaWidget(
     }
 
     // #usage-issue-popover dialog
-    if (issueDialog) {
+    if (issueDialog && hasIssue) {
         val winInk = p.windowInk
         AlertDialog(
             onDismissRequest = { issueDialog = false },
             containerColor = p.windows,
             titleContentColor = winInk.fg,
             textContentColor = winInk.fg,
-            title = { Text("${profile.label} · ${t(53)}", style = MaterialTheme.typography.titleSmall) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${profile.label} · ${t(53)}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    UtaruIconBtn(size = 44.dp, onClick = {
+                        copyTextToClipboard(context, t(264), t.usageErrorText(usage), t(43))
+                    }) {
+                        Icon(Icons.Rounded.ContentCopy, t(264), tint = winInk.fg, modifier = Modifier.size(19.dp))
+                    }
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(usage.issue.orEmpty(), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isStale) {
+                        val last = usage.lastSuccessAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                        Text(if (last == null) t(2428) else t(2429, "time" to last), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                    }
+                    Text(t.usageReason(usage.issue.orEmpty()), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
+                    if (!retryAllowed) {
+                        val next = usage.retryAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                        Text(if (next == null) t(2430) else t(2431, "time" to next), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                    }
+                    if (usage.manualOnly) Text(t(2432), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
                     if (!usage.detail.isNullOrBlank()) {
                         Text(usage.detail, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = winInk.muted)
                     }
@@ -763,10 +809,9 @@ fun UsageQuotaWidget(
                 }
             },
             confirmButton = {
-                UtaruActionButton(onClick = {
-                    issueDialog = false
-                    scope.launch { repo.refreshUsage(profile.id, force = true) }
-                }) { Text(t(54), style = MaterialTheme.typography.bodySmall) }
+                UtaruActionButton(enabled = retryAllowed && !refreshing, onClick = ::refresh) {
+                    Text(t(if (refreshing) 378 else 54), style = MaterialTheme.typography.bodySmall)
+                }
             },
             dismissButton = {
                 UtaruActionButton(onClick = { issueDialog = false }) { Text(t(27), style = MaterialTheme.typography.bodySmall) }
@@ -777,7 +822,24 @@ fun UsageQuotaWidget(
     // Codex usage reset redemption dialog (unified rounded modal with Reset + Cancel)
     if (resetDialog) {
         val winInk = p.windowInk
-        val resets = usage.availableResets ?: 0
+        val store = remember(context) { context.getSharedPreferences("usage_resets", Context.MODE_PRIVATE) }
+        var pending by remember(slot) { mutableStateOf(false) }
+        var resetBusy by remember(slot) { mutableStateOf(false) }
+        var resetError by remember(slot) { mutableStateOf<String?>(null) }
+        var verifiedCount by remember(slot) { mutableStateOf<Int?>(null) }
+
+        suspend fun checkResets() {
+            resetBusy = true
+            resetError = null
+            pending = withContext(Dispatchers.IO) { store.contains(slot) }
+            val fresh = repo.refreshUsage(profile.id, force = true)
+            verifiedCount = fresh?.takeUnless { it.unavailable || it.stale }?.availableResets
+            if (verifiedCount == null) resetError = repo.ui.value.error ?: t(2433)
+            resetBusy = false
+        }
+
+        LaunchedEffect(slot) { checkResets() }
+        val resets = verifiedCount ?: 0
         val isRu = t.code == "ru"
         Dialog(
             onDismissRequest = { if (!resetBusy) resetDialog = false },
@@ -816,13 +878,19 @@ fun UsageQuotaWidget(
                             color = p.inputInk.muted,
                         )
                         Text(
-                            text = "$resets",
+                            text = verifiedCount?.toString() ?: "—",
                             style = UtaruMonoStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
                             color = if (resets > 0) p.inputInk.fg else p.inputInk.muted,
                         )
                     }
                     Text(
-                        text = if (resets > 0) t(286, "name" to profile.label) else t(290),
+                        text = when {
+                            resetBusy -> t(378)
+                            resetError != null -> resetError.orEmpty()
+                            pending -> t(282)
+                            resets > 0 -> t(286, "name" to profile.label)
+                            else -> t(290)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = winInk.muted,
                     )
@@ -832,34 +900,52 @@ fun UsageQuotaWidget(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         UtaruActionButton(
-                            enabled = !resetBusy && resets > 0,
+                            enabled = !resetBusy && retryAllowed && (verifiedCount == null || resets > 0 || pending),
                             accent = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                val key = resetPendingKey ?: UUID.randomUUID().toString().also { resetPendingKey = it }
+                                if (resetBusy) return@UtaruActionButton
                                 resetBusy = true
                                 scope.launch {
-                                    val res = repo.runAuthed { b, tok -> repo.api.resetUsage(b, tok, profile.id, key) }
-                                    resetBusy = false
-                                    if (res != null) {
-                                        val outcome = res.optString("outcome")
-                                        val msg = when (outcome) {
-                                            "reset", "alreadyRedeemed", "redeemed" -> t(288)
-                                            "noCredit" -> t(290)
-                                            "nothingToReset" -> t(291)
-                                            else -> t(288)
-                                        }
-                                        repo.setNotice(msg)
-                                        repo.refreshUsage(profile.id, force = true)
-                                        resetDialog = false
-                                    } else {
-                                        repo.setNotice(t(282))
+                                    if (verifiedCount == null) {
+                                        checkResets()
+                                        return@launch
                                     }
+                                    val key = persistResetKey(store, slot)
+                                    if (key == null || repo.ui.value.serverEpoch != epoch) {
+                                        resetError = t(2434)
+                                        verifiedCount = null
+                                        resetBusy = false
+                                        return@launch
+                                    }
+                                    val res = repo.runAuthed { b, tok -> repo.api.resetUsage(b, tok, profile.id, key) }
+                                    val outcome = resetOutcomeLabel(res?.optString("outcome"))
+                                    if (outcome != null) {
+                                        withContext(Dispatchers.IO) {
+                                            synchronized(store) {
+                                                if (store.getString(slot, null) == key) store.edit().remove(slot).commit()
+                                            }
+                                        }
+                                        if (repo.ui.value.serverEpoch != epoch) return@launch
+                                        repo.setNotice(t(outcome))
+                                        resetDialog = false
+                                        repo.refreshUsage(profile.id, force = true)
+                                    } else {
+                                        // An absent or unknown outcome cannot retire this confirmation.
+                                        pending = true
+                                        verifiedCount = null
+                                        resetError = t(282)
+                                    }
+                                    resetBusy = false
                                 }
                             },
                         ) {
                             Text(
-                                text = if (isRu) "Сбросить" else "Reset",
+                                text = when {
+                                    verifiedCount == null -> t(54)
+                                    pending -> t(2400)
+                                    else -> if (isRu) "Сбросить" else "Reset"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -883,3 +969,25 @@ fun UsageQuotaWidget(
         }
     }
 }
+
+internal fun UsageSnapshot.canRefreshAt(now: Long) =
+    if (retryAt != null) now >= retryAt else !unavailable
+
+internal fun usageResetSlot(serverId: String, profileId: String) = "${serverId.length}:$serverId:$profileId"
+
+internal fun resetOutcomeLabel(outcome: String?) = when (outcome) {
+    "reset", "alreadyRedeemed", "redeemed" -> 288
+    "noCredit" -> 290
+    "nothingToReset" -> 291
+    else -> null
+}
+
+// A reset consumes credit. Persist its identity before sending, even if the dialog or process is lost.
+private suspend fun persistResetKey(store: SharedPreferences, slot: String): String? = withContext(Dispatchers.IO) {
+    synchronized(store) {
+        persistResetConfirmation(store.getString(slot, null)) { store.edit().putString(slot, it).commit() }
+    }
+}
+
+internal fun persistResetConfirmation(previous: String?, save: (String) -> Boolean): String? =
+    (previous ?: UUID.randomUUID().toString()).takeIf(save)

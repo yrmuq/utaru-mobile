@@ -22,7 +22,8 @@ import java.util.concurrent.TimeUnit
 
 class UtaruBackgroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var socket: WebSocket? = null
+    @Volatile private var stopped = false
+    @Volatile private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var backoffMs = 4_000L
     private val client = OkHttpClient.Builder()
@@ -40,7 +41,12 @@ class UtaruBackgroundService : Service() {
             .setContentText(getString(R.string.notif_service_text))
             .setOngoing(true)
             .build()
-        startForeground(1, notification)
+        try {
+            startForeground(1, notification)
+        } catch (_: IllegalStateException) {
+            // Android can deny a dataSync service after its background budget expires.
+            shutDown()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,7 +54,9 @@ class UtaruBackgroundService : Service() {
         return START_STICKY
     }
 
+    @Synchronized
     private fun connect() {
+        if (stopped) return
         reconnectJob?.cancel()
         val store = ServerStore(this)
         val server = store.activeServer()
@@ -65,20 +73,26 @@ class UtaruBackgroundService : Service() {
             stopSelf()
             return
         }
-        socket?.close(1000, "Restart")
         val wsUrl = runCatching { "${UtaruUrls.toWssOrigin(server.baseUrl)}/ws/v1/events" }.getOrNull() ?: return
-        val req = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
+        val req = Request.Builder().url(wsUrl).tag(String::class.java, server.id).header("Authorization", "Bearer $token").build()
+        val previous = socket
+        val last = previous?.request()
+        if (last != null && last.tag(String::class.java) == server.id && last.url == req.url &&
+            last.header("Authorization") == req.header("Authorization")) return
+        socket = null
+        previous?.close(1000, "Restart")
         socket = client.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    backoffMs = 4_000L
+                    if (socket === webSocket) backoffMs = 4_000L
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     // Avoid duplicate notifications when main UI events socket is already connected
-                    if (UtaruRepository.appEventsActive) return
+                    if (socket !== webSocket || UtaruRepository.appEventsActive) return
                     val currentStore = ServerStore(this@UtaruBackgroundService)
+                    if (currentStore.activeServerId() != server.id) return
                     val currentChannel = currentStore.notificationChannel(server.id)
                     val currentEnabled = currentStore.notificationsEnabled(server.id)
                     if (!NotificationHelper.shouldRunBackgroundService(
@@ -100,38 +114,62 @@ class UtaruBackgroundService : Service() {
                             o.optString("project"),
                             o.optString("chat"),
                             o.optString("profile"),
+                            server.id,
+                            o.optString("botId"),
+                            o.optString("taskId"),
                         )
                     }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (code == 4001) stopSelf()
-                    else scheduleReconnect()
+                    disconnected(webSocket, code == 4001)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (response?.code == 401) stopSelf()
-                    else scheduleReconnect()
+                    disconnected(webSocket, response?.code == 401)
                 }
             },
         )
     }
 
-    private fun scheduleReconnect() {
+    @Synchronized
+    private fun disconnected(webSocket: WebSocket, unauthorized: Boolean) {
+        if (stopped || socket !== webSocket) return
+        socket = null
+        if (unauthorized) {
+            shutDown()
+            return
+        }
         reconnectJob?.cancel()
         val wait = backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
         reconnectJob = serviceScope.launch {
             delay(wait)
-            connect()
+            synchronized(this@UtaruBackgroundService) {
+                if (socket == null && reconnectJob === coroutineContext[Job]) connect()
+            }
         }
     }
 
-    override fun onDestroy() {
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        shutDown()
+    }
+
+    @Synchronized
+    private fun shutDown() {
+        if (stopped) return
+        stopped = true
         reconnectJob?.cancel()
-        socket?.close(1000, "Destroyed")
-        socket = null
         serviceScope.cancel()
+        val previous = socket
+        socket = null
+        previous?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shutDown()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
         super.onDestroy()
