@@ -85,8 +85,8 @@ class UtaruCoreTest {
     fun iniThemeEngineResolvesBuiltInsCustomFallbacksAndContrast() {
         val dark = IniThemeEngine.resolvePalette("dark", systemDark = true)
         assertTrue(dark.isDark)
-        assertEquals("#17191f", IniThemeEngine.toHex(dark.sidebar))
-        assertEquals("#1b242c", IniThemeEngine.toHex(dark.agentMessage))
+        assertEquals("#222224", IniThemeEngine.toHex(dark.sidebar))
+        assertEquals("#232325", IniThemeEngine.toHex(dark.agentMessage))
         assertTrue(dark.agentBordered)
         assertTrue(IniThemeEngine.isDarkColor(dark.background))
 
