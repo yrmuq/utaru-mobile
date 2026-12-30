@@ -536,7 +536,7 @@ fun UsageQuotaWidget(
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
     val providerColor = resolveAccountAccent(profile.accent, profile.provider)
-        val cardBg = providerColor.copy(alpha = 0.10f).compositeOver(p.sidebar)
+    val cardBg = providerColor.copy(alpha = 0.10f).compositeOver(p.sidebar)
     val ink = p.inkFor(cardBg)
     val trackBg = ink.fg.copy(alpha = 0.14f)
     val scope = rememberCoroutineScope()
@@ -576,11 +576,14 @@ fun UsageQuotaWidget(
     var retryAllowed by remember(slot, usage.retryAt, usage.unavailable) {
         mutableStateOf(usage.canRefreshAt(System.currentTimeMillis()))
     }
-    LaunchedEffect(slot, usage.retryAt, usage.unavailable) {
+    LaunchedEffect(slot, epoch, usage.retryAt, usage.unavailable, usage.manualOnly) {
         val deadline = usage.retryAt ?: return@LaunchedEffect
         while (!retryAllowed) {
             delay((deadline - System.currentTimeMillis()).coerceIn(1L, 60_000L))
             retryAllowed = usage.canRefreshAt(System.currentTimeMillis())
+        }
+        if (usage.shouldRetryAutomatically(System.currentTimeMillis())) {
+            repo.refreshDueUsage(profile.id, epoch, usage)
         }
     }
 
@@ -876,7 +879,8 @@ fun UsageQuotaWidget(
 
 internal fun UsageSnapshot.canRefreshAt(now: Long) =
     if (retryAt != null) now >= retryAt else !unavailable
-
+internal fun UsageSnapshot.shouldRetryAutomatically(now: Long) =
+    unavailable && !manualOnly && retryAt != null && now >= retryAt
 internal fun usageResetSlot(serverId: String, profileId: String) = "${serverId.length}:$serverId:$profileId"
 
 internal fun resetOutcomeLabel(outcome: String?) = when (outcome) {

@@ -20,3 +20,5 @@
 - Read proxy checks from the targeted profile and use the ID returned by save when connecting. If an old server returns multiple new profiles, require a manual selection.
 - Keep the launcher and About label as Utaru dev in both supported locales for dev builds. The mobile update endpoint describes published stable releases only.
 - Load the bot task list without opening a transcript. Reading a transcript acknowledges unread messages for the selected task.
+- Toggle Chats search once per downward pull of at least 195 dp starting at the top. Ordinary scrolling to the top must leave search alone.
+- Limit automatic quota retries to the active server in the foreground and respect manual-only responses.

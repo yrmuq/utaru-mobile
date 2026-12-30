@@ -1,12 +1,17 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.activity.compose.BackHandler
@@ -59,7 +64,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,17 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -98,6 +97,9 @@ import org.json.JSONObject
 enum class SidebarMode { CHATS, PROJECTS }
 
 enum class SidebarCreateAction { ACCOUNT, PROJECT, LIST }
+
+internal fun isChatSearchPull(startedAtTop: Boolean, dx: Float, dy: Float, threshold: Float): Boolean =
+    startedAtTop && dy >= threshold && dy > kotlin.math.abs(dx)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -134,63 +136,20 @@ fun SidebarContent(
     val baseUrl = repo.currentBaseUrl()
 
     val searchFocus = remember { FocusRequester() }
-    var searchFocused by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-
+    var showSearch by remember(mode, state.serverEpoch) { mutableStateOf(false) }
+    var searchQuery by remember(mode, state.serverEpoch) { mutableStateOf("") }
     val sidebarListState = rememberLazyListState()
-    var pullDownAccumPx by remember { mutableFloatStateOf(0f) }
-    var toggledInGesture by remember { mutableStateOf(false) }
     val pullToggleThresholdPx = with(density) { 195.dp.toPx() }
-    val currentFocusManager by rememberUpdatedState(focusManager)
-    val currentKeyboardController by rememberUpdatedState(keyboardController)
-
-    val pullSearchConnection = remember(mode, pullToggleThresholdPx) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (
-                    source == NestedScrollSource.UserInput &&
-                    mode == SidebarMode.CHATS &&
-                    sidebarListState.firstVisibleItemIndex == 0 &&
-                    sidebarListState.firstVisibleItemScrollOffset == 0
-                ) {
-                    if (available.y > 0f && !toggledInGesture) {
-                        pullDownAccumPx += available.y
-                        if (pullDownAccumPx >= pullToggleThresholdPx) {
-                            if (searchQuery.isNotEmpty() || searchFocused) {
-                                searchQuery = ""
-                                currentKeyboardController?.hide()
-                                currentFocusManager.clearFocus(force = true)
-                            } else {
-                                searchFocus.requestFocus()
-                            }
-                            pullDownAccumPx = 0f
-                            toggledInGesture = true
-                        }
-                    } else if (available.y < 0f) {
-                        pullDownAccumPx = 0f
-                    }
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                pullDownAccumPx = 0f
-                toggledInGesture = false
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                pullDownAccumPx = 0f
-                toggledInGesture = false
-                return Velocity.Zero
-            }
+    val toggleSearch by rememberUpdatedState {
+        if (showSearch) {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+            searchQuery = ""
         }
+        showSearch = !showSearch
     }
 
-    BackHandler(enabled = mode == SidebarMode.CHATS && (searchFocused || searchQuery.isNotEmpty())) {
-        currentFocusManager.clearFocus(force = true)
-        searchQuery = ""
-    }
+    BackHandler(enabled = showSearch) { toggleSearch() }
 
     // Persisted collapse/expand maps seeded from ServerStore
     val collapsedAccounts = remember {
@@ -330,7 +289,10 @@ fun SidebarContent(
         val mainSideInset = (maxWidth * ((1f - mainWidthFraction) / 2f)).coerceAtLeast(0.dp)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            if (mode == SidebarMode.CHATS) {
+            AnimatedVisibility(visible = showSearch && mode == SidebarMode.CHATS) {
+                LaunchedEffect(showSearch) {
+                    if (showSearch) searchFocus.requestFocus()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -346,7 +308,7 @@ fun SidebarContent(
                         leading = { Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), tint = p.inputInk.muted) },
                         horizontalPadding = 12.dp,
                         verticalPadding = 5.dp,
-                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { searchFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).focusRequester(searchFocus),
                         trailing = if (searchQuery.isNotEmpty()) {
                             {
                                 UtaruIconBtn(onClick = { searchQuery = "" }, size = 34.dp) {
@@ -394,7 +356,21 @@ fun SidebarContent(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .nestedScroll(pullSearchConnection),
+                        .pointerInput(mode, state.serverEpoch, pullToggleThresholdPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val startedAtTop = !sidebarListState.canScrollBackward
+                                while (true) {
+                                    val move = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                                    if (move.id != down.id || !move.pressed || sidebarListState.canScrollBackward) break
+                                    val delta = move.position - down.position
+                                    if (isChatSearchPull(startedAtTop, delta.x, delta.y, pullToggleThresholdPx)) {
+                                        toggleSearch()
+                                        break
+                                    }
+                                }
+                            }
+                        },
                     contentPadding = PaddingValues(
                         start = 4.dp + mainSideInset,
                         end = 4.dp + mainSideInset,

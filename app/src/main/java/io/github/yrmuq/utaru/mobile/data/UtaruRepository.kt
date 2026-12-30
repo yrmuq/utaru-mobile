@@ -1131,7 +1131,7 @@ class UtaruRepository(
             }
 
             for (profile in snap.profiles) {
-                if (profile.provider == "codex" && profile.signedIn && previousProfiles.any { it.id == profile.id && !it.signedIn }) {
+                if (profile.signedIn && previousProfiles.any { it.id == profile.id && !it.signedIn }) {
                     launch { refreshUsage(profile.id, force = false) }
                 }
             }
@@ -1148,7 +1148,11 @@ class UtaruRepository(
         }
         snap
     }
-
+    suspend fun refreshDueUsage(profileId: String, epoch: Long, expected: UsageSnapshot) {
+        val state = _ui.value
+        if (!appInForeground || !state.authenticated || state.serverEpoch != epoch || state.usages[profileId] !== expected) return
+        refreshUsage(profileId, force = false)
+    }
     suspend fun refreshUsage(profileId: String, force: Boolean = true): UsageSnapshot? = withContext(Dispatchers.IO) {
         val state = _ui.value
         val profile = state.state.profiles.find { it.id == profileId } ?: return@withContext null

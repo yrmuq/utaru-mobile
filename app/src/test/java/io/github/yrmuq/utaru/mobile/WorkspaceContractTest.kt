@@ -1,5 +1,7 @@
 package io.github.yrmuq.utaru.mobile
 
+import io.github.yrmuq.utaru.mobile.ui.shouldRetryAutomatically
+import io.github.yrmuq.utaru.mobile.ui.isChatSearchPull
 import io.github.yrmuq.utaru.mobile.ui.recentBotChecks
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.ui.BotDraft
@@ -65,6 +67,17 @@ class WorkspaceContractTest {
         assertFalse(copy.has("version"))
         assertEquals("copy", copy.getString("id"))
         assertEquals("edited", packageText(copy.getJSONArray("files").getJSONObject(0)))
+    }
+
+    @Test fun searchRequiresAFirmDownwardPullFromTheTop() {
+        for (scale in listOf(1f, 2.75f, 3f)) {
+            val threshold = 195f * scale
+            assertFalse(isChatSearchPull(false, 0f, threshold * 2, threshold))
+            assertFalse(isChatSearchPull(true, 0f, threshold - 1f, threshold))
+            assertFalse(isChatSearchPull(true, 0f, -threshold, threshold))
+            assertFalse(isChatSearchPull(true, -threshold * 2, threshold, threshold))
+            assertTrue(isChatSearchPull(true, 4f, threshold, threshold))
+        }
     }
 
     @Test fun taskListDoesNotAcknowledgeAConversation() {
@@ -195,6 +208,10 @@ class WorkspaceContractTest {
         assertEquals(100L, usage.lastSuccessAt)
         assertFalse(usage.canRefreshAt(299))
         assertTrue(usage.canRefreshAt(300))
+        assertFalse(usage.shouldRetryAutomatically(300))
+        assertFalse(usage.copy(manualOnly = false).shouldRetryAutomatically(299))
+        assertTrue(usage.copy(manualOnly = false).shouldRetryAutomatically(300))
+        assertFalse(usage.copy(manualOnly = false, retryAt = null).shouldRetryAutomatically(301))
         assertFalse(usage.copy(retryAt = null).canRefreshAt(301))
         assertTrue(usage.copy(unavailable = false, retryAt = null).canRefreshAt(301))
     }
