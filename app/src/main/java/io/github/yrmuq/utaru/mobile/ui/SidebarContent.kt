@@ -296,7 +296,8 @@ fun SidebarContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp + mainSideInset, vertical = 10.dp),
+                        .padding(horizontal = 4.dp + mainSideInset)
+                        .padding(top = 10.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -374,7 +375,7 @@ fun SidebarContent(
                     contentPadding = PaddingValues(
                         start = 4.dp + mainSideInset,
                         end = 4.dp + mainSideInset,
-                        top = 2.dp,
+                        top = 10.dp,
                         bottom = 8.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1333,10 +1334,11 @@ private fun SidebarBotsBlock(
             bots.chunked(columns).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     pair.forEach { bot ->
+                        val botBackground = if (selected == bot.id) p.selected else p.input
                         Box(Modifier.weight(1f)) {
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected == bot.id) p.selected else p.input)
+                                    .background(botBackground)
                                     .combinedClickable(onClick = { onOpenBot(bot.id) }, onLongClick = { menuId = bot.id })
                                     .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1346,12 +1348,12 @@ private fun SidebarBotsBlock(
                                 Text(bot.title.ifBlank { bot.alias.ifBlank { t(1175) } },
                                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     fontSize = (m.sidebarBotText - 1).sp, fontWeight = FontWeight.Medium,
-                                    color = if (selected == bot.id) p.selectedInk.fg else p.inputInk.fg)
+                                    color = p.inkFor(botBackground).fg)
                                 when {
                                     bot.approval -> UtaruStatusDot(p.warning, 9.dp)
                                     bot.paused -> Text("Ⅱ", color = p.inputInk.muted)
-                                    bot.activity in listOf("working", "busy") -> UtaruActivityDot("working", activeColor = p.link)
-                                    bot.unread > 0 -> UtaruStatusDot(p.link, 9.dp)
+                                    bot.activity in listOf("working", "busy") -> UtaruActivityDot("working", activeColor = p.activityColor(botBackground))
+                                    bot.unread > 0 -> UtaruStatusDot(p.activityColor(botBackground), 9.dp)
                                     else -> UtaruStatusDot(p.success, 8.dp)
                                 }
                             }
@@ -1563,7 +1565,7 @@ private fun SidebarProjectBlock(
                             modifier = Modifier.width(18.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            UtaruActivityDot(sess.status, activeColor = sbInk.fg, mutedColor = sbInk.muted)
+                            UtaruActivityDot(sess.status)
                         }
                         Row(
                             modifier = Modifier
@@ -1699,7 +1701,7 @@ private fun SidebarChatRow(
                 if (activity == "idle") {
                     Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(15.dp), tint = muted)
                 } else {
-                    UtaruActivityDot(activity, activeColor = tint, mutedColor = muted)
+                    UtaruActivityDot(activity)
                 }
             }
                 if (chat.subagent) {

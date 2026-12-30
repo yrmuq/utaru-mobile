@@ -1698,7 +1698,7 @@ fun ChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                if (isBusy) UtaruActivityDot("working", activeColor = p.link, mutedColor = p.inputInk.muted)
+                                if (isBusy) UtaruActivityDot("working", activeColor = p.activityColor(p.input))
                                 Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.inputInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -2591,7 +2591,7 @@ private fun WorkGroupCard(
             if (group.cooked) {
                 OutcomeDot(if (group.problem) "warning" else "completed")
             } else {
-                UtaruActivityDot("working", activeColor = p.bgInk.fg, mutedColor = p.bgInk.muted)
+                UtaruActivityDot("working", activeColor = p.activityColor(p.background))
             }
             Text(
                 text = if (group.cooked) t(379) else phaseLabel.ifBlank { t(378) },

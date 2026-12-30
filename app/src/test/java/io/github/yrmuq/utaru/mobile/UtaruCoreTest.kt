@@ -114,6 +114,15 @@ class UtaruCoreTest {
         assertFalse(custom.legacy)
         val resolved = IniThemeEngine.resolvePalette("custom:night", systemDark = false, customThemes = listOf(custom))
         assertTrue(resolved.isDark)
+        for (surface in listOf(light.sidebar, light.selected, light.input, light.background)) {
+            assertEquals("#20283a", IniThemeEngine.toHex(light.activityColor(surface)))
+        }
+        assertEquals(light.activityColor(), synced.activityColor())
+        assertEquals("#f0f0f1", IniThemeEngine.toHex(dark.activityColor()))
+        assertEquals("#20232a", IniThemeEngine.toHex(silver.activityColor()))
+        assertEquals(resolved.sidebarInk.fg, resolved.activityColor())
+        assertEquals(resolved.lightText, resolved.activityColor(dark.sidebar))
+        assertEquals(resolved.darkText, resolved.activityColor(light.sidebar))
         for (palette in listOf(dark, light, silver, resolved)) {
             assertEquals("#ff922b", IniThemeEngine.toHex(palette.warning))
             assertTrue(IniThemeEngine.isDarkColor(palette.warningInk.fg))

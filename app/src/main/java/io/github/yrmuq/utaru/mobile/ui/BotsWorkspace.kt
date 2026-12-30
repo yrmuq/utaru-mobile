@@ -356,7 +356,7 @@ fun BotChatWorkspace(
                                         color = p.sidebarInk.fg, fontWeight = FontWeight.SemiBold)
                                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.sidebarInk.muted)
                                 }
-                                if (tab.botFlag("unread")) UtaruStatusDot(p.link, 9.dp)
+                                if (tab.botFlag("unread")) UtaruStatusDot(p.activityColor(), 9.dp)
                                 Icon(Icons.Rounded.ChevronRight, null, tint = p.sidebarInk.muted)
                             }
                         }

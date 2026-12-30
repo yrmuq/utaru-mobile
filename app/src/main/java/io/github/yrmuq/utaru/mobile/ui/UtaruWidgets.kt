@@ -416,7 +416,7 @@ internal fun MessageAvatar(avatar: String?, provider: String?, baseUrl: String?)
 @Composable
 fun UtaruActivityDot(
     activity: String,
-    activeColor: Color = LocalUtaruColors.current.sidebarInk.fg,
+    activeColor: Color = LocalUtaruColors.current.activityColor(),
     mutedColor: Color = LocalUtaruColors.current.sidebarInk.muted,
 ) {
     val p = LocalUtaruColors.current

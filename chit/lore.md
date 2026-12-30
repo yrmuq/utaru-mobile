@@ -21,4 +21,5 @@
 - Keep the launcher and About label as Utaru dev in both supported locales for dev builds. The mobile update endpoint describes published stable releases only.
 - Load the bot task list without opening a transcript. Reading a transcript acknowledges unread messages for the selected task.
 - Toggle Chats search once per downward pull of at least 195 dp starting at the top. Ordinary scrolling to the top must leave search alone.
+- Keep the chat list inset when search folds away. Use the surface text color for working and unread indicators as on the web, leaving approval warnings orange.
 - Limit automatic quota retries to the active server in the foreground and respect manual-only responses.

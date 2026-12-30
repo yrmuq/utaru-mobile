@@ -106,6 +106,11 @@ data class UtaruPalette(
         )
     }
 
+    // The web Light theme uses a different foreground from the mobile body text.
+    fun activityColor(surface: Color = sidebar): Color =
+        if (id.equals("light", true) && !IniThemeEngine.isDarkColor(surface)) Color(0xFF20283A)
+        else inkFor(surface).fg
+
     val bgInk: SurfaceInk get() = inkFor(background)
     val headerInk: SurfaceInk get() = inkFor(header)
     val sidebarInk: SurfaceInk get() = inkFor(sidebar)
