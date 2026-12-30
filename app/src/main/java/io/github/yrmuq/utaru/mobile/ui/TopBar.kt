@@ -1,5 +1,16 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import io.github.yrmuq.utaru.mobile.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Image
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -36,9 +47,8 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,11 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,7 +108,6 @@ fun UtaruTopBar(
     onAddAccount: () -> Unit = {},
     onAddProject: () -> Unit = {},
     onAddList: () -> Unit = {},
-    onCreateBot: () -> Unit = {},
     onOpenSecurityJournal: () -> Unit = {},
     onOpenSettings: (initialTab: String) -> Unit = {},
     focusedProfileId: String? = null,
@@ -149,25 +154,37 @@ fun UtaruTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(m.topBarHeight.dp)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .heightIn(min = m.topBarHeight.coerceAtLeast(52).dp)
+                .padding(horizontal = 5.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             if (showSidebarControls) {
-                // Chats / Projects mode switcher (no caret)
-                Box {
-                    Text(
-                        text = if (sidebarMode == SidebarMode.CHATS) t(1178) else t(8),
-                        fontSize = m.sidebarHeaderTitle.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = headerInk.fg,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
+                val screenWidth = LocalConfiguration.current.screenWidthDp
+                val narrow = screenWidth < 370
+                val tap = if (narrow) 40.dp else m.uiIconBtnTouch.coerceIn(42, 48).dp
+                Image(
+                    painterResource(R.drawable.ic_utaru_logo), null,
+                    Modifier.padding(horizontal = 3.dp).size(if (narrow) 27.dp else m.topBarLogo.dp),
+                )
+                val logoSpace = if (narrow) 33.dp else m.topBarLogo.dp + 6.dp
+                val titleSpace = (screenWidth.dp - logoSpace - tap * 4 - 20.dp).coerceIn(60.dp, 150.dp)
+                Box(Modifier.widthIn(max = titleSpace)) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(12.dp))
                             .clickable { showModeMenu = true }
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                    )
+                            .heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (sidebarMode == SidebarMode.CHATS) t(1178) else t(8),
+                            fontSize = (m.sidebarHeaderTitle + if (narrow) -1 else 2).sp,
+                            fontWeight = FontWeight.SemiBold, color = headerInk.fg,
+                            modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), tint = headerInk.muted)
+                    }
                     DropdownMenu(
                         expanded = showModeMenu,
                         onDismissRequest = { showModeMenu = false },
@@ -191,10 +208,13 @@ fun UtaruTopBar(
                                         .clip(CircleShape)
                                         .background(if (active) p.link else Color.Transparent)
                                         .clickable { showModeMenu = false; onModeChange(mode) }
-                                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                                        .heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
+                                    Icon(if (mode == SidebarMode.CHATS) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Folder,
+                                            null, Modifier.size(19.dp), tint = if (active) p.linkInk.fg else p.submenuInk.fg)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
                                         label,
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -212,7 +232,7 @@ fun UtaruTopBar(
                 val filterIconSize = (m.sidebarHeaderIcon - 5).coerceAtLeast(15).dp
                 if (sidebarMode == SidebarMode.CHATS) {
                     val filterActive = showArchived || state.showAllChats
-                    UtaruIconBtn(
+                    UtaruIconBtn(size = tap,
                         onClick = {
                             val next = !filterActive
                             repo.updateShowAllChats(next)
@@ -230,7 +250,7 @@ fun UtaruTopBar(
                 } else {
                     val ghFilterActive = githubIncludeArchived || githubIncludeShared
                     Box {
-                        UtaruIconBtn(
+                        UtaruIconBtn(size = tap,
                             onClick = { showGithubFilterMenu = true },
                             active = ghFilterActive || showGithubFilterMenu,
                         ) {
@@ -271,7 +291,7 @@ fun UtaruTopBar(
                             }
                         }
                     }
-                    UtaruIconBtn(onClick = onRefreshGithub) {
+                    UtaruIconBtn(size = tap, onClick = onRefreshGithub) {
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = t(1061),
@@ -288,17 +308,17 @@ fun UtaruTopBar(
                 // Add menu (+) in Chats mode
                 if (sidebarMode == SidebarMode.CHATS) {
                     Box {
-                        UtaruIconBtn(
-                            onClick = { showAddMenu = true },
-                            active = showAddMenu,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = t(1173),
-                                tint = headerInk.fg,
-                                modifier = Modifier.size(m.sidebarHeaderIcon.dp),
-                            )
-                        }
+                        Box(
+                                Modifier.size(if (narrow) 40.dp else 46.dp).clip(RoundedCornerShape(14.dp))
+                                    .clickable { showAddMenu = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add, t(1173),
+                                    Modifier.size(36.dp).background(p.link, RoundedCornerShape(12.dp)).padding(6.dp),
+                                    tint = p.linkInk.fg,
+                                )
+                            }
                         DropdownMenu(
                             expanded = showAddMenu,
                             onDismissRequest = { showAddMenu = false },
@@ -342,18 +362,6 @@ fun UtaruTopBar(
                                 text = { Text(t(1212), style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
                                 onClick = { showAddMenu = false; onAddList() },
                             )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.SmartToy,
-                                        contentDescription = null,
-                                        tint = p.submenuInk.fg,
-                                        modifier = Modifier.size(m.sidebarRowIcon.dp),
-                                    )
-                                },
-                                text = { Text(if (t.code == "ru") "Новый бот" else "New bot", style = MaterialTheme.typography.bodySmall, color = p.submenuInk.fg) },
-                                onClick = { showAddMenu = false; onCreateBot() },
-                            )
                         }
                     }
                 }
@@ -361,11 +369,11 @@ fun UtaruTopBar(
                 // Security journal shield with unread badge
                 val secUnread = state.state.securityUnread
                 Box {
-                    UtaruIconBtn(onClick = onOpenSecurityJournal) {
+                    UtaruIconBtn(size = tap, onClick = onOpenSecurityJournal) {
                         Icon(
-                            Icons.Rounded.Security,
+                            Icons.Outlined.Shield,
                             contentDescription = t(1113),
-                            tint = if (secUnread > 0) p.warning else headerInk.fg,
+                            tint = headerInk.fg,
                             modifier = Modifier.size(m.sidebarHeaderIcon.dp),
                         )
                     }
@@ -373,22 +381,24 @@ fun UtaruTopBar(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(p.error)
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        ) {
+                                .clip(CircleShape)
+                                    .background(p.warning)
+                                    .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
+                                    .padding(horizontal = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                    ) {
                             Text(
                                 text = if (secUnread > 99) "99+" else "$secUnread",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = p.errorInk.fg,
+                                color = Color(0xFF20160E),
                             )
                         }
                     }
                 }
 
                 // Settings gear icon
-                UtaruIconBtn(onClick = { onOpenSettings("list") }) {
+                UtaruIconBtn(size = tap, onClick = { onOpenSettings("list") }) {
                     Icon(
                         Icons.Rounded.Settings,
                         contentDescription = t(295),
@@ -419,22 +429,22 @@ fun UtaruTopBar(
                         .padding(vertical = 3.dp, horizontal = 2.dp),
                 ) {
                     if (activeChatProfile != null) {
-                        UtaruAccountAvatar(
-                            activeChatProfile.avatar,
-                            activeChatProfile.provider,
-                            baseUrl,
-                            size = m.topBarLogo.dp,
-                        )
+                        Box(Modifier.size(32.dp).background(p.buttons, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                                UtaruAccountAvatar(activeChatProfile.avatar, activeChatProfile.provider, baseUrl, size = 25.dp)
+                            }
                     }
-                    Text(
-                        text = activeProjectName.orEmpty(),
-                        fontSize = m.topBarBrandText.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = headerInk.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                    Column(Modifier.weight(1f)) {
+                            Text(
+                                text = activeProjectName.orEmpty(), fontSize = (m.topBarBrandText - 3).coerceAtLeast(13).sp,
+                                fontWeight = FontWeight.SemiBold, color = headerInk.fg,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            val active = state.activeChat
+                            val title = state.state.projects.firstOrNull { it.name == activeProjectName }
+                                ?.chats?.firstOrNull { it.id == active?.chatId && it.profile == active?.profileId }?.title
+                            Text(title?.takeIf { it.isNotBlank() } ?: t(30), color = headerInk.muted,
+                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     if (activeChatReadOnly) {
                         UtaruReadOnlyBadge()
                     }
@@ -525,7 +535,8 @@ fun UsageQuotaWidget(
     val t = repo.i18n
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
-    val cardBg = p.buttons
+    val providerColor = resolveAccountAccent(profile.accent, profile.provider)
+        val cardBg = providerColor.copy(alpha = 0.10f).compositeOver(p.sidebar)
     val ink = p.inkFor(cardBg)
     val trackBg = ink.fg.copy(alpha = 0.14f)
     val scope = rememberCoroutineScope()
@@ -560,7 +571,6 @@ fun UsageQuotaWidget(
         return
     }
 
-    val providerColor = resolveAccountAccent(profile.accent, profile.provider)
     val isStale = usage.stale
     val hasIssue = usage.unavailable || isStale || !usage.issue.isNullOrBlank()
     var retryAllowed by remember(slot, usage.retryAt, usage.unavailable) {
@@ -585,14 +595,14 @@ fun UsageQuotaWidget(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
             .drawBehind {
                 val strokeW = 1.dp.toPx()
                 val effect = if (isStale) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
                 drawRoundRect(
-                    color = p.border,
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                    color = if (isStale) p.warning else providerColor.copy(alpha = 0.34f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
                     style = Stroke(width = strokeW, pathEffect = effect),
                 )
             }
@@ -603,148 +613,42 @@ fun UsageQuotaWidget(
                     else if (profile.provider == "codex" && !refreshing) resetDialog = true
                 },
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 7.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        val textMeasurer = rememberTextMeasurer()
-        val density = LocalDensity.current
-        val resetFontSize = (m.topBarQuotaText - 1).coerceAtLeast(8)
-        val pctMeasureStyle = remember(m.topBarQuotaText) {
-            TextStyle(
-                fontSize = m.topBarQuotaText.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum",
-            )
-        }
-        val resetMeasureStyle = remember(resetFontSize) {
-            TextStyle(
-                fontSize = resetFontSize.sp,
-                fontFeatureSettings = "tnum",
-            )
-        }
-        val pctWidth = remember(textMeasurer, density, pctMeasureStyle) {
-            with(density) { textMeasurer.measure("100%", style = pctMeasureStyle).size.width.toDp() + 1.dp }
-        }
-        val resetSampleDays = t(71, "days" to 6, "hours" to 23)
-        val resetSampleHours = t(72, "hours" to 23, "minutes" to 59)
-        val resetWidth = remember(textMeasurer, density, resetMeasureStyle, resetSampleDays, resetSampleHours) {
-            with(density) {
-                maxOf(
-                    textMeasurer.measure(resetSampleDays, style = resetMeasureStyle).size.width,
-                    textMeasurer.measure(resetSampleHours, style = resetMeasureStyle).size.width,
-                ).toDp() + 1.dp
-            }
-        }
-
+        val compact = LocalConfiguration.current.screenWidthDp < 370
+        val unit = (m.topBarQuotaText - if (compact) 2 else 1).coerceIn(9, 14)
+        val meterWidth = if (compact) 48.dp else 57.dp
         when {
-            sortedWindows.size >= 2 -> {
-                // Two stacked rows: 5h on top, weekly on bottom; exact measured widths keep cards tight & steady
-                val nowMs = System.currentTimeMillis()
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    sortedWindows.take(2).forEach { w ->
-                        val label = w.label.trim().lowercase()
-                        val mutedByWeekly = weeklyEmpty && (label.endsWith("h") || label.endsWith("m"))
-                        val fillFraction = if (mutedByWeekly) 0f else (w.remaining / 100f).coerceIn(0f, 1f)
-                        val countdown = w.resetAt?.takeIf { it > nowMs }?.let { t.formatResetCountdown(it) }.orEmpty()
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(44.dp)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(2.5.dp))
-                                    .background(trackBg),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(fillFraction)
-                                        .background(providerColor),
-                                )
-                            }
-                            Text(
-                                text = "${w.remaining}%",
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                fontSize = m.topBarQuotaText.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ink.fg,
-                                lineHeight = (m.topBarQuotaText + 1).sp,
-                                textAlign = TextAlign.End,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.width(pctWidth),
-                            )
-                            Text(
-                                text = if (isStale) t(2427) else countdown,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                fontSize = resetFontSize.sp,
-                                color = ink.muted,
-                                lineHeight = (m.topBarQuotaText + 1).sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(resetWidth),
-                            )
-                        }
+            sortedWindows.isNotEmpty() -> sortedWindows.take(2).forEach { w ->
+                val label = w.label.trim().lowercase()
+                val period = when (label) {
+                    "weekly", "1w", "7d" -> t(2459)
+                    "5h" -> t(2458)
+                    else -> w.label
+                }
+                val muted = weeklyEmpty && (label.endsWith("h") || label.endsWith("m"))
+                val countdown = w.resetAt?.takeIf { it > System.currentTimeMillis() }?.let { t.formatResetCountdown(it) }
+                val remaining = w.remaining.coerceIn(0, 100)
+                Column(Modifier.width(if (sortedWindows.size == 1) 88.dp else meterWidth),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(period, Modifier.weight(1f), color = ink.muted, fontSize = (unit - 1).sp,
+                            lineHeight = (unit + 2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$remaining%", color = ink.fg, fontSize = unit.sp, fontWeight = FontWeight.SemiBold,
+                            lineHeight = (unit + 2).sp, maxLines = 1, softWrap = false)
                     }
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(trackBg)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(if (muted) 0f else remaining / 100f)
+                            .clip(CircleShape).background(providerColor))
+                    }
+                    Text(if (isStale) t(2427) else countdown ?: "—", color = ink.muted,
+                        fontSize = (unit - 1).sp, lineHeight = (unit + 1).sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-
-            sortedWindows.size == 1 -> {
-                // Single window (no 5h): % + countdown above bar with exact measured width
-                val w = sortedWindows.first()
-                val singleWidth = maxOf(68.dp, pctWidth + resetWidth + 5.dp)
-                val countdown = w.resetAt?.takeIf { it > System.currentTimeMillis() }?.let { t.formatResetCountdown(it) }.orEmpty()
-                Column(
-                    modifier = Modifier.width(singleWidth),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${w.remaining}%",
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            fontSize = m.topBarQuotaText.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ink.fg,
-                            lineHeight = (m.topBarQuotaText + 1).sp,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Text(
-                            text = if (isStale) t(2427) else countdown,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            fontSize = resetFontSize.sp,
-                            color = ink.muted,
-                            lineHeight = (m.topBarQuotaText + 1).sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(2.5.dp))
-                            .background(trackBg),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth((w.remaining / 100f).coerceIn(0f, 1f))
-                                .background(providerColor),
-                        )
-                    }
-                }
-            }
-
             usage.unavailable -> {
                 Text(t(52), fontSize = m.topBarQuotaText.sp, color = ink.muted)
             }
@@ -787,12 +691,12 @@ fun UsageQuotaWidget(
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isStale) {
                         val last = usage.lastSuccessAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
-                        Text(if (last == null) t(2428) else t(2429, "time" to last), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                        Text(if (last == null) t(2428) else t(2429, "time" to last), style = MaterialTheme.typography.bodySmall, color = p.warningText)
                     }
                     Text(t.usageReason(usage.issue.orEmpty()), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
                     if (!retryAllowed) {
                         val next = usage.retryAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
-                        Text(if (next == null) t(2430) else t(2431, "time" to next), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                        Text(if (next == null) t(2430) else t(2431, "time" to next), style = MaterialTheme.typography.bodySmall, color = p.warningText)
                     }
                     if (usage.manualOnly) Text(t(2432), style = MaterialTheme.typography.bodySmall, color = winInk.fg)
                     if (!usage.detail.isNullOrBlank()) {

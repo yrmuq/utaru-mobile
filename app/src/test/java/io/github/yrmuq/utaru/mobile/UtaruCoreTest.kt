@@ -85,10 +85,20 @@ class UtaruCoreTest {
     fun iniThemeEngineResolvesBuiltInsCustomFallbacksAndContrast() {
         val dark = IniThemeEngine.resolvePalette("dark", systemDark = true)
         assertTrue(dark.isDark)
-        assertEquals("#222224", IniThemeEngine.toHex(dark.sidebar))
+        assertEquals("#222224", IniThemeEngine.toHex(dark.header))
+        assertEquals("#232325", IniThemeEngine.toHex(dark.sidebar))
+        val light = IniThemeEngine.resolvePalette("light", systemDark = false)
+        assertEquals("#e0e4e9", IniThemeEngine.toHex(light.background))
+        assertEquals("#f4f6f9", IniThemeEngine.toHex(light.sidebar))
         assertEquals("#232325", IniThemeEngine.toHex(dark.agentMessage))
         assertTrue(dark.agentBordered)
         assertTrue(IniThemeEngine.isDarkColor(dark.background))
+
+        val oldLight = IniThemeEngine.parseIni("theme = White\nbackground = #fafbff\nlink = #425887", "light", "Light")
+            .copy(backgroundImageUrl = "wallpaper")
+        val synced = IniThemeEngine.resolvePalette("auto", systemDark = false, builtInOverrides = listOf(oldLight))
+        assertEquals(light.background, synced.background)
+        assertEquals("wallpaper", synced.backgroundImageUrl)
 
         val silver = IniThemeEngine.resolvePalette("silver", systemDark = true)
         assertFalse(silver.isDark)
@@ -104,6 +114,10 @@ class UtaruCoreTest {
         assertFalse(custom.legacy)
         val resolved = IniThemeEngine.resolvePalette("custom:night", systemDark = false, customThemes = listOf(custom))
         assertTrue(resolved.isDark)
+        for (palette in listOf(dark, light, silver, resolved)) {
+            assertEquals("#ff922b", IniThemeEngine.toHex(palette.warning))
+            assertTrue(IniThemeEngine.isDarkColor(palette.warningInk.fg))
+        }
         // Menu falls back to buttons, submenu falls back to input, agent_message falls back to background
         assertEquals("#202430", IniThemeEngine.toHex(resolved.menu))
         assertEquals("#151821", IniThemeEngine.toHex(resolved.submenu))

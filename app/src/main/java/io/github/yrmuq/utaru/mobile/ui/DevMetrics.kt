@@ -57,7 +57,7 @@ data class DevMetrics(
     val uiBodySmall: Int = 14,
     val uiLabelText: Int = 12,
     val uiControlIcon: Int = 20,
-    val uiIconBtnTouch: Int = 36,
+    val uiIconBtnTouch: Int = 44,
     val uiButtonPadV: Int = 10,
 ) {
     fun isModified(key: String): Boolean {

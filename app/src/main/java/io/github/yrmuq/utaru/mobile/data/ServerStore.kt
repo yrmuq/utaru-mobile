@@ -174,7 +174,7 @@ class ServerStore(context: Context) {
         set(value) = prefs.edit { putInt("sound_task_error_volume", value.coerceIn(0, 100)) }
 
     var chatFont: String
-        get() = prefs.getString("chat_font", "JetBrains Mono") ?: "JetBrains Mono"
+        get() = prefs.getString("chat_font", "System") ?: "System"
         set(value) = prefs.edit { putString("chat_font", value) }
 
     var chatFontSize: Int
@@ -272,6 +272,10 @@ class ServerStore(context: Context) {
     var devModeUnlocked: Boolean
         get() = prefs.getBoolean("dev_mode_unlocked", false)
         set(value) = prefs.edit { putBoolean("dev_mode_unlocked", value) }
+
+    var showAccountProvider: Boolean
+        get() = prefs.getBoolean("show_account_provider", false)
+        set(value) = prefs.edit { putBoolean("show_account_provider", value) }
 
     var showAccountSideAccent: Boolean
         get() = prefs.getBoolean("dev_account_side_accent", true)

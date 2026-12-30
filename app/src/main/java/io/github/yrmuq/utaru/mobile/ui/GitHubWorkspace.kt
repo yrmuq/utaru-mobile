@@ -1,5 +1,8 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyListScope
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -520,6 +521,7 @@ fun GitHubSidebarList(
     onSelectRepo: (String?) -> Unit,
     onOpenVault: () -> Unit,
     modifier: Modifier = Modifier,
+        folders: LazyListScope.() -> Unit = {},
 ) {
     val t = repo.i18n
     val p = LocalUtaruColors.current
@@ -538,122 +540,121 @@ fun GitHubSidebarList(
         onRefresh = { controller.loadRepos(refresh = true, selectedRepo = selectedRepo) { onSelectRepo(null) } },
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (controller.notConnected) {
-                UtaruPanelCard(
-                    backgroundColor = p.windows,
-                    cornerRadius = 12.dp,
-                    contentPadding = PaddingValues(14.dp),
-                ) {
-                    Text(t(1187), style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
-                    UtaruActionButton(onClick = onOpenVault, accent = true) {
-                        Text(t(1188), style = MaterialTheme.typography.bodySmall)
+            item {
+                Text("GitHub", fontWeight = FontWeight.SemiBold, color = p.bgInk.fg, modifier = Modifier.padding(4.dp))
+                if (controller.notConnected) {
+                    UtaruPanelCard(
+                        backgroundColor = p.windows,
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(14.dp),
+                    ) {
+                        Text(t(1187), style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
+                        UtaruActionButton(onClick = onOpenVault, accent = true) {
+                            Text(t(1188), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                }
-                return@Column
-            }
-
-            // "All projects" row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selectedRepo == null) p.selected else p.windows.copy(alpha = 0.55f))
-                    .border(
-                        1.dp,
-                        if (selectedRepo == null) p.link.copy(alpha = 0.65f) else p.border,
-                        RoundedCornerShape(10.dp),
-                    )
-                    .clickable { onSelectRepo(null) }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    t(1179),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (selectedRepo == null) p.selectedInk.fg else sbInk.fg,
-                )
-                if (controller.repos.isNotEmpty()) {
-                    Text(
-                        "${controller.repos.size}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (selectedRepo == null) p.selectedInk.muted else sbInk.muted,
-                    )
-                }
-            }
-
-            if (controller.reposLoading && !controller.reposLoaded) {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                } else {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
-                        Text(t(1206), style = MaterialTheme.typography.bodySmall, color = sbInk.muted)
-                    }
-                }
-            } else if (controller.repos.isEmpty()) {
-                UtaruPanelCard(cornerRadius = 10.dp, contentPadding = PaddingValues(14.dp)) {
-                    Text(
-                        controller.reposError ?: t(1186),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (controller.reposError != null) p.error else p.windowInk.muted,
-                    )
-                    UtaruActionButton(
-                        onClick = { controller.loadRepos(refresh = true, selectedRepo = selectedRepo) { onSelectRepo(null) } },
-                    ) {
-                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
-                        Text(t(1061), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(controller.repos, key = { it.optString("fullName").ifBlank { it.optString("name") } }) { r ->
-                        val full = r.optString("fullName").ifBlank { r.optString("name") }
-                        val label = controller.displayRepoName(r)
-                        val isPriv = r.optBoolean("private")
-                        val isArch = r.optBoolean("archived")
-                        val isSel = selectedRepo == full
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSel) p.selected else Color.Transparent)
-                                .border(1.dp, if (isSel) p.border else Color.Transparent, RoundedCornerShape(10.dp))
-                                .clickable { onSelectRepo(full) }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (isSel) p.selectedInk.fg else sbInk.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selectedRepo == null) p.selected else p.windows.copy(alpha = 0.55f))
+                            .border(
+                                1.dp,
+                                if (selectedRepo == null) p.link.copy(alpha = 0.65f) else p.border,
+                                RoundedCornerShape(16.dp),
                             )
-                            if (isArch) {
-                                GhTagPill(t(1207), p.warning.copy(alpha = 0.14f), p.warning)
-                            } else if (isPriv) {
-                                GhTagPill(t(1208), p.buttons, p.buttonsInk.muted)
+                            .clickable { onSelectRepo(null) }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            t(1179),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selectedRepo == null) p.selectedInk.fg else sbInk.fg,
+                        )
+                        if (controller.repos.isNotEmpty()) {
+                            Text(
+                                "${controller.repos.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (selectedRepo == null) p.selectedInk.muted else sbInk.muted,
+                            )
+                        }
+                    }
+
+                    if (controller.reposLoading && !controller.reposLoaded) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
+                                Text(t(1206), style = MaterialTheme.typography.bodySmall, color = sbInk.muted)
+                            }
+                        }
+                    } else if (controller.repos.isEmpty()) {
+                        UtaruPanelCard(cornerRadius = 10.dp, contentPadding = PaddingValues(14.dp)) {
+                            Text(
+                                controller.reposError ?: t(1186),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (controller.reposError != null) p.error else p.windowInk.muted,
+                            )
+                            UtaruActionButton(
+                                onClick = { controller.loadRepos(refresh = true, selectedRepo = selectedRepo) { onSelectRepo(null) } },
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                Text(t(1061), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
                 }
             }
+            if (!controller.notConnected) {
+                items(controller.repos, key = { it.optString("fullName").ifBlank { it.optString("name") } }) { r ->
+                    val full = r.optString("fullName").ifBlank { r.optString("name") }
+                    val label = controller.displayRepoName(r)
+                    val isPriv = r.optBoolean("private")
+                    val isArch = r.optBoolean("archived")
+                    val isSel = selectedRepo == full
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(if (isSel) p.selected else p.sidebar)
+                            .border(1.dp, if (isSel) p.link else p.border.copy(alpha = 0.6f), RoundedCornerShape(15.dp))
+                            .clickable { onSelectRepo(full) }
+                            .heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Code, null, modifier = Modifier.size(31.dp)
+                                .background(p.link.copy(alpha = 0.13f), RoundedCornerShape(10.dp)).padding(6.dp), tint = p.link)
+                            Text(
+                            label,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (isSel) p.selectedInk.fg else sbInk.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isArch) {
+                            GhTagPill(t(1207), p.warning.copy(alpha = 0.14f), p.warning)
+                        } else if (isPriv) {
+                            GhTagPill(t(1208), p.buttons, p.buttonsInk.muted)
+                        }
+                    Icon(Icons.Rounded.KeyboardArrowRight, null, tint = sbInk.muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            folders()
         }
     }
 }

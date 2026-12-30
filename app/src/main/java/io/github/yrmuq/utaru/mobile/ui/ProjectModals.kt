@@ -778,7 +778,7 @@ fun ProjectSettingsDialog(
                                 }
                             }
                             if (remoteUnknown || state.state.remoteStatusFor(project.name) == "unknown") {
-                                Text(t(2416), color = p.warning, style = MaterialTheme.typography.bodySmall)
+                                Text(t(2416), color = p.warningText, style = MaterialTheme.typography.bodySmall)
                             } else if (remote?.status == "failed") {
                                 Text(remote.error.ifBlank { t(2415) }, color = p.error, style = MaterialTheme.typography.bodySmall)
                             }
@@ -1077,7 +1077,7 @@ internal fun PluginPreviewDialog(
                     Text(
                         text = badges.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = p.warning,
+                        color = p.warningText,
                     )
                 }
 
@@ -1094,7 +1094,7 @@ internal fun PluginPreviewDialog(
                         Text(
                             text = t(1411),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = p.warning,
+                            color = p.warningText,
                         )
                         hookCommands.forEach { cmdObj ->
                             val event = cmdObj.optString("event")

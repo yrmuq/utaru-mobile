@@ -19,3 +19,4 @@
 - Treat a chat-closed packet as final for that session. A transport outage can reconnect the saved session, and an unavailable startup response must preserve login, history and drafts. A gateway 401 alone cannot prove device revocation.
 - Read proxy checks from the targeted profile and use the ID returned by save when connecting. If an old server returns multiple new profiles, require a manual selection.
 - Keep the launcher and About label as Utaru dev in both supported locales for dev builds. The mobile update endpoint describes published stable releases only.
+- Load the bot task list without opening a transcript. Reading a transcript acknowledges unread messages for the selected task.

@@ -105,7 +105,7 @@ data class AppUiState(
     val soundNeedsInputVolume: Int = 70,
     val soundTaskError: String = "notifications/error/error.wav",
     val soundTaskErrorVolume: Int = 70,
-    val chatFont: String = "JetBrains Mono",
+    val chatFont: String = "System",
     val chatFontSize: Int = 15,
     val density: String = "compact",
     val botLayout: String = "horizontal",
@@ -113,6 +113,7 @@ data class AppUiState(
     val showAllChats: Boolean = false,
     val devMetrics: DevMetrics = DevMetrics.Defaults,
     val devModeUnlocked: Boolean = false,
+    val showAccountProvider: Boolean = false,
     val showAccountSideAccent: Boolean = true,
     val notificationChannel: String = "direct",
     val notificationsEnabled: Boolean = true,
@@ -155,6 +156,7 @@ class UtaruRepository(
             showAllChats = store.showAllChats,
             devMetrics = DevMetrics.fromStorageJson(store.devMetricsJson),
             devModeUnlocked = store.devModeUnlocked,
+            showAccountProvider = store.showAccountProvider,
             showAccountSideAccent = store.showAccountSideAccent,
             notificationChannel = store.activeServer()?.let { store.notificationChannel(it.id) } ?: "direct",
             notificationsEnabled = store.activeServer()?.let { store.notificationsEnabled(it.id) } ?: true,
@@ -591,6 +593,11 @@ class UtaruRepository(
                 showAccountSideAccent = true,
             )
         }
+    }
+
+    fun setShowAccountProvider(enabled: Boolean) {
+        store.showAccountProvider = enabled
+        _ui.update { it.copy(showAccountProvider = enabled) }
     }
 
     fun setShowAccountSideAccent(enabled: Boolean) {

@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -349,6 +350,27 @@ private fun UtaruWorkspaceShell(
         // On phone, sidebar is the primary full-screen home view; on wide, shown alongside workspace
         var sidebarOpen by remember(wide) { mutableStateOf(true) }
 
+        if (showCreateBot) {
+            BotSettingsDialog(
+                botId = null,
+                initial = remember { JSONObject() },
+                state = state,
+                repo = repo,
+                onDismiss = { showCreateBot = false },
+                onSaved = { newId ->
+                    showCreateBot = false
+                    scope.launch { repo.refreshState() }
+                    if (!newId.isNullOrBlank()) {
+                        initialTaskId = null
+                        selectedBotId = newId
+                        workspaceView = WorkspaceView.BOT
+                        sidebarMode = SidebarMode.CHATS
+                        if (!wide) sidebarOpen = false
+                    }
+                },
+            )
+        }
+
         // Open existing targets only, after authentication, unlock and a fresh server snapshot.
         LaunchedEffect(pendingRoute, appResumed) {
             val route = pendingRoute ?: return@LaunchedEffect
@@ -470,7 +492,9 @@ private fun UtaruWorkspaceShell(
         } == true
 
         Column(modifier = Modifier.fillMaxSize()) {
-            UtaruTopBar(
+            if (!wide && !sidebarOpen && workspaceView == WorkspaceView.BOT) {
+                Box(Modifier.fillMaxWidth().background(p.header).statusBarsPadding())
+            } else UtaruTopBar(
                 state = state,
                 repo = repo,
                 sidebarMode = sidebarMode,
@@ -490,7 +514,6 @@ private fun UtaruWorkspaceShell(
                 onAddAccount = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.ACCOUNT },
                 onAddProject = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.PROJECT },
                 onAddList = { if (!wide) sidebarOpen = true; pendingCreateAction = SidebarCreateAction.LIST },
-                onCreateBot = { showCreateBot = true },
                 onOpenSecurityJournal = { showSecurityJournal = true },
                 onOpenSettings = { tab -> openSettings(tab) },
                 focusedProfileId = focusedQuotaProfileId,
@@ -554,15 +577,18 @@ private fun UtaruWorkspaceShell(
                         selectedGithubRepo = selectedGithubRepo,
                         githubController = githubController,
                         onOpenChat = { profId, projName, chatId ->
+                            sidebarMode = SidebarMode.CHATS
                             workspaceView = WorkspaceView.CHAT
                             repo.openChat(profId, projName, chatId)
                             if (!wide) sidebarOpen = false
                         },
                         onOpenSplitChat = { profId, projName, chatId ->
+                            sidebarMode = SidebarMode.CHATS
                             workspaceView = WorkspaceView.CHAT
                             repo.openSplitChat(profId, projName, chatId)
                         },
                         onRestartChat = { profId, projName, chatId ->
+                            sidebarMode = SidebarMode.CHATS
                             workspaceView = WorkspaceView.CHAT
                             if (!wide) sidebarOpen = false
                             scope.launch { repo.restartChat(profId, projName, chatId) }
@@ -597,7 +623,11 @@ private fun UtaruWorkspaceShell(
                                         botId = bid,
                                         state = state,
                                         repo = repo,
-                                        onClose = { workspaceView = WorkspaceView.CHAT; selectedBotId = null },
+                                        onClose = {
+                                            workspaceView = WorkspaceView.CHAT
+                                            selectedBotId = null
+                                            if (!wide) sidebarOpen = true
+                                        },
                                         modifier = mod,
                                         initialTaskId = initialTaskId,
                                     )
@@ -801,25 +831,6 @@ private fun UtaruWorkspaceShell(
 
     if (showRecovery) {
         ChatRecoveryDialog(repo = repo, onDismiss = { showRecovery = false })
-    }
-
-    if (showCreateBot) {
-        BotSettingsDialog(
-            botId = null,
-            initial = JSONObject(),
-            state = state,
-            repo = repo,
-            onDismiss = { showCreateBot = false },
-            onSaved = { newId ->
-                showCreateBot = false
-                scope.launch { repo.refreshState() }
-                if (!newId.isNullOrBlank()) {
-                    initialTaskId = null
-                    selectedBotId = newId
-                    workspaceView = WorkspaceView.BOT
-                }
-            },
-        )
     }
 
     loginProfile?.let { prof ->

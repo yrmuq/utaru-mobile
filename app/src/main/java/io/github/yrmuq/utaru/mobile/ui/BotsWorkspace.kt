@@ -1,5 +1,13 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import java.text.DateFormat
+import java.util.Date
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,15 +40,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,7 +60,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,7 +107,27 @@ private data class BotModelCatalogState(
 )
 
 internal fun JSONObject.botFlag(key: String) = optBoolean(key) || optInt(key) != 0
+internal fun recentBotChecks(tasks: List<JSONObject>) = tasks.asSequence()
+    .filter { it.optLong("checked") > 0 && !it.isNull("result") && it.optString("result").isNotBlank() }
+    .sortedByDescending { it.optLong("checked") }
+    .take(3)
+    .toList()
 
+private fun botCheckLabel(item: JSONObject, t: I18n): String {
+    val result = item.optString("result")
+    return when {
+        result == "sent" -> t(2463)
+        result == "unchanged" -> t(898)
+        result == "baseline" -> t(899)
+        result.startsWith("found ") -> t(900) + " · " + result.substringAfter("found ")
+        !item.isNull("result") && result.isNotBlank() -> result
+        else -> listOf(item.optString("status"), item.optString("message", item.optString("detail")))
+            .filter(String::isNotBlank).joinToString(" · ")
+    }
+}
+
+private fun botCheckTime(timestamp: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
 internal fun JSONObject.canMessageTask() =
     !botFlag("archived") && !botFlag("suspended") && !isNull("project") && optString("project").isNotBlank()
 
@@ -124,6 +147,12 @@ internal data class BotDraft(
 internal fun clearTaskRequest(botId: String, taskId: String): JSONObject = JSONObject()
     .put("action", "clearTask").put("id", botId).put("taskId", taskId)
 
+internal fun botWorkspaceRequest(botId: String, taskId: String?, listing: Boolean): JSONObject =
+    JSONObject().put("action", if (listing) "settings" else "read").put("id", botId).apply {
+        if (!listing && !taskId.isNullOrBlank()) put("taskId", taskId)
+    }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BotChatWorkspace(
     botId: String,
@@ -141,6 +170,8 @@ fun BotChatWorkspace(
     val summary = state.state.bots.firstOrNull { it.id == botId }
     var readData by remember(botId) { mutableStateOf<JSONObject?>(null) }
     var selectedTaskId by remember(botId, initialTaskId) { mutableStateOf(initialTaskId) }
+    var taskList by remember(botId, initialTaskId) { mutableStateOf(initialTaskId == null) }
+    BackHandler(enabled = !taskList) { taskList = true }
     val drafts = remember(botId) { mutableStateMapOf<String, BotDraft>() }
     var refresh by remember(botId) { mutableIntStateOf(0) }
 
@@ -154,33 +185,58 @@ fun BotChatWorkspace(
 
     fun reloadBot() { refresh++ }
 
-    // Only the latest selection may publish a response. Keep polling sequential.
-    LaunchedEffect(botId, selectedTaskId, refresh) {
+    // Reading a transcript also acknowledges unread messages. List tasks without selecting one.
+    LaunchedEffect(botId, selectedTaskId, refresh, taskList, state.serverEpoch) {
+        val listing = taskList
+        val tid = selectedTaskId
         while (true) {
-            val tid = selectedTaskId
-            val body = JSONObject().put("action", "read").put("id", botId)
-            if (!tid.isNullOrBlank()) body.put("taskId", tid)
+            val body = botWorkspaceRequest(botId, tid, listing)
             val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, body) }
-            if (res != null && tid == selectedTaskId) {
-                val selected = res.optJSONObject("selected")?.optString("id")
-                    ?: (res.opt("selected") as? String)
+            if (tid != selectedTaskId || listing != taskList || state.serverEpoch != repo.ui.value.serverEpoch) break
+            if (res != null) {
                 readData = res
-                selectedTaskId = selected?.takeIf { it.isNotBlank() }
+                if (!listing) {
+                    val selected = res.optJSONObject("selected")?.optString("id") ?: (res.opt("selected") as? String)
+                    selectedTaskId = selected?.takeIf { it.isNotBlank() }
+                    if (selectedTaskId == null) taskList = true
+                }
             }
-            delay(3000)
+            delay(if (listing) 12000L else 3000L)
         }
     }
 
     val botObj = readData?.optJSONObject("bot")
-    val tabs = remember(readData) { readData?.optJSONArray("tabs").toObjectList() }
+    val tabs = remember(readData, taskList) {
+        readData?.optJSONArray(if (taskList) "tasks" else "tabs").toObjectList()
+    }
+    val checks = remember(tabs, taskList) { if (taskList) recentBotChecks(tabs) else emptyList() }
     val activeTab = tabs.firstOrNull { it.optString("id") == selectedTaskId }
     val loadedId = readData?.optJSONObject("selected")?.optString("id") ?: (readData?.opt("selected") as? String)
-    val transcript = readData?.takeIf { loadedId == selectedTaskId }
+    val transcript = readData?.takeIf { !taskList && loadedId != null && loadedId == selectedTaskId }
     val requests = remember(transcript) { transcript?.optJSONArray("requests").toObjectList() }
     val jobs = remember(transcript) { transcript?.optJSONArray("jobs").toObjectList() }
     val isPaused = botObj?.botFlag("paused") ?: summary?.paused ?: false
     val botTitle = botObj?.optString("name")?.ifBlank { summary?.title } ?: summary?.title ?: t(1175)
     val botAvatar = normalizeBotAvatar(botObj?.opt("avatar") ?: summary?.avatar)
+
+    var loadingTask by remember(botId) { mutableStateOf(false) }
+    fun editTask(id: String) {
+        if (loadingTask) return
+        val fromList = taskList
+        loadingTask = true
+        scope.launch {
+            try {
+                val res = repo.runAuthed { b, tok ->
+                    repo.api.post(b, "bots", tok, JSONObject().put("action", "settings").put("id", botId))
+                } ?: return@launch
+                if (state.serverEpoch != repo.ui.value.serverEpoch || fromList != taskList) return@launch
+                val fullTask = res.optJSONArray("tasks").toObjectList().firstOrNull { it.optString("id") == id }
+                if ((fromList || id == selectedTaskId) && fullTask != null && !fullTask.botFlag("archived")) {
+                    showTaskEditor = false to fullTask
+                } else reloadBot()
+            } finally { loadingTask = false }
+        }
+    }
 
     UtaruBackgroundBox(modifier = modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -189,24 +245,19 @@ fun BotChatWorkspace(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(p.header)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                UtaruBotAvatar(botAvatar, size = 28.dp)
+                UtaruIconBtn(onClick = { if (taskList) onClose() else taskList = true }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, t(27), tint = p.headerInk.fg)
+                }
+                if (!taskList) UtaruBotAvatar(botAvatar, size = 28.dp, modifier = Modifier.background(p.buttons, RoundedCornerShape(10.dp)))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(botTitle, style = MaterialTheme.typography.titleSmall, color = p.headerInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (isPaused) Text(t(906), style = MaterialTheme.typography.labelSmall, color = p.warning)
-                }
-                UtaruIconBtn(onClick = {
-                    scope.launch {
-                        // Contract: { action: "pause", id } toggles pause (no extra "paused" key!)
-                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "pause").put("id", botId)) }
-                        repo.refreshState()
-                        reloadBot()
+                    if (!taskList && activeTab != null) {
+                        Text(activeTab.optString("name"), color = p.headerInk.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }) {
-                    Icon(if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (isPaused) t(812) else t(811), tint = p.headerInk.fg, modifier = Modifier.size(17.dp))
                 }
                 UtaruIconBtn(onClick = {
                     scope.launch {
@@ -217,361 +268,411 @@ fun BotChatWorkspace(
                 UtaruIconBtn(onClick = { reloadBot() }) {
                     Icon(Icons.Rounded.Refresh, t(1247), tint = p.headerInk.fg, modifier = Modifier.size(16.dp))
                 }
-                UtaruIconBtn(danger = true, onClick = { showDeleteConfirm = true }) {
+                if (taskList) UtaruIconBtn(danger = true, onClick = { showDeleteConfirm = true }) {
                     Icon(Icons.Rounded.Delete, t(810), modifier = Modifier.size(16.dp))
-                }
-                UtaruIconBtn(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, t(918), tint = p.headerInk.fg, modifier = Modifier.size(16.dp))
                 }
             }
             UtaruDivider()
 
             state.error?.let { FormError(it, repo::clearMessages) }
             if (isPaused) {
-                Text(t(947), style = MaterialTheme.typography.bodySmall, color = p.warning, modifier = Modifier.padding(horizontal = 10.dp))
+                Text(t(947), style = MaterialTheme.typography.bodySmall, color = p.warningText, modifier = Modifier.padding(horizontal = 10.dp))
             }
 
-            // Horizontal task tabs bar (.bot-task-tabs)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(p.header.copy(alpha = 0.65f))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                tabs.forEach { tab ->
-                    val tid = tab.optString("id")
-                    val sel = tid == activeTab?.optString("id")
-                    UtaruActionButton(
-                        onClick = { selectedTaskId = tid },
-                        selected = sel,
-                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        val prefix = if (tab.botFlag("archived")) t(1139) + " · " else ""
-                        Text(prefix + tab.optString("name", tid), style = MaterialTheme.typography.labelMedium)
-                        if (tab.botFlag("suspended")) UtaruStatusDot(p.warning, size = 6.dp)
-                    }
-                }
-                UtaruActionButton(
-                    onClick = { showTaskEditor = true to null },
-                    padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+            if (taskList) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.Add, t(860), modifier = Modifier.size(14.dp))
-                    Text(t(860), style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            UtaruDivider()
-
-            // Active task controls bar
-            if (activeTab != null) {
-                val tid = activeTab.optString("id")
-                val archived = activeTab.botFlag("archived")
-                val suspended = activeTab.botFlag("suspended")
-                if (!archived && activeTab.isNull("project")) {
-                    Text(t(1142), style = MaterialTheme.typography.bodySmall, color = p.warning)
-                } else if (!archived && suspended) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(p.warning.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(t(1143), style = MaterialTheme.typography.bodySmall, color = p.warning, modifier = Modifier.weight(1f))
-                        UtaruActionButton(accent = true, onClick = {
-                            scope.launch {
-                                repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "resumeTask").put("id", botId).put("taskId", tid)) }
-                                reloadBot()
-                            }
-                        }) { Text(t(812), style = MaterialTheme.typography.labelMedium) }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    UtaruActionButton(
-                        enabled = !archived,
-                        onClick = {
-                            scope.launch {
-                                val res = repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "settings").put("id", botId)) } ?: return@launch
-                                val fullTask = res.optJSONArray("tasks").toObjectList().firstOrNull { it.optString("id") == tid }
-                                if (tid == selectedTaskId && fullTask != null && !fullTask.botFlag("archived")) {
-                                    showTaskEditor = false to fullTask
-                                } else {
-                                    reloadBot()
+                    item {
+                        val providers = botObj?.optJSONArray("accounts").toStringList().mapNotNull { account ->
+                            state.state.profiles.firstOrNull { it.id == account }?.provider
+                        }.distinct().joinToString(" · ") { if (it == "antigravity") "Antigravity" else "Codex" }
+                        UtaruPanelCard(backgroundColor = p.sidebar) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                UtaruBotAvatar(botAvatar, size = 32.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(botTitle, color = p.sidebarInk.fg, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                    if (providers.isNotBlank()) Text(providers, style = MaterialTheme.typography.bodySmall, color = p.sidebarInk.muted)
                                 }
-                            }
-                        },
-                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp))
-                        Text(t(861), style = MaterialTheme.typography.labelSmall)
-                    }
-                    UtaruActionButton(enabled = activeTab.canMessageTask(), onClick = {
-                        scope.launch {
-                            repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "check").put("id", botId).put("taskId", tid)) }
-                            reloadBot()
-                        }
-                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(922), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(onClick = {
-                        scope.launch {
-                            // Server returns JSONArray for bots/log!
-                            val arr = repo.runAuthed { b, tok -> repo.api.postArray(b, "bots", tok, JSONObject().put("action", "log").put("id", botId).put("taskId", tid)) }
-                            showLogs = arr.toObjectList()
-                        }
-                    }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(895), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(
-                        danger = true,
-                        onClick = { confirmClearTask = tid to activeTab.optString("name", tid) },
-                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                    ) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
-                    UtaruActionButton(
-                        danger = true,
-                        onClick = { confirmDeleteTask = activeTab },
-                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                    ) { Text(t(908), style = MaterialTheme.typography.labelSmall) }
-                }
-            }
-
-            // Bot transcript feed
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (transcript == null) {
-                    item { Text(t(378), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
-                } else if (activeTab == null) {
-                    item { Text(t(1144), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
-                } else if (jobs.isEmpty() && requests.isEmpty()) {
-                    item { Text(t(939), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
-                }
-
-                // Bot conversation jobs (each job carries user/trigger prompt + bot response or error)
-                items(jobs, key = { "job_${it.optString("id")}" }) { job ->
-                    val jid = job.optString("id")
-                    val jStat = job.optString("status")
-                    val promptText = job.optString("message").trim()
-                    val responseText = job.optString("response").trim()
-                    val errorText = job.optString("error").trim()
-                    val isPending = jStat in setOf("queued", "waiting")
-                    val isActiveJob = jStat == "running" || isPending
-
-                    Column(
-                        modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (promptText.isNotBlank()) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = p.accent,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .widthIn(max = 640.dp),
-                                ) {
-                                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        MarkdownContent(
-                                            markdown = promptText,
-                                            textColor = p.accentInk.fg,
-                                            baseStyle = chatTypo.body,
-                                            copiedLabel = t(43),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (responseText.isNotBlank()) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = p.agentMessage,
-                                    border = if (p.agentBordered) BorderStroke(1.dp, p.border) else null,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .widthIn(max = 640.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            UtaruBotAvatar(botAvatar, size = 18.dp)
-                                            Text(botTitle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = p.agentInk.muted)
+                                UtaruActionButton(onClick = {
+                                    scope.launch {
+                                        repo.runAuthed { b, tok ->
+                                            repo.api.post(b, "bots", tok, JSONObject().put("action", "pause").put("id", botId))
                                         }
-                                        MarkdownContent(
-                                            markdown = responseText,
-                                            textColor = p.agentInk.fg,
-                                            baseStyle = chatTypo.body,
-                                            copiedLabel = t(43),
-                                        )
+                                        repo.refreshState()
+                                        reloadBot()
                                     }
+                                }) {
+                                    Text(if (isPaused) t(812) else t(811), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
-
-                        if (errorText.isNotBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.error.copy(alpha = 0.12f))
-                                    .border(1.dp, p.error.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                UtaruStatusDot(p.error, size = 8.dp)
-                                Text(errorText, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t(806), Modifier.weight(1f), color = p.bgInk.fg, fontWeight = FontWeight.SemiBold)
+                            UtaruIconBtn(onClick = { showTaskEditor = true to null }) {
+                                Icon(Icons.Rounded.Add, t(860), tint = p.link)
                             }
                         }
-
-                        if (isActiveJob || (responseText.isBlank() && errorText.isBlank())) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.windows)
-                                    .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                UtaruStatusDot(
-                                    when (jStat) {
-                                        "running" -> p.link
-                                        "completed" -> p.success
-                                        "failed", "cancelled" -> p.error
-                                        else -> p.warning
-                                    },
-                                    size = 8.dp,
-                                )
-                                Text(jStat, style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted, modifier = Modifier.weight(1f))
-                                if (isPending) {
-                                    UtaruActionButton(
-                                        danger = true,
-                                        onClick = {
-                                            scope.launch {
-                                                repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "cancel").put("id", botId).put("jobId", jid)) }
-                                                reloadBot()
-                                            }
-                                        },
-                                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    ) { Text(t(814), style = MaterialTheme.typography.labelSmall) }
+                    }
+                    if (tabs.isEmpty()) item {
+                        Text(t(if (readData?.has("tasks") != true) 378 else 1144), color = p.bgInk.muted)
+                    }
+                    items(tabs, key = { it.optString("id") }) { tab ->
+                        val id = tab.optString("id")
+                        val archived = tab.botFlag("archived")
+                        val subtitle = when {
+                            archived -> t(1139)
+                            tab.botFlag("suspended") -> t(1143)
+                            !tab.optBoolean("enabled", true) -> t(906)
+                            tab.isNull("project") -> t(1142)
+                            else -> listOf(tab.optString("project"), when (tab.optString("trigger")) {
+                                "interval" -> t(863)
+                                "schedule" -> listOf(t(864), tab.optString("time")).joinToString(" ").trim()
+                                "once" -> listOf(tab.optString("date"), tab.optString("time")).joinToString(" ").trim()
+                                "delay" -> t(866)
+                                "webhook" -> t(1145)
+                                else -> ""
+                            }).filter(String::isNotBlank).joinToString(" · ")
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).combinedClickable(
+                                onClick = { selectedTaskId = id; taskList = false },
+                                onLongClick = if (archived) null else ({ editTask(id) }),
+                                onLongClickLabel = t(861),
+                            ),
+                            shape = RoundedCornerShape(17.dp), color = p.sidebar, border = BorderStroke(1.dp, p.border),
+                        ) {
+                            Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                Icon(Icons.Rounded.Schedule, null, tint = p.link)
+                                Column(Modifier.weight(1f)) {
+                                    Text(tab.optString("name", id), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        color = p.sidebarInk.fg, fontWeight = FontWeight.SemiBold)
+                                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.sidebarInk.muted)
+                                }
+                                if (tab.botFlag("unread")) UtaruStatusDot(p.link, 9.dp)
+                                Icon(Icons.Rounded.ChevronRight, null, tint = p.sidebarInk.muted)
+                            }
+                        }
+                    }
+                    if (checks.isNotEmpty()) item {
+                        Text(t(2462), modifier = Modifier.padding(vertical = 6.dp),
+                            color = p.bgInk.fg, fontWeight = FontWeight.SemiBold)
+                        UtaruPanelCard(backgroundColor = p.sidebar) {
+                            checks.forEachIndexed { index, check ->
+                                if (index > 0) UtaruDivider()
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val failed = check.optString("result").startsWith("UTR-")
+                                    Icon(Icons.Rounded.Schedule, null, tint = if (failed) p.error else p.link)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(check.optString("name"), color = p.sidebarInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(botCheckLabel(check, t) + " · " + botCheckTime(check.optLong("checked")),
+                                            style = MaterialTheme.typography.bodySmall, color = p.sidebarInk.muted)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            } else {
 
-                // Inline Vault permission approval cards (action: "permission")
-                items(requests, key = { it.optString("id") }) { req ->
-                    val reqId = req.optString("id")
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = 830.dp)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(p.vaultApproval)
-                            .border(1.dp, p.vaultBorder, RoundedCornerShape(8.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(req.optString("title", t(850)), style = MaterialTheme.typography.titleSmall, color = p.vaultApprovalInk.fg)
-                        val desc = req.optString("detail", req.optString("text"))
-                        if (desc.isNotBlank()) Text(desc, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.vaultApprovalInk.muted)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Active task controls bar
+                if (activeTab != null) {
+                    val tid = activeTab.optString("id")
+                    val archived = activeTab.botFlag("archived")
+                    val suspended = activeTab.botFlag("suspended")
+                    if (!archived && activeTab.isNull("project")) {
+                        Text(t(1142), style = MaterialTheme.typography.bodySmall, color = p.warningText)
+                    } else if (!archived && suspended) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().background(p.warning.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(t(1143), style = MaterialTheme.typography.bodySmall, color = p.warningText, modifier = Modifier.weight(1f))
                             UtaruActionButton(accent = true, onClick = {
                                 scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "once")) }
+                                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "resumeTask").put("id", botId).put("taskId", tid)) }
                                     reloadBot()
                                 }
-                            }) { Text(t(916), style = MaterialTheme.typography.bodySmall) }
-                            UtaruActionButton(onClick = {
-                                scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "always")) }
-                                    reloadBot()
-                                }
-                            }) { Text(t(917), style = MaterialTheme.typography.bodySmall) }
-                            UtaruActionButton(danger = true, onClick = {
-                                scope.launch {
-                                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "deny")) }
-                                    reloadBot()
-                                }
-                            }) { Text(t(915), style = MaterialTheme.typography.bodySmall) }
+                            }) { Text(t(812), style = MaterialTheme.typography.labelMedium) }
                         }
                     }
-                }
-            }
-
-            if (activeTab != null && activeTab.canMessageTask()) {
-                val tid = activeTab.optString("id")
-                val draft = drafts[tid] ?: BotDraft()
-                val canSend = draft.text.isNotBlank() && !draft.sending
-                fun sendDraft() {
-                    if (!canSend || drafts[tid] !== draft) return
-                    val attempt = draft.beginSend()
-                    drafts[tid] = attempt
-                    scope.launch {
-                        var error: String? = null
-                        val sent = repo.runAuthed(onError = { error = it }) { b, tok ->
-                            repo.api.post(b, "bots", tok, attempt.sendRequest(botId, tid))
-                        }
-                        if (drafts[tid] !== attempt) return@launch
-                        if (sent?.optString("jobId").isNullOrBlank()) {
-                            drafts[tid] = attempt.copy(sending = false, error = error ?: t(13))
-                        } else {
-                            drafts.remove(tid)
-                            if (selectedTaskId == tid) reloadBot()
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(p.input)
-                        .border(1.dp, p.border, RoundedCornerShape(22.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    UtaruInputField(
-                        value = draft.text,
-                        enabled = !draft.sending,
-                        onValueChange = { value ->
-                            if (drafts[tid]?.sending != true && drafts[tid]?.text != value) drafts[tid] = BotDraft(value)
-                        },
-                        placeholder = t(912),
-                        singleLine = false,
-                        maxLines = 4,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) p.accent else p.accent.copy(alpha = 0.45f))
-                            .clickable(enabled = canSend, onClick = ::sendDraft),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Rounded.ArrowUpward, t(913), tint = p.accentInk.fg, modifier = Modifier.size(22.dp))
+                        UtaruActionButton(
+                            enabled = !archived,
+                            onClick = { editTask(tid) },
+                        padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp))
+                            Text(t(861), style = MaterialTheme.typography.labelSmall)
+                        }
+                        UtaruActionButton(enabled = activeTab.canMessageTask(), onClick = {
+                            scope.launch {
+                                repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "check").put("id", botId).put("taskId", tid)) }
+                                reloadBot()
+                            }
+                        }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(922), style = MaterialTheme.typography.labelSmall) }
+                        UtaruActionButton(onClick = {
+                            scope.launch {
+                                // Server returns JSONArray for bots/log!
+                                val arr = repo.runAuthed { b, tok -> repo.api.postArray(b, "bots", tok, JSONObject().put("action", "log").put("id", botId).put("taskId", tid)) }
+                                showLogs = arr.toObjectList()
+                            }
+                        }, padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) { Text(t(895), style = MaterialTheme.typography.labelSmall) }
+                        UtaruActionButton(
+                            danger = true,
+                            onClick = { confirmClearTask = tid to activeTab.optString("name", tid) },
+                            padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                        ) { Text(t(809), style = MaterialTheme.typography.labelSmall) }
+                        UtaruActionButton(
+                            danger = true,
+                            onClick = { confirmDeleteTask = activeTab },
+                            padding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                        ) { Text(t(908), style = MaterialTheme.typography.labelSmall) }
                     }
                 }
-                draft.error?.let { error ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(error, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
-                        UtaruActionButton(onClick = ::sendDraft) { Text(t(2400)) }
+
+                // Bot transcript feed
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (transcript == null) {
+                        item { Text(t(378), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
+                    } else if (activeTab == null) {
+                        item { Text(t(1144), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
+                    } else if (jobs.isEmpty() && requests.isEmpty()) {
+                        item { Text(t(939), style = MaterialTheme.typography.bodySmall, color = p.bgInk.muted) }
+                    }
+
+                    // Bot conversation jobs (each job carries user/trigger prompt + bot response or error)
+                    items(jobs, key = { "job_${it.optString("id")}" }) { job ->
+                        val jid = job.optString("id")
+                        val jStat = job.optString("status")
+                        val promptText = job.optString("message").trim()
+                        val responseText = job.optString("response").trim()
+                        val errorText = job.optString("error").trim()
+                        val isPending = jStat in setOf("queued", "waiting")
+                        val isActiveJob = jStat == "running" || isPending
+
+                        Column(
+                            modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (promptText.isNotBlank()) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = p.userBubble,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .widthIn(max = 640.dp),
+                                    ) {
+                                        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                            MarkdownContent(
+                                                markdown = promptText,
+                                                textColor = p.inkFor(p.userBubble).fg,
+                                                baseStyle = chatTypo.body,
+                                                copiedLabel = t(43),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (responseText.isNotBlank()) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = p.agentMessage,
+                                        border = BorderStroke(1.dp, p.border),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .widthIn(max = 640.dp),
+                                    ) {
+                                        Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        MessageAvatar(botAvatar, null, null)
+                                        MarkdownContent(
+                                                markdown = responseText,
+                                                textColor = p.agentInk.fg,
+                                                baseStyle = chatTypo.body,
+                                                copiedLabel = t(43),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (errorText.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.error.copy(alpha = 0.12f))
+                                        .border(1.dp, p.error.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    UtaruStatusDot(p.error, size = 8.dp)
+                                    Text(errorText, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                                }
+                            }
+
+                            if (isActiveJob || (responseText.isBlank() && errorText.isBlank())) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.windows)
+                                        .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    UtaruStatusDot(
+                                        when (jStat) {
+                                            "running" -> p.link
+                                            "completed" -> p.success
+                                            "failed", "cancelled" -> p.error
+                                            else -> p.warning
+                                        },
+                                        size = 8.dp,
+                                    )
+                                    Text(jStat, style = MaterialTheme.typography.labelSmall, color = p.windowInk.muted, modifier = Modifier.weight(1f))
+                                    if (isPending) {
+                                        UtaruActionButton(
+                                            danger = true,
+                                            onClick = {
+                                                scope.launch {
+                                                    repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "cancel").put("id", botId).put("jobId", jid)) }
+                                                    reloadBot()
+                                                }
+                                            },
+                                            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        ) { Text(t(814), style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Inline Vault permission approval cards (action: "permission")
+                    items(requests, key = { it.optString("id") }) { req ->
+                        val reqId = req.optString("id")
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 830.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.vaultApproval)
+                                .border(1.dp, p.vaultBorder, RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(req.optString("title", t(850)), style = MaterialTheme.typography.titleSmall, color = p.vaultApprovalInk.fg)
+                            val desc = req.optString("detail", req.optString("text"))
+                            if (desc.isNotBlank()) Text(desc, style = UtaruMonoStyle.copy(fontSize = 11.sp), color = p.vaultApprovalInk.muted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                UtaruActionButton(accent = true, onClick = {
+                                    scope.launch {
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "once")) }
+                                        reloadBot()
+                                    }
+                                }) { Text(t(916), style = MaterialTheme.typography.bodySmall) }
+                                UtaruActionButton(onClick = {
+                                    scope.launch {
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "always")) }
+                                        reloadBot()
+                                    }
+                                }) { Text(t(917), style = MaterialTheme.typography.bodySmall) }
+                                UtaruActionButton(danger = true, onClick = {
+                                    scope.launch {
+                                        repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "permission").put("id", botId).put("requestId", reqId).put("decision", "deny")) }
+                                        reloadBot()
+                                    }
+                                }) { Text(t(915), style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
                     }
                 }
-            }
+
+                if (activeTab != null && activeTab.canMessageTask()) {
+                    val tid = activeTab.optString("id")
+                    val draft = drafts[tid] ?: BotDraft()
+                    val canSend = draft.text.isNotBlank() && !draft.sending
+                    fun sendDraft() {
+                        if (!canSend || drafts[tid] !== draft) return
+                        val attempt = draft.beginSend()
+                        drafts[tid] = attempt
+                        scope.launch {
+                            var error: String? = null
+                            val sent = repo.runAuthed(onError = { error = it }) { b, tok ->
+                                repo.api.post(b, "bots", tok, attempt.sendRequest(botId, tid))
+                            }
+                            if (drafts[tid] !== attempt) return@launch
+                            if (sent?.optString("jobId").isNullOrBlank()) {
+                                drafts[tid] = attempt.copy(sending = false, error = error ?: t(13))
+                            } else {
+                                drafts.remove(tid)
+                                if (selectedTaskId == tid) reloadBot()
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(p.input)
+                            .border(1.dp, p.border, RoundedCornerShape(22.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UtaruInputField(
+                            value = draft.text,
+                            enabled = !draft.sending,
+                            onValueChange = { value ->
+                                if (drafts[tid]?.sending != true && drafts[tid]?.text != value) drafts[tid] = BotDraft(value)
+                            },
+                            placeholder = t(912),
+                            singleLine = false,
+                            maxLines = 4,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (canSend) p.link else p.link.copy(alpha = 0.45f))
+                                .clickable(enabled = canSend, onClick = ::sendDraft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.ArrowUpward, t(913), tint = p.linkInk.fg, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    draft.error?.let { error ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(error, style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.weight(1f))
+                            UtaruActionButton(onClick = ::sendDraft) { Text(t(2400)) }
+                        }
+                    }
+                }
+        }
         }
     }
 
@@ -596,7 +697,8 @@ fun BotChatWorkspace(
             onSaved = { savedId ->
                 showTaskEditor = null
                 selectedTaskId = savedId
-                reloadBot()
+                taskList = false
+                    reloadBot()
             },
         )
     }
@@ -612,12 +714,12 @@ fun BotChatWorkspace(
             text = {
                 Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (entries.isEmpty()) Text(t(936), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
-                    entries.takeLast(40).forEach { e ->
-                        Text(
-                            "${e.optString("status")} · ${e.optString("message", e.optString("detail"))}",
-                            style = UtaruMonoStyle.copy(fontSize = 11.sp),
-                            color = winInk.fg,
-                        )
+                    entries.take(40).forEach { entry ->
+                        val at = entry.optLong("at")
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text(botCheckLabel(entry, t), style = MaterialTheme.typography.bodyMedium, color = winInk.fg)
+                            if (at > 0) Text(botCheckTime(at), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                        }
                     }
                 }
             },
@@ -655,7 +757,8 @@ fun BotChatWorkspace(
                 confirmDeleteTask = null
                 scope.launch {
                     repo.runAuthed { b, tok -> repo.api.post(b, "bots", tok, JSONObject().put("action", "removeTask").put("id", botId).put("taskId", tid)) } ?: return@launch
-                    if (selectedTaskId == tid) selectedTaskId = null
+                    selectedTaskId = null
+                        taskList = true
                     reloadBot()
                 }
             },

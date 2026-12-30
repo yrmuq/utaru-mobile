@@ -292,7 +292,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
         }
         if (status?.optBoolean("unavailable") == true) {
             SettingsFieldset("Xray") {
-                Text(t(1001), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                Text(t(1001), style = MaterialTheme.typography.bodySmall, color = p.warningText)
             }
             return
         }
@@ -340,7 +340,7 @@ fun SettingsProxyTab(repo: UtaruRepository) {
                 Text(label?.let { "$problem · " + t(it) } ?: problem, style = MaterialTheme.typography.bodySmall, color = p.error)
             }
             if (phase == "failed") {
-                Text(t(if (settingsObj.optBoolean("block")) 1049 else 1050), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                Text(t(if (settingsObj.optBoolean("block")) 1049 else 1050), style = MaterialTheme.typography.labelSmall, color = p.warningText)
             }
             lastTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = winInk.fg) }
             if (serverBusy && refreshError == null) {
@@ -1421,7 +1421,7 @@ fun SettingsPackagesTab(
                 cornerRadius = 10.dp,
                 contentPadding = PaddingValues(10.dp),
             ) {
-                Text(t(if (kind == "skills") 1390 else 1375), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                Text(t(if (kind == "skills") 1390 else 1375), style = MaterialTheme.typography.bodySmall, color = p.warningText)
             }
         }
 
@@ -1448,7 +1448,7 @@ fun SettingsPackagesTab(
             if (pluginsList.isNotEmpty()) {
                 Text(t(963, "count" to activeCount, "tokens" to totalTokens), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = winInk.fg)
                 if (totalTokens > 10_000) {
-                    Text(t(964), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                    Text(t(964), style = MaterialTheme.typography.labelSmall, color = p.warningText)
                 }
             }
             if (filteredPlugins.isEmpty()) {
@@ -1516,7 +1516,7 @@ fun SettingsPackagesTab(
                                     Text(
                                         text = t(if (portableHooks) 1336 else 1290),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = p.warning,
+                                        color = p.warningText,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.warning.copy(alpha = 0.12f))
@@ -1529,7 +1529,7 @@ fun SettingsPackagesTab(
                                     Text(
                                         text = t(1291) + suffix,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = p.warning,
+                                        color = p.warningText,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.warning.copy(alpha = 0.12f))
@@ -1839,7 +1839,7 @@ fun SettingsPackagesTab(
                         enabled = picked,
                     )
                     if (picked && willOverwrite) {
-                        Text(t(1361, "name" to nameDraft.trim()), style = MaterialTheme.typography.labelSmall, color = p.warning)
+                        Text(t(1361, "name" to nameDraft.trim()), style = MaterialTheme.typography.labelSmall, color = p.warningText)
                     }
                     val filePreview = bundle.files.take(6).joinToString("\n") { it.optString("path") } +
                         if (bundle.files.size > 6) "\n… +${bundle.files.size - 6}" else ""
@@ -1979,7 +1979,7 @@ fun SettingsPackagesTab(
             }
             editorError?.let { FormError(it) { editorError = null } }
             conflictFiles?.let { latest ->
-                Text(t(2418), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                Text(t(2418), style = MaterialTheme.typography.bodySmall, color = p.warningText)
                 UtaruInputField(value = copyName, onValueChange = { copyName = it }, placeholder = t(1358))
                 UtaruActionButton(
                     enabled = copyName.isNotBlank() && copyName.trim() != id && '/' !in copyName,

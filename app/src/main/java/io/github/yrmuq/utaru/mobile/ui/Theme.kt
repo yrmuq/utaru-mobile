@@ -130,7 +130,8 @@ data class UtaruPalette(
 
     // Backwards-friendly aliases for cleaner call sites
     val surfaceRaised: Color get() = buttons
-    val userBubble: Color get() = accent
+    val userBubble: Color get() = if (id.equals("dark", true)) buttons else accent
+    val warningText: Color get() = if (isDark) warning else Color(0xFF914D0C)
     val assistantBubble: Color get() = agentMessage
     val codeBackground: Color get() = code
     val subtleText: Color get() = bgInk.muted
@@ -158,7 +159,7 @@ object IniThemeEngine {
     val darkDefaults = linkedMapOf(
         "background" to "#19191b",
         "header" to "#222224",
-        "sidebar" to "#222224",
+        "sidebar" to "#232325",
         "windows" to "#28282b",
         "status" to "#202022",
         "menu" to "#2c2c2f",
@@ -175,7 +176,7 @@ object IniThemeEngine {
         "light_border" to "#dcdce0",
         "dark_border" to "#37373a",
         "success" to "#4ade80",
-        "warning" to "#fbbf24",
+        "warning" to "#ff922b",
         "error" to "#ff9ca4",
         "agent_message" to "#232325",
         "approval" to "#2c2c2f",
@@ -185,32 +186,32 @@ object IniThemeEngine {
     )
 
     val lightDefaults = linkedMapOf(
-        "background" to "#fafbff",
-        "header" to "#f1f3f8",
-        "sidebar" to "#f1f3f8",
-        "windows" to "#f1f3f8",
+        "background" to "#e0e4e9",
+        "header" to "#e7ebef",
+        "sidebar" to "#f4f6f9",
+        "windows" to "#edf0f4",
         "status" to "#f1f3f8",
-        "menu" to "#e7eaf3",
+        "menu" to "#f1f3f8",
         "submenu" to "#f1f3f8",
-        "buttons" to "#e7eaf3",
+        "buttons" to "#dfe4eb",
         "selected" to "#dce5fc",
         "light_text" to "#e4e6ed",
-        "dark_text" to "#20283a",
+        "dark_text" to "#17243a",
         "light_muted" to "#a2aab9",
-        "dark_muted" to "#545d70",
-        "accent" to "#cfe0fc",
-        "link" to "#2e509c",
-        "border" to "#c9d0df",
+        "dark_muted" to "#4c5d73",
+        "accent" to "#ccdafa",
+        "link" to "#2a54c9",
+        "border" to "#c1c9d4",
         "light_border" to "#d6dce8",
         "dark_border" to "#283042",
-        "success" to "#22c55e",
-        "warning" to "#87540d",
-        "error" to "#a81e40",
-        "agent_message" to "#ffffff",
-        "approval" to "#ffffff",
+        "success" to "#066648",
+        "warning" to "#ff922b",
+        "error" to "#ae263d",
+        "agent_message" to "#f4f6f9",
+        "approval" to "#f1f3f8",
         "vault_approval" to "#e8f4ff",
         "code" to "#edf2fb",
-        "input" to "#ffffff",
+        "input" to "#edf0f4",
     )
 
     val silverDefaults = linkedMapOf(
@@ -233,7 +234,7 @@ object IniThemeEngine {
         "light_border" to "#d6dce8",
         "dark_border" to "#252b36",
         "success" to "#22c55e",
-        "warning" to "#87540d",
+        "warning" to "#ff922b",
         "error" to "#a81e40",
         "agent_message" to "#fbfcfe",
         "approval" to "#fbfcfe",
@@ -357,8 +358,8 @@ object IniThemeEngine {
             else -> themePreference
         }
 
-        val spec = customThemes.firstOrNull { it.id == selected && !it.legacy }
-            ?: builtInOverrides.firstOrNull { it.id.equals(selected, ignoreCase = true) }
+        val customTheme = customThemes.firstOrNull { it.id == selected && !it.legacy }
+        val spec = customTheme ?: builtInOverrides.firstOrNull { it.id.equals(selected, ignoreCase = true) }
 
         val isSilver = selected.equals("silver", ignoreCase = true)
         val isDark = when {
@@ -373,7 +374,9 @@ object IniThemeEngine {
             isDark -> darkDefaults
             else -> lightDefaults
         }
-        val custom = spec?.colors.orEmpty()
+        // Keep the mobile defaults on older servers while retaining configured wallpapers.
+        val mobileDefaults = selected.equals("light", true) || selected.equals("dark", true)
+        val custom = if (mobileDefaults && customTheme == null) emptyMap() else spec?.colors.orEmpty()
 
         fun hex(key: String, fallbackKey: String? = null): String {
             custom[key]?.takeIf { hexRegex.matches(it) }?.let { return it }
@@ -413,7 +416,7 @@ object IniThemeEngine {
             lightBorder = parseHex(hex("light_border")),
             darkBorder = parseHex(hex("dark_border")),
             success = parseHex(hex("success")),
-            warning = parseHex(hex("warning")),
+            warning = Color(0xFFFF922B),
             error = parseHex(hex("error")),
             agentMessage = parseHex(agentHex),
             approval = parseHex(hex("approval")),
@@ -449,7 +452,7 @@ object IniThemeEngine {
         lightBorder = Color(0xFFD0D5E2),
         darkBorder = Color(0xFF323846),
         success = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D),
-        warning = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309),
+        warning = Color(0xFFFF922B),
         error = scheme.error,
         agentMessage = scheme.surfaceContainerLow,
         approval = scheme.surfaceContainerHigh,
@@ -642,7 +645,7 @@ fun UtaruTheme(
     lightThemePreference: String = "light",
     darkThemePreference: String = "dark",
     materialYou: Boolean = false,
-    chatFont: String = "JetBrains Mono",
+    chatFont: String = "System",
     chatFontSizeSp: Int = 15,
     devMetrics: DevMetrics = DevMetrics.Defaults,
     content: @Composable () -> Unit,

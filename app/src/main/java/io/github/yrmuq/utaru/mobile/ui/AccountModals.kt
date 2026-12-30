@@ -355,7 +355,7 @@ fun ChatRecoveryDialog(
         if (unavailable.isNotEmpty()) {
             val profiles = repo.ui.value.state.profiles
             val accounts = unavailable.joinToString { id -> profiles.find { it.id == id }?.label ?: id }
-            Text(t(2307, "accounts" to accounts), style = MaterialTheme.typography.bodySmall, color = p.warning)
+            Text(t(2307, "accounts" to accounts), style = MaterialTheme.typography.bodySmall, color = p.warningText)
         }
         if (failures.isNotEmpty()) {
             val codes = failures.map { it.optString("code") }.distinct().joinToString()

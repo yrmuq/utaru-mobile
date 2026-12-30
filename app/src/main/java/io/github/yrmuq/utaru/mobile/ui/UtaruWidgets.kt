@@ -32,6 +32,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -89,7 +90,6 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -108,9 +108,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import io.github.yrmuq.utaru.mobile.data.SelectOption
-import io.github.yrmuq.utaru.mobile.data.UtaruUrls
 import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -167,7 +165,7 @@ fun UtaruActionButton(
             danger -> DangerBackground
             accent || selected -> p.link
             pressed && enabled -> p.buttons
-            else -> Color.Transparent
+            else -> p.buttons
         },
         animationSpec = tween(durationMillis = 160),
         label = "btnBg",
@@ -175,9 +173,9 @@ fun UtaruActionButton(
     val fg = when {
         danger -> Color.White
         accent || selected -> p.linkInk.fg
-        else -> p.windowInk.fg
+        else -> p.buttonsInk.fg
     }
-    val borderStroke = if (isSolid) null else BorderStroke(1.5.dp, p.border)
+    val borderStroke = if (isSolid) null else BorderStroke(1.dp, p.border.copy(alpha = 0.75f))
     val pressAlpha = if (isSolid && pressed && enabled) 0.88f else 1f
 
     Surface(
@@ -187,14 +185,14 @@ fun UtaruActionButton(
                 scaleY = scale
                 alpha = (if (enabled) 1f else 0.45f) * pressAlpha
             }
-            .clip(CircleShape)
+            .heightIn(min = 44.dp).clip(RoundedCornerShape(15.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             ),
-        shape = CircleShape,
+        shape = RoundedCornerShape(15.dp),
         color = bg,
         border = borderStroke,
     ) {
@@ -258,11 +256,12 @@ fun UtaruInputField(
     maxLines: Int = if (singleLine) 1 else 8,
     enabled: Boolean = true,
     monospace: Boolean = false,
-    shape: Shape = if (singleLine) CircleShape else RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     horizontalPadding: Dp = 16.dp,
     verticalPadding: Dp = if (singleLine) 10.dp else 10.dp,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalUtaruColors.current
@@ -281,14 +280,15 @@ fun UtaruInputField(
     val textStyle = (if (monospace) UtaruMonoStyle else MaterialTheme.typography.bodyMedium).copy(color = ink.fg)
     Row(
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(bg)
-            .border(1.5.dp, borderColor, shape)
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        leading?.invoke()
         Box(modifier = Modifier.weight(1f)) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
                 Text(placeholder, style = textStyle, color = ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -318,7 +318,7 @@ fun UtaruPanelCard(
     modifier: Modifier = Modifier,
     backgroundColor: Color = LocalUtaruColors.current.windows,
     borderColor: Color = LocalUtaruColors.current.border,
-    cornerRadius: Dp = 8.dp,
+    cornerRadius: Dp = 18.dp,
     contentPadding: PaddingValues = PaddingValues(12.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -394,6 +394,22 @@ fun UtaruBotAvatar(
             text = displayEmoji,
             fontSize = (size.value * 0.78f).sp,
         )
+    }
+}
+
+@Composable
+internal fun MessageAvatar(avatar: String?, provider: String?, baseUrl: String?) {
+    val p = LocalUtaruColors.current
+    val firstLine = with(LocalDensity.current) { LocalUtaruChatTypography.current.body.lineHeight.toDp() }
+    Box(
+        Modifier.height(firstLine).width(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.requiredSize(28.dp).background(p.buttons, RoundedCornerShape(9.dp)),
+            contentAlignment = Alignment.Center) {
+            if (provider == null) UtaruBotAvatar(avatar, size = 22.dp)
+            else UtaruAccountAvatar(avatar, provider, baseUrl, size = 22.dp)
+        }
     }
 }
 

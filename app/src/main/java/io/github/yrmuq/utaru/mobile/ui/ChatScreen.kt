@@ -1,5 +1,10 @@
 package io.github.yrmuq.utaru.mobile.ui
 
+import io.github.yrmuq.utaru.mobile.data.ProfileItem
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
@@ -1483,7 +1488,7 @@ fun ChatScreen(
         val chatWidthFraction = m.chatWidthPercent.coerceIn(70, 100) / 100f
         var dockHeightPx by remember { mutableIntStateOf(0) }
         var composerHeightPx by remember { mutableIntStateOf(0) }
-        val composerBottomPadDp = 10.dp
+        val composerBottomPadDp = 7.dp
         val composerPillHeightDp = with(density) { composerHeightPx.toDp() }
         // Clip transcript at the composer pill's vertical midpoint so chat glides behind its rounded top corners
         // while staying cleanly hidden below the pill without adding an opaque seam over themed backgrounds.
@@ -1511,7 +1516,7 @@ fun ChatScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(transcriptNestedScrollConnection),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = overlapHeightDp + 48.dp, start = 9.dp, end = 9.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = overlapHeightDp + 54.dp, start = 4.dp, end = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1547,10 +1552,11 @@ fun ChatScreen(
                         ) {
                             when (entry) {
                                 is TimelineEntry.Single -> {
-                                    val allowEdit = !isBusy && state.chatQueued.isEmpty() && state.chatApprovals.isEmpty() &&
+                                    val allowEdit = !isReadOnly && !isBusy && state.chatQueued.isEmpty() && state.chatApprovals.isEmpty() &&
                                         (entry.item.editTurn || (settings?.canFork == true && provider == "antigravity"))
                                     ChatTimelineItem(
                                         item = entry.item,
+                                            account = profileObj,
                                         allowEdit = allowEdit,
                                         canFork = !isBusy && settings?.canFork == true,
                                         isIdle = !isBusy,
@@ -1667,25 +1673,33 @@ fun ChatScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = dockHeightDp)
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 5.dp)
                         .widthIn(max = 830.dp)
                         .fillMaxWidth(chatWidthFraction),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (statusNotice.isNotBlank()) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(p.windows)
-                                    .border(1.dp, p.border, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    .clip(RoundedCornerShape(14.dp))
+                                        .background(p.input)
+                                        .border(1.dp, p.border, RoundedCornerShape(14.dp))
+                                        .then(if (activeWorkGroupKey != null && isBusy) Modifier.clickable {
+                                            val target = timeline.indexOfLast { it.key == activeWorkGroupKey }
+                                            if (target >= 0) {
+                                                expandedGroups[activeWorkGroupKey] = true
+                                                followBottom = false
+                                                scope.launch { listState.animateScrollToItem(target + if (settings?.history == true) 1 else 0) }
+                                            }
+                                        } else Modifier)
+                                        .heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                if (isBusy) UtaruActivityDot("working", activeColor = p.windowInk.fg, mutedColor = p.windowInk.muted)
-                                Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.windowInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (isBusy) UtaruActivityDot("working", activeColor = p.link, mutedColor = p.inputInk.muted)
+                                Text(statusNotice, fontSize = m.chatOverlayText.sp, fontWeight = FontWeight.Medium, color = p.inputInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1707,7 +1721,7 @@ fun ChatScreen(
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Box(if (showJump) Modifier.weight(1f) else Modifier, contentAlignment = Alignment.CenterEnd) {
                         if (isBusy) {
                             val stopBackground = if (stopArmed) DangerBackground else p.warning
                             val elapsedSec = elapsedStartMs?.let { ((nowMs - it) / 1000L).toInt().coerceAtLeast(0) } ?: 0
@@ -1725,7 +1739,7 @@ fun ChatScreen(
                                         }
                                     }
                                     .animateContentSize(animationSpec = tween(180))
-                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    .heightIn(min = 40.dp).padding(horizontal = 13.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -1951,12 +1965,7 @@ fun ChatScreen(
                     }
                 }
 
-                val canSend = !sending && !loadingAttachments && draftLoaded && (active.sessionId != null || active.isDemo)
-                if (isBusy && provider == "codex" && (draft.text.isNotBlank() || attachments.isNotEmpty())) {
-                    UtaruActionButton(enabled = canSend, onClick = { submitComposer(queue = true) }) {
-                        Text(t(2052), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+                val canSend = !isReadOnly && !sending && !loadingAttachments && draftLoaded && (active.sessionId != null || active.isDemo)
 
                 // Shared floating #web-chat-input-panel (also reused by ScheduleDialog)
                 val systemSpeechAvailable = remember(context) { isSystemSpeechAvailable(context) }
@@ -2078,6 +2087,9 @@ fun ChatScreen(
                     },
                     sendEnabled = canSend,
                     onSubmit = { submitComposer(queue = false) },
+                    onEnqueue = if (isBusy && provider == "codex" && !isReadOnly) {
+                        { submitComposer(queue = true) }
+                    } else null,
                     focusRequester = composerFocusRequester,
                     interceptTapWhenClosed = imeBottomPx == 0,
                     onComposerTap = {
@@ -2325,7 +2337,7 @@ fun ChatScreen(
                     Text(t(750), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
                     editError?.let { Text(it, color = p.error, style = MaterialTheme.typography.bodySmall) }
                     if (target.files.isNotEmpty()) {
-                        Text(t(751), style = MaterialTheme.typography.bodySmall, color = p.warning)
+                        Text(t(751), style = MaterialTheme.typography.bodySmall, color = p.warningText)
                     }
                     UtaruInputField(value = editMessageText, onValueChange = { editMessageText = it }, singleLine = false, minLines = 3, maxLines = 8)
                 }
@@ -2489,6 +2501,7 @@ fun SplitChatPane(
                     item = m,
                     allowEdit = false,
                     canFork = false,
+                        account = repo.ui.value.state.profiles.firstOrNull { it.id == split.scope?.profileId },
                     isIdle = true,
                     baseUrl = repo.currentBaseUrl().orEmpty(),
                     projectName = split.scope?.projectName.orEmpty(),
@@ -2664,6 +2677,7 @@ private fun ChatTimelineItem(
     onImageClick: (String) -> Unit,
     onEdit: () -> Unit,
     onFork: () -> Unit,
+        account: ProfileItem? = null,
 ) {
     val p = LocalUtaruColors.current
     val m = LocalUtaruMetrics.current
@@ -2697,8 +2711,8 @@ private fun ChatTimelineItem(
                     modifier = Modifier.fillMaxWidth(),
                     content = {
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
-                            color = p.accent,
+                            shape = RoundedCornerShape(20.dp, 20.dp, 7.dp, 20.dp),
+                            color = p.userBubble,
                             modifier = Modifier.widthIn(max = 620.dp),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2706,7 +2720,7 @@ private fun ChatTimelineItem(
                                     SelectionContainer {
                                         MarkdownContent(
                                             markdown = item.text,
-                                            textColor = p.accentInk.fg,
+                                            textColor = p.inkFor(p.userBubble).fg,
                                             baseStyle = chatTypo.body,
                                             baseUrl = baseUrl,
                                             projectName = projectName,
@@ -2743,7 +2757,7 @@ private fun ChatTimelineItem(
                     },
                 ) { measurables, constraints ->
                     val loose = constraints.copy(minWidth = 0, minHeight = 0)
-                    val bubble = measurables[0].measure(loose)
+                    val bubble = measurables[0].measure(loose.copy(maxWidth = (loose.maxWidth * 0.91f).toInt()))
                     val actions = measurables.getOrNull(1)?.measure(loose)
                     val totalWidth = if (constraints.hasBoundedWidth) {
                         constraints.maxWidth
@@ -2768,36 +2782,40 @@ private fun ChatTimelineItem(
         "agent" -> {
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
+                    shape = RoundedCornerShape(19.dp, 19.dp, 19.dp, 7.dp),
                     color = p.agentMessage,
-                    border = if (p.agentBordered) BorderStroke(1.dp, p.border) else null,
+                    border = BorderStroke(1.dp, p.border.copy(alpha = if (p.agentBordered) 1f else 0.65f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (item.text.isNotEmpty()) {
-                            SelectionContainer {
-                                MarkdownContent(
-                                    markdown = item.text,
-                                    textColor = p.agentInk.fg,
-                                    baseStyle = chatTypo.body,
-                                    baseUrl = baseUrl,
-                                    projectName = projectName,
-                                    onLinkClick = onLinkClick,
-                                    onImageClick = onImageClick,
-                                    copiedLabel = t(43),
-                                )
+                    Row(Modifier.padding(start = 11.dp, end = 14.dp, top = 11.dp, bottom = 13.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MessageAvatar(account?.avatar, account?.provider, baseUrl)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (item.text.isNotEmpty()) {
+                                SelectionContainer {
+                                    MarkdownContent(
+                                        markdown = item.text,
+                                        textColor = p.agentInk.fg,
+                                        baseStyle = chatTypo.body,
+                                        baseUrl = baseUrl,
+                                        projectName = projectName,
+                                        onLinkClick = onLinkClick,
+                                        onImageClick = onImageClick,
+                                        copiedLabel = t(43),
+                                    )
+                                }
+                            }
+                            if (item.files.isNotEmpty() || item.skills.isNotEmpty()) {
+                                AttachmentStrip(item, baseUrl, projectName, t(2050), onLinkClick, onSaveFile, onImageClick)
                             }
                         }
-                        if (item.files.isNotEmpty() || item.skills.isNotEmpty()) {
-                            AttachmentStrip(item, baseUrl, projectName, t(2050), onLinkClick, onSaveFile, onImageClick)
-                        }
                     }
-                }
+                                    }
                 val showFork = canFork && (!item.forkTurn.isNullOrBlank() || !item.acpMessageId.isNullOrBlank())
                 val dur = item.durationMs?.takeIf { it > 0L && item.final }
                 if (item.text.isNotEmpty() || showFork || dur != null) {
                     Row(
-                        modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -2806,14 +2824,16 @@ private fun ChatTimelineItem(
                                 Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, t(43), tint = if (copied) p.success else p.bgInk.muted, modifier = Modifier.size(actionIconSize))
                             }
                         }
-                        if (showFork) {
-                            UtaruIconBtn(enabled = isIdle, onClick = onFork, size = actionBtnSize) {
-                                Icon(Icons.Rounded.ForkRight, t(1226), tint = p.bgInk.muted, modifier = Modifier.size((actionIconSize + 1.dp)))
-                            }
-                        }
                         if (dur != null) {
-                            Text(t(377, "time" to t.formatDuration(dur)), style = chatTypo.meta, color = p.bgInk.muted)
-                        }
+                                Text(t(377, "time" to t.formatDuration(dur)), Modifier.weight(1f), style = chatTypo.meta, color = p.bgInk.muted)
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            if (showFork) {
+                                UtaruIconBtn(enabled = isIdle, onClick = onFork, size = actionBtnSize) {
+                                    Icon(Icons.Rounded.ForkRight, t(1226), tint = p.bgInk.muted, modifier = Modifier.size(actionIconSize + 1.dp))
+                                }
+                            }
                     }
                 }
             }
@@ -3322,6 +3342,7 @@ private fun UtaruComposerBar(
     onToggleVoice: () -> Unit = {},
     onSubmit: () -> Unit,
     sendEnabled: Boolean = true,
+    onEnqueue: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     interceptTapWhenClosed: Boolean = false,
     onComposerTap: (() -> Unit)? = null,
@@ -3344,15 +3365,17 @@ private fun UtaruComposerBar(
     var modelSubmenu by remember { mutableStateOf("root") }
     var modelDismissedAt by remember { mutableLongStateOf(0L) }
 
-    Surface(
+    val sendSize = m.composerSendBtn.coerceAtLeast(44).dp
+        val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty()
+        Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         color = p.input,
         border = BorderStroke(1.dp, p.border),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // Attachment & skill strip (#web-chat-files)
             if (attachments.isNotEmpty() || selectedSkills.isNotEmpty()) {
@@ -3467,7 +3490,7 @@ private fun UtaruComposerBar(
             )
             val inputContainerMod = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp, max = 168.dp)
+                .heightIn(min = 48.dp, max = 168.dp)
                 .let { base ->
                     if (onComposerTap != null && !interceptTapWhenClosed) {
                         base.clickable(
@@ -3477,52 +3500,66 @@ private fun UtaruComposerBar(
                         )
                     } else base
                 }
-                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)
-            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 168.dp)) {
-                Box(modifier = inputContainerMod) {
-                    if (draft.text.isEmpty()) {
-                        Text(
-                            text = when {
-                                recording -> t(2064)
-                                transcribing -> t(1280)
-                                else -> t(307)
-                            },
-                            style = composerTextStyle,
-                            color = p.inputInk.muted,
+                .padding(start = 15.dp, end = 12.dp, top = if (attachments.isNotEmpty() || selectedSkills.isNotEmpty()) 9.dp else 13.dp, bottom = 6.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 168.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    Box(modifier = inputContainerMod) {
+                        if (draft.text.isEmpty()) {
+                            Text(
+                                text = when {
+                                    recording -> t(2064)
+                                    transcribing -> t(1280)
+                                    else -> t(307)
+                                },
+                                style = composerTextStyle,
+                                color = p.inputInk.muted,
+                            )
+                        }
+                        val textFieldMod = Modifier
+                            .fillMaxWidth()
+                            .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+                            .let { if (onFocusChanged != null) it.onFocusChanged { fs -> onFocusChanged(fs.isFocused) } else it }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = onDraftChange,
+                            textStyle = composerTextStyle.copy(color = p.inputInk.fg),
+                            cursorBrush = SolidColor(p.inputInk.fg),
+                            modifier = textFieldMod,
                         )
                     }
-                    val textFieldMod = Modifier
-                        .fillMaxWidth()
-                        .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
-                        .let { if (onFocusChanged != null) it.onFocusChanged { fs -> onFocusChanged(fs.isFocused) } else it }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
-                        textStyle = composerTextStyle.copy(color = p.inputInk.fg),
-                        cursorBrush = SolidColor(p.inputInk.fg),
-                        modifier = textFieldMod,
-                    )
+                    if (interceptTapWhenClosed && onComposerTap != null) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onComposerTap,
+                                ),
+                        )
+                    }
                 }
-                if (interceptTapWhenClosed && onComposerTap != null) {
+                if (onEnqueue != null) {
                     Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onComposerTap,
-                            ),
-                    )
+                        Modifier.padding(end = 7.dp, top = 5.dp).size(sendSize)
+                            .clip(RoundedCornerShape(14.dp)).background(p.buttons)
+                            .clickable(enabled = sendEnabled && hasPayload && !recording && !transcribing,
+                                onClickLabel = t(2052), onClick = onEnqueue),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("+1", color = if (hasPayload && sendEnabled) p.link else p.buttonsInk.muted,
+                            fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
                 }
             }
 
             // #web-chat-toolbar: [+] [Clock?] ... [ModeShield] [Model · Effort] [Send/Mic]
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                val composerTouch = (m.composerIcon + 12).dp
+                val composerTouch = m.composerIcon.plus(18).coerceIn(40, 48).dp
                 // [+] menu with inline sliding Skills submenu
                 Box {
                     Box(
@@ -3677,232 +3714,242 @@ private fun UtaruComposerBar(
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
 
-                val hasPayload = draft.text.isNotBlank() || attachments.isNotEmpty()
-
-                // Mode shield (#web-chat-mode)
-                if (!settings?.modes.isNullOrEmpty()) {
-                    val activeMode = selectedMode ?: settings?.modeCurrent.orEmpty()
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(composerTouch)
-                                .clip(CircleShape)
-                                .clickable {
-                                    val now = SystemClock.uptimeMillis()
-                                    if (showModeMenu) {
-                                        showModeMenu = false
-                                    } else if (now - modeDismissedAt > 250L) {
-                                        showAddMenu = false
-                                        showModelMenu = false
-                                        showModeMenu = true
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            UtaruModeShield(modeId = activeMode, surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
-                        }
-                        AnchoredAbovePopup(
-                            expanded = showModeMenu,
-                            onDismissRequest = {
-                                showModeMenu = false
-                                modeDismissedAt = SystemClock.uptimeMillis()
-                            },
-                            horizontalAnchor = PopupHorizontalAnchor.CENTER,
-                        ) {
-                            settings?.modes.orEmpty().forEach { opt ->
-                                val cur = opt.id == activeMode
-                                AnchoredPopupRow(
-                                    label = opt.label,
-                                    selected = cur,
-                                    leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
-                                    onClick = {
-                                        showModeMenu = false
-                                        onSelectMode(opt.id)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Model + Effort selector (#web-chat-model)
-                if (!settings?.models.isNullOrEmpty()) {
-                    val activeModel = selectedModel ?: settings?.modelCurrent
-                    val activeEffort = selectedEffort ?: settings?.effortCurrent
-                    val activeSummary = selectedSummary ?: settings?.summaryCurrent
-                    val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
-                    val currentModelObj = sortedModels.firstOrNull { it.id == activeModel }
-                    val formattedModel = ModelLabelFormatter.format(currentModelObj?.label ?: activeModel)
-                    val effortShort = activeEffort?.takeIf { it.isNotBlank() && settings.efforts.isNotEmpty() }?.let { t.localizeEffort(it) }
-                    val buttonLabel = listOfNotNull(formattedModel.takeIf { it.isNotBlank() }, effortShort).joinToString(" ")
-                    val allowedEfforts = remember(settings?.efforts, currentModelObj) {
-                        val all = ModelLabelFormatter.sortEfforts(settings?.efforts.orEmpty())
-                        val supported = currentModelObj?.efforts.orEmpty()
-                        if (supported.isEmpty()) all else all.filter { it.id in supported }
-                    }
-                    Box {
-                        Text(
-                            text = buttonLabel,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = m.composerModelText.sp, fontWeight = FontWeight.Medium),
-                            color = p.inputInk.fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .widthIn(max = 200.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    val now = SystemClock.uptimeMillis()
-                                    if (showModelMenu) {
-                                        showModelMenu = false
-                                    } else if (now - modelDismissedAt > 250L) {
-                                        showAddMenu = false
-                                        showModeMenu = false
-                                        modelSubmenu = "root"
-                                        showModelMenu = true
-                                    }
-                                }
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
-                        )
-                        AnchoredAbovePopup(
-                            expanded = showModelMenu,
-                            onDismissRequest = {
-                                showModelMenu = false
-                                modelDismissedAt = SystemClock.uptimeMillis()
-                            },
-                            horizontalAnchor = PopupHorizontalAnchor.CENTER,
-                            intrinsicWidth = false,
-                        ) {
-                            AnimatedContent(
-                                targetState = modelSubmenu,
-                                transitionSpec = {
-                                    if (targetState != "root" && initialState == "root") {
-                                        (slideInHorizontally(tween(200)) { -it } + fadeIn(tween(150)))
-                                            .togetherWith(slideOutHorizontally(tween(200)) { it } + fadeOut(tween(150)))
-                                    } else if (targetState == "root" && initialState != "root") {
-                                        (slideInHorizontally(tween(200)) { it } + fadeIn(tween(150)))
-                                            .togetherWith(slideOutHorizontally(tween(200)) { -it } + fadeOut(tween(150)))
-                                    } else {
-                                        fadeIn(tween(150)).togetherWith(fadeOut(tween(150)))
-                                    }
-                                },
-                                label = "modelSubmenuSlide",
-                            ) { currentSubmenu ->
-                                Column(
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Mode shield (#web-chat-mode)
+                        if (!settings?.modes.isNullOrEmpty()) {
+                            val activeMode = selectedMode ?: settings?.modeCurrent.orEmpty()
+                            Box {
+                                Box(
                                     modifier = Modifier
-                                        .widthIn(min = 160.dp, max = 280.dp)
-                                        .width(IntrinsicSize.Max),
+                                        .size(composerTouch)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val now = SystemClock.uptimeMillis()
+                                            if (showModeMenu) {
+                                                showModeMenu = false
+                                            } else if (now - modeDismissedAt > 250L) {
+                                                showAddMenu = false
+                                                showModelMenu = false
+                                                showModeMenu = true
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    when (currentSubmenu) {
-                                        "effort" -> {
-                                            allowedEfforts.forEach { opt ->
-                                                val cur = opt.id == activeEffort
-                                                AnchoredPopupRow(
-                                                    label = t.localizeEffort(opt.id),
-                                                    selected = cur,
-                                                    onClick = {
-                                                        showModelMenu = false
-                                                        onSelectEffort(opt.id)
-                                                    },
-                                                )
-                                            }
-                                            UtaruDivider()
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { modelSubmenu = "root" }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                                    contentDescription = t(27),
-                                                    tint = p.submenuInk.fg,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
+                                    UtaruModeShield(modeId = activeMode, surfaceColor = p.input, size = (m.composerIcon - 1).coerceAtLeast(16).dp)
+                                }
+                                AnchoredAbovePopup(
+                                    expanded = showModeMenu,
+                                    onDismissRequest = {
+                                        showModeMenu = false
+                                        modeDismissedAt = SystemClock.uptimeMillis()
+                                    },
+                                    horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                                ) {
+                                    settings?.modes.orEmpty().forEach { opt ->
+                                        val cur = opt.id == activeMode
+                                        AnchoredPopupRow(
+                                            label = opt.label,
+                                            selected = cur,
+                                            leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
+                                            onClick = {
+                                                showModeMenu = false
+                                                onSelectMode(opt.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Model + Effort selector (#web-chat-model)
+                        if (!settings?.models.isNullOrEmpty()) {
+                            val activeModel = selectedModel ?: settings?.modelCurrent
+                            val activeEffort = selectedEffort ?: settings?.effortCurrent
+                            val activeSummary = selectedSummary ?: settings?.summaryCurrent
+                            val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
+                            val currentModelObj = sortedModels.firstOrNull { it.id == activeModel }
+                            val formattedModel = ModelLabelFormatter.format(currentModelObj?.label ?: activeModel)
+                            val effortShort = activeEffort?.takeIf { it.isNotBlank() && settings.efforts.isNotEmpty() }?.let { t.localizeEffort(it) }
+                            val buttonLabel = buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(formattedModel) }
+                                    if (effortShort != null) withStyle(SpanStyle(color = p.inputInk.muted)) { append(" $effortShort") }
+                                }
+                            val allowedEfforts = remember(settings?.efforts, currentModelObj) {
+                                val all = ModelLabelFormatter.sortEfforts(settings?.efforts.orEmpty())
+                                val supported = currentModelObj?.efforts.orEmpty()
+                                if (supported.isEmpty()) all else all.filter { it.id in supported }
+                            }
+                            Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterEnd) {
+                                Text(
+                                    text = buttonLabel,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = (m.composerModelText - 1).coerceAtLeast(11).sp),
+                                    color = p.inputInk.fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = 230.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val now = SystemClock.uptimeMillis()
+                                            if (showModelMenu) {
+                                                showModelMenu = false
+                                            } else if (now - modelDismissedAt > 250L) {
+                                                showAddMenu = false
+                                                showModeMenu = false
+                                                modelSubmenu = "root"
+                                                showModelMenu = true
                                             }
                                         }
-                                        "summary" -> {
-                                            settings?.summaries.orEmpty().forEach { opt ->
-                                                val cur = opt.id == activeSummary
-                                                AnchoredPopupRow(
-                                                    label = t.localizeSummary(opt.id),
-                                                    selected = cur,
-                                                    onClick = {
-                                                        showModelMenu = false
-                                                        onSelectSummary(opt.id)
-                                                    },
-                                                )
+                                        .padding(horizontal = 4.dp, vertical = 11.dp),
+                                )
+                                AnchoredAbovePopup(
+                                    expanded = showModelMenu,
+                                    onDismissRequest = {
+                                        showModelMenu = false
+                                        modelDismissedAt = SystemClock.uptimeMillis()
+                                    },
+                                    horizontalAnchor = PopupHorizontalAnchor.CENTER,
+                                    intrinsicWidth = false,
+                                        pinFooter = true,
+                                ) {
+                                    AnimatedContent(
+                                        targetState = modelSubmenu,
+                                        transitionSpec = {
+                                            if (targetState != "root" && initialState == "root") {
+                                                (slideInHorizontally(tween(200)) { -it } + fadeIn(tween(150)))
+                                                    .togetherWith(slideOutHorizontally(tween(200)) { it } + fadeOut(tween(150)))
+                                            } else if (targetState == "root" && initialState != "root") {
+                                                (slideInHorizontally(tween(200)) { it } + fadeIn(tween(150)))
+                                                    .togetherWith(slideOutHorizontally(tween(200)) { -it } + fadeOut(tween(150)))
+                                            } else {
+                                                fadeIn(tween(150)).togetherWith(fadeOut(tween(150)))
                                             }
-                                            UtaruDivider()
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { modelSubmenu = "root" }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                                    contentDescription = t(27),
-                                                    tint = p.submenuInk.fg,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
-                                        }
-                                        else -> {
-                                            sortedModels.forEach { opt ->
-                                                val cur = opt.id == activeModel
-                                                AnchoredPopupRow(
-                                                    label = ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
-                                                    selected = cur,
-                                                    onClick = {
-                                                        showModelMenu = false
-                                                        onSelectModel(opt.id)
-                                                    },
-                                                )
-                                            }
-                                            if (allowedEfforts.isNotEmpty() || !settings?.summaries.isNullOrEmpty()) {
-                                                UtaruDivider()
-                                            }
-                                            if (!settings?.summaries.isNullOrEmpty()) {
-                                                AnchoredPopupRow(
-                                                    label = t(1220),
-                                                    trailing = {
+                                        },
+                                        label = "modelSubmenuSlide",
+                                    ) { currentSubmenu ->
+                                        Column(
+                                            modifier = Modifier
+                                                .widthIn(min = 160.dp, max = 280.dp)
+                                                .width(IntrinsicSize.Max),
+                                        ) {
+                                            when (currentSubmenu) {
+                                                "effort" -> {
+                                                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                                            allowedEfforts.forEach { opt ->
+                                                            val cur = opt.id == activeEffort
+                                                            AnchoredPopupRow(
+                                                                label = t.localizeEffort(opt.id),
+                                                                selected = cur,
+                                                                onClick = {
+                                                                    showModelMenu = false
+                                                                    onSelectEffort(opt.id)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                    UtaruDivider()
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable { modelSubmenu = "root" }
+                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
                                                         Icon(
-                                                            Icons.Rounded.ChevronRight,
-                                                            contentDescription = null,
-                                                            tint = p.submenuInk.muted,
-                                                            modifier = Modifier.size(18.dp),
+                                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                                            contentDescription = t(27),
+                                                            tint = p.submenuInk.fg,
+                                                            modifier = Modifier.size(22.dp),
                                                         )
-                                                    },
-                                                    onClick = { modelSubmenu = "summary" },
-                                                )
-                                            }
-                                            if (allowedEfforts.isNotEmpty()) {
-                                                AnchoredPopupRow(
-                                                    label = if (isRu) "Мышление" else "Effort",
-                                                    trailing = {
+                                                    }
+                                                }
+                                                "summary" -> {
+                                                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                                            settings?.summaries.orEmpty().forEach { opt ->
+                                                            val cur = opt.id == activeSummary
+                                                            AnchoredPopupRow(
+                                                                label = t.localizeSummary(opt.id),
+                                                                selected = cur,
+                                                                onClick = {
+                                                                    showModelMenu = false
+                                                                    onSelectSummary(opt.id)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                    UtaruDivider()
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable { modelSubmenu = "root" }
+                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
                                                         Icon(
-                                                            Icons.Rounded.ChevronRight,
-                                                            contentDescription = null,
-                                                            tint = p.submenuInk.muted,
-                                                            modifier = Modifier.size(18.dp),
+                                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                                            contentDescription = t(27),
+                                                            tint = p.submenuInk.fg,
+                                                            modifier = Modifier.size(22.dp),
                                                         )
-                                                    },
-                                                    onClick = { modelSubmenu = "effort" },
-                                                )
+                                                    }
+                                                }
+                                                else -> {
+                                                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                                            sortedModels.forEach { opt ->
+                                                            val cur = opt.id == activeModel
+                                                            AnchoredPopupRow(
+                                                                label = ModelLabelFormatter.format(opt.label.ifBlank { opt.id }),
+                                                                selected = cur,
+                                                                onClick = {
+                                                                    showModelMenu = false
+                                                                    onSelectModel(opt.id)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                    if (allowedEfforts.isNotEmpty() || !settings?.summaries.isNullOrEmpty()) {
+                                                        UtaruDivider()
+                                                    }
+                                                    if (!settings?.summaries.isNullOrEmpty()) {
+                                                        AnchoredPopupRow(
+                                                            label = t(1220),
+                                                            trailing = {
+                                                                Icon(
+                                                                    Icons.Rounded.ChevronRight,
+                                                                    contentDescription = null,
+                                                                    tint = p.submenuInk.muted,
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            },
+                                                            onClick = { modelSubmenu = "summary" },
+                                                        )
+                                                    }
+                                                    if (allowedEfforts.isNotEmpty()) {
+                                                        AnchoredPopupRow(
+                                                            label = if (isRu) "Мышление" else "Effort",
+                                                            trailing = {
+                                                                Icon(
+                                                                    Icons.Rounded.ChevronRight,
+                                                                    contentDescription = null,
+                                                                    tint = p.submenuInk.muted,
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            },
+                                                            onClick = { modelSubmenu = "effort" },
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+
                     }
                 }
-
-                // Circular Send (Up Arrow) / Pulsing Mic button
                 val pulseAlpha = if (recording) {
                     val tr = rememberInfiniteTransition(label = "voicePulse")
                     tr.animateFloat(
@@ -3914,15 +3961,15 @@ private fun UtaruComposerBar(
                 } else 1f
                 Box(
                     modifier = Modifier
-                        .size(m.composerSendBtn.dp)
+                        .size(sendSize)
                         .alpha(pulseAlpha)
                         .clip(CircleShape)
                         .background(
                             when {
                                 recording -> p.error
-                                hasPayload && sendEnabled -> p.accent
-                                voiceAvailable -> p.buttons
-                                else -> p.accent.copy(alpha = 0.45f)
+                                hasPayload && sendEnabled -> p.link
+                                voiceAvailable -> p.link
+                                else -> p.link.copy(alpha = 0.45f)
                             },
                         )
                         .clickable(enabled = recording || (sendEnabled && (hasPayload || (voiceAvailable && !transcribing)))) {
@@ -3939,10 +3986,10 @@ private fun UtaruComposerBar(
                 ) {
                     val sendIconDp = (m.composerSendBtn * 0.58f).dp
                     when {
-                        transcribing -> CircularProgressIndicator(modifier = Modifier.size((m.composerSendBtn * 0.47f).dp), strokeWidth = 2.dp, color = p.accentInk.fg)
+                        transcribing -> CircularProgressIndicator(modifier = Modifier.size((m.composerSendBtn * 0.47f).dp), strokeWidth = 2.dp, color = p.linkInk.fg)
                         recording -> Icon(Icons.Rounded.Stop, t(1256), tint = p.errorInk.fg, modifier = Modifier.size(sendIconDp))
-                        hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.accentInk.fg, modifier = Modifier.size(sendIconDp))
-                        else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.buttonsInk.fg, modifier = Modifier.size(sendIconDp))
+                        hasPayload || !voiceAvailable -> Icon(Icons.Rounded.ArrowUpward, t(312), tint = p.linkInk.fg, modifier = Modifier.size(sendIconDp))
+                        else -> Icon(Icons.Rounded.Mic, t(1255), tint = p.linkInk.fg, modifier = Modifier.size(sendIconDp))
                     }
                 }
             }
@@ -4772,6 +4819,7 @@ private fun AnchoredAbovePopup(
     onDismissRequest: () -> Unit,
     horizontalAnchor: PopupHorizontalAnchor = PopupHorizontalAnchor.CENTER,
     intrinsicWidth: Boolean = true,
+    pinFooter: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -4779,6 +4827,9 @@ private fun AnchoredAbovePopup(
     val p = LocalUtaruColors.current
     val density = LocalDensity.current
     val gapPx = with(density) { 2.dp.roundToPx() }
+        val screen = LocalConfiguration.current.screenHeightDp.dp
+        val ime = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+        val maxMenuHeight = (screen - ime - 104.dp).coerceAtLeast(156.dp)
     val marginPx = with(density) { 4.dp.roundToPx() }
 
     val positionProvider = remember(horizontalAnchor, gapPx, marginPx) {
@@ -4816,15 +4867,15 @@ private fun AnchoredAbovePopup(
             Surface(
                 modifier = Modifier
                     .widthIn(min = 128.dp, max = 280.dp)
-                    .heightIn(max = 360.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .heightIn(max = if (pinFooter) maxMenuHeight else minOf(360.dp, maxMenuHeight)),
+                shape = RoundedCornerShape(19.dp),
                 color = p.submenu,
                 border = BorderStroke(1.dp, p.border),
                 shadowElevation = 3.dp,
             ) {
                 Column(
                     modifier = (if (intrinsicWidth) Modifier.width(IntrinsicSize.Max) else Modifier)
-                        .verticalScroll(rememberScrollState())
+                        .then(if (pinFooter) Modifier else Modifier.verticalScroll(rememberScrollState()))
                         .padding(vertical = 4.dp),
                     content = content,
                 )

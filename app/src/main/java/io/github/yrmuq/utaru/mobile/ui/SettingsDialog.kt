@@ -189,10 +189,10 @@ fun SettingsScreen(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(p.windows)
+            .background(p.background)
             .navigationBarsPadding()
             .imePadding(),
-        color = p.windows,
+        color = p.background,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Full-screen Settings header bar
@@ -262,51 +262,65 @@ fun SettingsScreen(
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth(settingsListWidthFraction)) {
-                            tabs.forEachIndexed { idx, entry ->
-                                if (entry.id == "dev") {
-                                    UtaruDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Column(Modifier.fillMaxWidth(settingsListWidthFraction).padding(horizontal = 4.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            UtaruPanelCard(backgroundColor = p.sidebar) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Image(painterResource(R.drawable.ic_utaru_logo), null, Modifier.size(40.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(LocalContext.current.getString(R.string.app_name), color = p.sidebarInk.fg, fontWeight = FontWeight.SemiBold)
+                                        Text(state.activeServer?.label.orEmpty(), color = p.sidebarInk.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    UtaruStatusDot(if (state.offlineMode) p.warning else p.success, 9.dp)
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectTab(entry.id) }
-                                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    Icon(
-                                        entry.icon,
-                                        contentDescription = null,
-                                        tint = if (entry.id == "dev" && devModCount > 0) p.warning else p.link,
-                                        modifier = Modifier.size((m.uiControlIcon + 2).dp),
-                                    )
-                                    Text(
-                                        text = entry.label,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = winInk.fg,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (entry.id == "dev" && devModCount > 0) {
+                            }
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(p.sidebar)
+                                .border(1.dp, p.border, RoundedCornerShape(19.dp))) {
+                                tabs.forEachIndexed { idx, entry ->
+                                    if (entry.id == "dev") {
+                                        UtaruDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectTab(entry.id) }
+                                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Icon(
+                                            entry.icon,
+                                            contentDescription = null,
+                                            tint = if (entry.id == "dev" && devModCount > 0) p.warning else p.link,
+                                            modifier = Modifier.size(32.dp).background(p.link.copy(alpha = 0.1f), RoundedCornerShape(10.dp)).padding(6.dp),
+                                        )
                                         Text(
-                                            text = "$devModCount",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = p.warningInk.fg,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(p.warning)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            text = entry.label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = p.sidebarInk.fg,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (entry.id == "dev" && devModCount > 0) {
+                                            Text(
+                                                text = "$devModCount",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = p.warningInk.fg,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(p.warning)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = p.sidebarInk.muted,
+                                            modifier = Modifier.size((m.uiControlIcon + 2).dp),
                                         )
                                     }
-                                    Icon(
-                                        Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = winInk.muted,
-                                        modifier = Modifier.size((m.uiControlIcon + 2).dp),
-                                    )
-                                }
-                                if (idx < tabs.lastIndex && tabs[idx + 1].id != "dev") {
-                                    UtaruDivider(modifier = Modifier.padding(start = 52.dp), alpha = 0.55f)
+                                    if (idx < tabs.lastIndex && tabs[idx + 1].id != "dev") {
+                                        UtaruDivider(modifier = Modifier.padding(start = 52.dp), alpha = 0.55f)
+                                    }
                                 }
                             }
                         }
@@ -1529,7 +1543,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
         }
         val unknown = appRel == null || appRel.checkFailed || serverCheckFailed || appRel.current.isBlank() ||
             (appRel.available && appRel.latest.isBlank())
-        if (unknown) Text(t(2410), style = MaterialTheme.typography.bodySmall, color = p.warning)
+        if (unknown) Text(t(2410), style = MaterialTheme.typography.bodySmall, color = p.warningText)
         if (appRel?.available == true && appRel.latest.isNotBlank()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1590,7 +1604,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
                     color = winInk.muted,
                 )
             }
-            MobileReleaseCheck.Unavailable -> Text(t(2449), style = MaterialTheme.typography.labelSmall, color = p.warning)
+            MobileReleaseCheck.Unavailable -> Text(t(2449), style = MaterialTheme.typography.labelSmall, color = p.warningText)
             MobileReleaseCheck.NonePublished -> {
                 Text(
                     text = if (isRu) "Опубликованных релизов пока нет" else "No published releases yet",
@@ -1998,16 +2012,16 @@ internal fun SettingsFieldset(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(p.buttons.copy(alpha = 0.25f))
-            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.sidebar)
+            .border(1.dp, p.border, RoundedCornerShape(18.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = winInk.fg,
+            color = p.sidebarInk.fg,
         )
         content()
     }
@@ -2187,6 +2201,7 @@ private fun SettingsMainTab(
 
     // 1. Interface & Chat behavior
     SettingsFieldset(if (isRu) "Интерфейс и чат" else "Interface & Chat") {
+        SettingsSwitchRow(t(2460), state.showAccountProvider, onCheckedChange = repo::setShowAccountProvider)
         val botLayoutOptions = listOf("horizontal" to t(1105), "vertical" to t(1106))
         SettingsRow(t(1104)) {
             SettingsDropdown(
@@ -2240,7 +2255,7 @@ private fun SettingsMainTab(
         val fonts = (listOf("JetBrains Mono", "Fira Code", "System") + state.appearance.fonts).distinct()
         SettingsRow(t(55)) {
             SettingsDropdown(
-                selectedLabel = state.chatFont.ifBlank { "JetBrains Mono" },
+                selectedLabel = state.chatFont.ifBlank { "System" },
                 options = fonts.map { it to it },
                 selectedId = fonts.firstOrNull { it.equals(state.chatFont, ignoreCase = true) } ?: state.chatFont,
                 onSelect = { repo.updateChatFont(it) },
@@ -3090,7 +3105,7 @@ private fun SecurityTotpDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(t(636), style = MaterialTheme.typography.labelSmall, color = p.warning, modifier = Modifier.weight(1f))
+                Text(t(636), style = MaterialTheme.typography.labelSmall, color = p.warningText, modifier = Modifier.weight(1f))
                 UtaruIconBtn(
                     onClick = { copyTextToClipboard(context, "recovery-codes", recoveryCodes.joinToString("\n"), t(43)) },
                     size = 36.dp,
@@ -3474,7 +3489,7 @@ private fun SettingsNotificationsTab(
         (ntfyUrl.trim() != current.ntfyUrl.ifBlank { "https://ntfy.sh" } || ntfyTopic.trim() != current.ntfyTopic ||
             ntfyAuth != current.ntfyAuthKind.ifBlank { "none" }.let { if (it == "token") "bearer" else it } ||
             ntfyUser.trim() != current.ntfyUsername || ntfyToken.isNotBlank() || ntfyPass.isNotBlank()))
-    if (destinationChanged) Text(t(2411), style = MaterialTheme.typography.bodySmall, color = p.warning)
+    if (destinationChanged) Text(t(2411), style = MaterialTheme.typography.bodySmall, color = p.warningText)
     else notificationResult?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.success) }
     notificationError?.let { FormError(it) { notificationError = null } }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

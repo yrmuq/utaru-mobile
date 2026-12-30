@@ -1,7 +1,9 @@
 package io.github.yrmuq.utaru.mobile
 
+import io.github.yrmuq.utaru.mobile.ui.recentBotChecks
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
 import io.github.yrmuq.utaru.mobile.ui.BotDraft
+import io.github.yrmuq.utaru.mobile.ui.botWorkspaceRequest
 import io.github.yrmuq.utaru.mobile.ui.BotGitHubSource
 import io.github.yrmuq.utaru.mobile.ui.MonitoredRepository
 import io.github.yrmuq.utaru.mobile.ui.clearTaskRequest
@@ -65,6 +67,19 @@ class WorkspaceContractTest {
         assertEquals("edited", packageText(copy.getJSONArray("files").getJSONObject(0)))
     }
 
+    @Test fun taskListDoesNotAcknowledgeAConversation() {
+        val list = botWorkspaceRequest("bot", "old", listing = true)
+        assertEquals("settings", list.getString("action"))
+        assertFalse(list.has("taskId"))
+        val chat = botWorkspaceRequest("bot", "chosen", listing = false)
+        assertEquals("read", chat.getString("action"))
+        assertEquals("chosen", chat.getString("taskId"))
+    }
+@Test fun recentBotChecksSkipMissingResultsAndSortNewestFirst() {
+    val tasks = (1..5).map { JSONObject().put("checked", it).put("result", "sent") }
+    val unchecked = JSONObject().put("checked", 6).put("result", JSONObject.NULL)
+    assertEquals(listOf(5L, 4L, 3L), recentBotChecks(tasks + unchecked).map { it.getLong("checked") })
+}
     @Test fun taskActionsKeepTheirScopeAndRetryIdentity() {
         val clear = clearTaskRequest("bot", "target")
         assertEquals("clearTask", clear.getString("action"))
