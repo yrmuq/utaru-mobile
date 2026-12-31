@@ -71,14 +71,6 @@ class I18n(
         else -> id
     }
 
-    fun localizeSummary(id: String): String = when (id.lowercase(Locale.ROOT)) {
-        "auto" -> invoke(1221)
-        "concise" -> invoke(1222)
-        "detailed" -> invoke(1223)
-        "none" -> invoke(1224)
-        else -> id
-    }
-
     fun localizePhase(phase: ChatPhase?): String {
         if (phase == null) return ""
         val kind = phase.kind.lowercase(Locale.ROOT).trim()

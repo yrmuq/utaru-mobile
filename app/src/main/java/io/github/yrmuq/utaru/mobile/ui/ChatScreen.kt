@@ -2034,10 +2034,6 @@ fun ChatScreen(
                     onSelectEffort = { id ->
                         scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "effort").put("value", id)) }
                     },
-                    selectedSummary = settings?.summaryCurrent,
-                    onSelectSummary = { id ->
-                        scope.launch { repo.chatCommand("settings", JSONObject().put("kind", "summary").put("value", id)) }
-                    },
                     t = t,
                     onPickFiles = { filePicker.launch(arrayOf("*/*")) },
                     availableSkills = availableSkills,
@@ -3324,8 +3320,6 @@ private fun UtaruComposerBar(
     onSelectModel: (String) -> Unit,
     selectedEffort: String?,
     onSelectEffort: (String) -> Unit,
-    selectedSummary: String?,
-    onSelectSummary: (String) -> Unit,
     t: I18n,
     onPickFiles: () -> Unit,
     availableSkills: List<SkillItem> = emptyList(),
@@ -3767,7 +3761,6 @@ private fun UtaruComposerBar(
                         if (!settings?.models.isNullOrEmpty()) {
                             val activeModel = selectedModel ?: settings?.modelCurrent
                             val activeEffort = selectedEffort ?: settings?.effortCurrent
-                            val activeSummary = selectedSummary ?: settings?.summaryCurrent
                             val sortedModels = remember(settings?.models) { ModelLabelFormatter.sortModels(settings?.models.orEmpty()) }
                             val currentModelObj = sortedModels.firstOrNull { it.id == activeModel }
                             val formattedModel = ModelLabelFormatter.format(currentModelObj?.label ?: activeModel)
@@ -3865,36 +3858,6 @@ private fun UtaruComposerBar(
                                                         )
                                                     }
                                                 }
-                                                "summary" -> {
-                                                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                                            settings?.summaries.orEmpty().forEach { opt ->
-                                                            val cur = opt.id == activeSummary
-                                                            AnchoredPopupRow(
-                                                                label = t.localizeSummary(opt.id),
-                                                                selected = cur,
-                                                                onClick = {
-                                                                    showModelMenu = false
-                                                                    onSelectSummary(opt.id)
-                                                                },
-                                                            )
-                                                        }
-                                                    }
-                                                    UtaruDivider()
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clickable { modelSubmenu = "root" }
-                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Icon(
-                                                            Icons.AutoMirrored.Rounded.ArrowBack,
-                                                            contentDescription = t(27),
-                                                            tint = p.submenuInk.fg,
-                                                            modifier = Modifier.size(22.dp),
-                                                        )
-                                                    }
-                                                }
                                                 else -> {
                                                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                                                             sortedModels.forEach { opt ->
@@ -3909,24 +3872,8 @@ private fun UtaruComposerBar(
                                                             )
                                                         }
                                                     }
-                                                    if (allowedEfforts.isNotEmpty() || !settings?.summaries.isNullOrEmpty()) {
-                                                        UtaruDivider()
-                                                    }
-                                                    if (!settings?.summaries.isNullOrEmpty()) {
-                                                        AnchoredPopupRow(
-                                                            label = t(1220),
-                                                            trailing = {
-                                                                Icon(
-                                                                    Icons.Rounded.ChevronRight,
-                                                                    contentDescription = null,
-                                                                    tint = p.submenuInk.muted,
-                                                                    modifier = Modifier.size(18.dp),
-                                                                )
-                                                            },
-                                                            onClick = { modelSubmenu = "summary" },
-                                                        )
-                                                    }
                                                     if (allowedEfforts.isNotEmpty()) {
+                                                        UtaruDivider()
                                                         AnchoredPopupRow(
                                                             label = if (isRu) "Мышление" else "Effort",
                                                             trailing = {
@@ -4299,7 +4246,6 @@ private fun ScheduleDialog(
     var selMode by remember { mutableStateOf<String?>(null) }
     var selModel by remember { mutableStateOf<String?>(null) }
     var selEffort by remember { mutableStateOf<String?>(null) }
-    var selSummary by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
 
     val scheduleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -4506,7 +4452,6 @@ private fun ScheduleDialog(
                                 selMode = null
                                 selModel = null
                                 selEffort = null
-                                selSummary = null
                                 formError = null
                             },
                             padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
@@ -4536,8 +4481,6 @@ private fun ScheduleDialog(
                     onSelectModel = { selModel = it },
                     selectedEffort = selEffort ?: settings?.effortCurrent,
                     onSelectEffort = { selEffort = it },
-                    selectedSummary = selSummary ?: settings?.summaryCurrent,
-                    onSelectSummary = { selSummary = it },
                     t = t,
                     onPickFiles = { scheduleFilePicker.launch(arrayOf("*/*")) },
                     availableSkills = availableSkills,

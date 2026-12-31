@@ -24,6 +24,12 @@ commands:
     # Finish the Android 13+ notification prompt before replacing the running APK.
     adb shell input keyevent BACK
     adb shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
+    # The coinstalled stable app also asked for notifications on its first launch.
+    if [[ "$APP_ID" == *.dev && -f coexist.apk ]]; then
+      stable="${APP_ID%.dev}"
+      adb shell am force-stop "$stable"
+      adb shell pm grant "$stable" android.permission.POST_NOTIFICATIONS
+    fi
     adb shell input keyevent HOME
     adb shell am start -W -S -n "$APP_ID/io.github.yrmuq.utaru.mobile.MainActivity"
     adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$APP_ID/"
