@@ -64,6 +64,7 @@ Active chats disconnect their live stream cleanly when returning to the phone si
 | Architecture | Status |
 | --- | --- |
 | `arm64-v8a` | ✅ |
+| `x86_64` | ✅ |
 
 Requires Android 8.0 (`API 26`) or newer and a reachable Utaru server exposed over `HTTPS` and `WSS` (reverse proxy to port `7681` with WebSocket upgrade and `Authorization` header forwarding).
 
@@ -75,7 +76,7 @@ Signed APKs are published on GitHub Releases and are compatible with [Obtainium]
 
 ### Android APK
 
-1. Download the signed `Utaru-arm64-v8a.apk` from the [latest stable release](https://github.com/yrmuq/utaru-mobile/releases/latest) (or track releases in Obtainium) and install it on Android.
+1. Download the signed `Utaru-<version>.apk` from the [latest stable release](https://github.com/yrmuq/utaru-mobile/releases/latest) or track releases in Obtainium. The same APK supports both architectures.
 2. Open Utaru Mobile, enter your Utaru server `HTTPS` URL, and sign in with your owner credentials (plus `TOTP` code if enabled).
 3. Manage additional servers under **Settings → Main → Servers**, optional biometric app lock and active device tokens under **Settings → Security**, and background delivery (`Direct`, `ntfy`, or server-configured `Firebase Cloud Messaging`) under **Settings → Notifications**.
 

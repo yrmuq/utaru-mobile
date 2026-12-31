@@ -30,5 +30,5 @@
 - `assets/logo.webp` stores the Utaru app icon referenced by `README.md` (alongside expected `assets/screenshot-dark.webp` and `assets/screenshot-light.webp` adaptive theme screenshots).
 - `languages/English.ini` and `languages/Russian.ini` contain bilingual UI string catalogs.
 - `app/src/test/java/io/github/yrmuq/utaru/mobile/UtaruCoreTest.kt` and `WorkspaceContractTest.kt` cover palette fallback, warnings, pull thresholds, quota retry deadlines, workspace behavior and bot list versus transcript requests.
-- `packaging/apk.sh` builds and verifies the unsigned arm64-v8a dev APK before signing.
-- `.github/project.yml` and `.github/workflows/*.yml` define CI, dev draft signing/publishing, infrastructure lint, Trivy checks, and main-to-dev sync.
+- `packaging/apk.sh` builds the unsigned dev or stable APK for arm64-v8a and x86_64 with the version and code supplied by CI. The standalone script defaults to an ARM64 development APK.
+- `.github/project.yml` and `.github/workflows/*.yml` connect the shared Android builds, isolated signing, emulator launch and upgrade checks, release publication, infrastructure lint, dependency scans and main-to-dev sync.
