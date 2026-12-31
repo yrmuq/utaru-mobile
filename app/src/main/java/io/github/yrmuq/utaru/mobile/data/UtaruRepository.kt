@@ -1765,7 +1765,6 @@ class UtaruRepository(
                     "mode" -> cs.copy(modeCurrent = value)
                     "effort" -> cs.copy(effortCurrent = value)
                     "model" -> cs.copy(modelCurrent = value)
-                    "summary" -> cs.copy(summaryCurrent = value)
                     else -> cs
                 }
                 updatedSettings = next

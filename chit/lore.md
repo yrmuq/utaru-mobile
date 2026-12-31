@@ -13,6 +13,7 @@
 - Use the server preference for unused build retention. Default to disabled and apply changes only after the server accepts them.
 - Treat an interrupted send as unconfirmed. Keep the original request ID, reconcile the queue and preserve the editor until the outcome is known to avoid running a prompt twice.
 - Apply delayed responses only to the server and editor revision that initiated them. A new chat receiving its permanent ID must preserve unsent text, skills and attachments.
+- Keep reasoning effort selectable in both chat and scheduled messages. Ignore reasoning summary choices from older servers and caches.
 - Preserve the exact scheduled instant and explicitly send empty attachment lists when editing a timer so removed files cannot be sent.
 - Stop the Direct connection and all reconnect attempts when Android reports its background time limit. Do not start a push fallback without the owner's channel selection.
 - Preserve bytes of untouched package files and keep local edits available on save conflicts.

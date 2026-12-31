@@ -321,8 +321,6 @@ data class ChatSettings(
     val models: List<SelectOption> = emptyList(),
     val effortCurrent: String = "",
     val efforts: List<SelectOption> = emptyList(),
-    val summaryCurrent: String = "",
-    val summaries: List<SelectOption> = emptyList(),
     val commands: List<String> = emptyList(),
     val history: Boolean = false,
     val canFork: Boolean = false,
@@ -764,7 +762,6 @@ object JsonParsers {
         val (modeCur, modeVals) = parseOptions("mode")
         val (modelCur, modelVals) = parseOptions("model")
         val (effortCur, effortVals) = parseOptions("effort")
-        val (summaryCur, summaryVals) = parseOptions("summary")
         return ChatSettings(
             provider = s.optString("provider"),
             modeCurrent = modeCur,
@@ -773,8 +770,6 @@ object JsonParsers {
             models = modelVals,
             effortCurrent = effortCur,
             efforts = effortVals,
-            summaryCurrent = summaryCur,
-            summaries = summaryVals,
             commands = s.optJSONArray("commands").toStringList(),
             history = s.hasMarker("history"),
             canFork = s.optBoolean("canFork"),
@@ -811,7 +806,6 @@ object JsonParsers {
             .put("mode", encodeOptions(cs.modeCurrent, cs.modes))
             .put("model", encodeOptions(cs.modelCurrent, cs.models))
             .put("effort", encodeOptions(cs.effortCurrent, cs.efforts))
-            .put("summary", encodeOptions(cs.summaryCurrent, cs.summaries))
             .put("commands", JSONArray(cs.commands))
             .put("history", cs.history)
             .put("canFork", cs.canFork)
@@ -832,7 +826,6 @@ object JsonParsers {
         if (cached == null) return incoming
         val keepModes = incoming.modes.isEmpty() && cached.modes.isNotEmpty()
         val keepModels = incoming.models.isEmpty() && cached.models.isNotEmpty()
-        val keepSummaries = incoming.summaries.isEmpty() && cached.summaries.isNotEmpty()
         return incoming.copy(
             provider = incoming.provider.ifBlank { cached.provider },
             modeCurrent = if (keepModes) cached.modeCurrent else incoming.modeCurrent,
@@ -841,8 +834,6 @@ object JsonParsers {
             models = if (keepModels) cached.models else incoming.models,
             effortCurrent = if (keepModels) cached.effortCurrent else incoming.effortCurrent,
             efforts = if (keepModels) cached.efforts else incoming.efforts,
-            summaryCurrent = if (keepSummaries) cached.summaryCurrent else incoming.summaryCurrent,
-            summaries = if (keepSummaries) cached.summaries else incoming.summaries,
             commands = if (incoming.commands.isEmpty() && cached.commands.isNotEmpty()) cached.commands else incoming.commands,
         )
     }

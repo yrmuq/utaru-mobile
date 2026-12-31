@@ -62,6 +62,18 @@ class ChatDeliveryTest {
         assertFalse(split.has("queue"))
     }
 
+    @Test fun oldSummaryOptionsAreIgnoredWithoutLosingReasoningEffort() {
+        val options = JSONObject().put("current", "detailed")
+            .put("values", JSONArray().put(JSONObject().put("id", "detailed")))
+        val saved = JSONObject().put("summary", options)
+            .put("effort", JSONObject().put("current", "high").put("values", JSONArray().put(JSONObject().put("id", "high"))))
+        val cached = JsonParsers.parseChatSettings(saved)
+        val merged = requireNotNull(JsonParsers.mergeChatSettings(cached, ChatSettings()))
+        assertFalse(JsonParsers.serializeChatSettings(merged).has("summary"))
+        assertEquals("high", merged.effortCurrent)
+        assertEquals("high", merged.efforts.single().id)
+    }
+
     @Test fun historyAcceptsServerCursorsAndCachedBooleanFlags() {
         for (marker in listOf("cursor-1", "buffered", "older", true)) {
             val parsed = JsonParsers.parseChatSettings(JSONObject().put("history", marker))
