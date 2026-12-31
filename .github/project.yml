@@ -1,0 +1,35 @@
+profile: android
+name: Utaru
+id: io.github.yrmuq.utaru.mobile
+ecosystem: gradle
+architectures: [universal]
+formats: [apk]
+versions: [VERSION]
+inputs:
+  - gradle/wrapper/gradle-wrapper.properties
+  - gradle/wrapper/gradle-wrapper.jar
+  - gradlew
+  - gradle.properties
+  - settings.gradle.kts
+  - app/build.gradle.kts
+  - app/proguard-rules.pro
+  - app/src/main/AndroidManifest.xml
+  - packaging/apk.sh
+commands:
+  check: |
+    sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+    ./gradlew :app:testDebugUnitTest
+  apk: sh packaging/apk.sh
+  test: |
+    adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$APP_ID/"
+    mkdir -p screens
+    adb exec-out screencap -p > screens/launch.png
+    test -s screens/launch.png
+android:
+  activity: .MainActivity
+  dev:
+    alias: utaru-dev
+    certificate: 157b85b47f11e66060151103dd8eac8298b84d66a6602b548e4dce66a73b9bc7
+  release:
+    alias: utaru-release
+    certificate: 8beeae54f38c4ef14fbcff797c2e3cf48d62b470ce16ff796fa1e2a77a7cd2e8

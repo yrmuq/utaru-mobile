@@ -1,0 +1,29 @@
+name: Android development
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - .github/**
+      - README.md
+      - docs/**
+      - chit/**
+      - assets/**
+      - .trivyignore.yaml
+      - renovate.json
+      - VERSION
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    uses: yrmuq/.github/.github/workflows/project-check.yml@main
+  development:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    uses: yrmuq/.github/.github/workflows/android-dev.yml@main
+    permissions: {contents: write, actions: read}
+    secrets:
+      STORE: ${{ secrets.UTARU_ANDROID_DEV_KEYSTORE }}
+      PASSWORD: ${{ secrets.UTARU_ANDROID_DEV_PASSWORD }}

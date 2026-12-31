@@ -1,0 +1,26 @@
+name: Stable release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        options: [minor, major, patch]
+        default: minor
+      fixes_only:
+        description: Confirm this manual patch contains only fixes
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 17 * * 5'
+permissions: {contents: read}
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    uses: yrmuq/.github/.github/workflows/android-release.yml@main
+    permissions: {contents: write, actions: write, pull-requests: read}
+    secrets:
+      ANDROID_STORE: ${{ secrets.UTARU_ANDROID_RELEASE_KEYSTORE }}
+      ANDROID_PASSWORD: ${{ secrets.UTARU_ANDROID_RELEASE_PASSWORD }}
+    with:
+      bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
+      fixes_only: ${{ inputs.fixes_only || false }}
