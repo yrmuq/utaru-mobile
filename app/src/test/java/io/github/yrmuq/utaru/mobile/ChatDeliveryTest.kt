@@ -66,10 +66,12 @@ class ChatDeliveryTest {
         val options = JSONObject().put("current", "detailed")
             .put("values", JSONArray().put(JSONObject().put("id", "detailed")))
         val saved = JSONObject().put("summary", options)
+            .put("model", JSONObject().put("current", "gpt-test").put("values", JSONArray().put(JSONObject().put("id", "gpt-test"))))
             .put("effort", JSONObject().put("current", "high").put("values", JSONArray().put(JSONObject().put("id", "high"))))
         val cached = JsonParsers.parseChatSettings(saved)
         val merged = requireNotNull(JsonParsers.mergeChatSettings(cached, ChatSettings()))
         assertFalse(JsonParsers.serializeChatSettings(merged).has("summary"))
+        assertEquals("gpt-test", merged.modelCurrent)
         assertEquals("high", merged.effortCurrent)
         assertEquals("high", merged.efforts.single().id)
     }
