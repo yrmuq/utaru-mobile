@@ -12,12 +12,13 @@ android {
         applicationId = namespace
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+        versionCode = providers.gradleProperty("utaruVersionCode")
+            .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER")).getOrElse("1").toInt()
         versionName = providers.gradleProperty("utaruVersion").orNull?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: rootProject.file("VERSION").readText().trim().ifEmpty { "0.1.0" }
         ndk {
-            abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a")
+            abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a").split(',')
         }
     }
 
