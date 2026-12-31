@@ -20,6 +20,14 @@ commands:
     sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
     ./gradlew :app:testDebugUnitTest
   apk: sh packaging/apk.sh
+  seed: |
+    # Finish the Android 13+ notification prompt before replacing the running APK.
+    adb shell input keyevent BACK
+    adb shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
+    adb shell input keyevent HOME
+    adb shell am start -W -S -n "$APP_ID/io.github.yrmuq.utaru.mobile.MainActivity"
+    adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$APP_ID/"
+    adb shell am force-stop "$APP_ID"
   test: |
     adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$APP_ID/"
     mkdir -p screens

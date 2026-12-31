@@ -1,0 +1,252 @@
+name: Resume the first Android release
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/resume-android.yml']
+permissions: {}
+concurrency:
+  group: stable-release
+  queue: max
+env:
+  INITIAL: '5a0fabae384b43c9d75d98363d2df6c08749945c'
+  COMMIT: '086c8a5dea86a719413b8b27b9d0e979219c88f1'
+  RESERVATION: 'reserved/major/5a0fabae384b43c9d75d98363d2df6c08749945c/v1.0.0'
+  ORIGINAL: '52878861813'
+  RID: '504762428'
+  SHARED: 'a1ef484e980901736ad9053f33a4fab421779caa'
+  SIGNED: 'sha256:7873f4872bd652d70d05f09193cd5c587b2ed3a4ae165f1cb3ca155382abf1a9'
+  SUMS: 'sha256:b90b58a56bf25e2155ae1a1a8c51483c6d85d0814e277359ee53a1699b4ef9bd'
+jobs:
+  verify:
+    if: github.repository == 'yrmuq/utaru-mobile' && github.actor == github.repository_owner && github.event.head_commit.message == 'Fix Android notification prompt handling during the first release check'
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/*.[eE][nN][vV]*
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          ref: ${{ env.SHARED }}
+          path: shared-ci
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/
+            /security/
+            !**/*.[eE][nN][vV]*
+      - name: Confirm the exact reservation, scan, build and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C shared-ci rev-parse HEAD)" = "$SHARED"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-parse "refs/tags/$RESERVATION^{commit}")" = "$COMMIT"
+          test "$(git show -s --format=%P HEAD)" = "$INITIAL"
+          test "$(git rev-parse origin/main)" = "$INITIAL"
+          test "$(git log -1 --format=%s)" = 'Version 1.0.0'
+          test "$(git diff --name-only "$INITIAL" HEAD -- . ':(exclude,icase,glob)**/*.env*')" = VERSION
+          test -z "$(git tag -l v1.0.0)"
+          git diff --exit-code "$INITIAL" "$GITHUB_SHA" -- . ':(exclude).github/**' ':(exclude,icase,glob)**/*.env*'
+          CARGO=false node shared-ci/security/premerge.mjs "$INITIAL"
+          python3 -IB - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'shared-ci/ci')
+          from assets import api
+          run = os.environ['ORIGINAL']
+          execution = api('actions/runs/' + run)
+          assert execution['head_sha'] == os.environ['INITIAL'] and execution['head_branch'] == 'main'
+          assert execution['path'] == '.github/workflows/release.yml' and execution['run_attempt'] == 1
+          assert execution['event'] == 'workflow_dispatch' and execution['conclusion'] == 'failure'
+          assert all(w['sha'] == os.environ['SHARED'] for w in execution['referenced_workflows'])
+          jobs = api('actions/runs/' + run + '/jobs')['jobs']
+          successful = {job['name'] for job in jobs if job['conclusion'] == 'success'}
+          assert {'release / prepare / prepare', 'release / prepare / security / dependencies',
+                  'release / prepare / security / scan', 'release / android / build',
+                  'release / android / sign'} <= successful
+          assert [job['name'] for job in jobs if job['conclusion'] == 'failure'] == ['release / android / test']
+          artifacts = api('actions/runs/' + run + '/artifacts')['artifacts']
+          package, = [a for a in artifacts if a['name'] == 'package-universal-apk' and not a['expired']]
+          assert package['id'] == 18293818162 and package['digest'] == 'sha256:5add6a7f508ebea5bbd512c6952c20b86a05a3df051542c253aaef841d9782c2'
+          PY
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-report
+          github-token: ${{ github.token }}
+          run-id: ${{ env.ORIGINAL }}
+          path: ${{ runner.temp }}/trivy-report
+          digest-mismatch: error
+      - name: Recheck the final scan and reproduce the reserved version tree
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/trivy-report"
+          jq -e 'any(.Results[]; (.Target | endswith("resolved/gradle.lockfile")) and (.Packages | length > 0))' "$report/trivy.json"
+          CARGO=false node shared-ci/security/report.mjs release "$report" "$COMMIT" "$RUNNER_TEMP/check.json"
+          git switch --detach "$INITIAL"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -IB - <<'PY'
+          import sys
+          sys.path.insert(0, 'shared-ci/ci')
+          from release import update, read
+          project = read()
+          assert project['profile'] == 'android' and project['versions'] == ['VERSION']
+          update(project, '1.0.0')
+          PY
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$COMMIT^{tree}")"
+  test:
+    needs: verify
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      hash: ${{ steps.test.outputs.hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/*.[eE][nN][vV]*
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          ref: ${{ env.SHARED }}
+          path: shared-ci
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/
+            /security/
+            !**/*.[eE][nN][vV]*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-universal-apk
+          github-token: ${{ github.token }}
+          run-id: ${{ env.ORIGINAL }}
+          path: dist
+          digest-mismatch: error
+      - name: Use only the notification prompt hook from the repair
+        run: |
+          set -euo pipefail
+          git show "$GITHUB_SHA:.github/project.yml" > "$RUNNER_TEMP/repair.yml"
+          yq -e '.commands.seed' "$RUNNER_TEMP/repair.yml" >/dev/null
+          diff -u <(yq -o=json '.' .github/project.yml) <(yq -o=json 'del(.commands.seed)' "$RUNNER_TEMP/repair.yml")
+          cp "$RUNNER_TEMP/repair.yml" .github/project.yml
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - run: bash shared-ci/ci/android-boot.sh
+      - id: test
+        env:
+          INCLUDE_FOSS: 'false'
+          MODE: stable
+          VERSION_NAME: v1.0.0
+        run: bash shared-ci/ci/android-test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: ignore
+          overwrite: true
+  publish:
+    needs: [verify, test]
+    runs-on: ubuntu-26.04
+    permissions: {contents: write, actions: read}
+    concurrency:
+      group: distribution-uploads
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/*.[eE][nN][vV]*
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yrmuq/.github
+          ref: ${{ env.SHARED }}
+          path: shared-ci
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/
+            /security/
+            !**/*.[eE][nN][vV]*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-universal-apk
+          github-token: ${{ github.token }}
+          run-id: ${{ env.ORIGINAL }}
+          path: dist
+          digest-mismatch: error
+      - name: Resume only the verified and unpublished reservation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED: ${{ needs.test.outputs.hash }}
+        run: |
+          set -euo pipefail
+          test "$TESTED" = "$SIGNED"
+          test "$(git -C shared-ci rev-parse HEAD)" = "$SHARED"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git show -s --format=%P HEAD)" = "$INITIAL"
+          test "$(git rev-parse "refs/tags/$RESERVATION^{commit}")" = "$COMMIT"
+          test -z "$(git tag -l v1.0.0)"
+          python3 -IB - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'shared-ci/ci')
+          from assets import api, digest, digests, dist, files, read, upload
+          from release import complete, draft_state, git, save
+          run, rid = os.environ['ORIGINAL'], os.environ['RID']
+          commit, source = os.environ['COMMIT'], os.environ['INITIAL']
+          project = read()
+          assert project['profile'] == 'android'
+          assert api('actions/runs/' + run)['conclusion'] == 'failure'
+          assert api('git/ref/tags/' + os.environ['RESERVATION'])['object']['sha'] == commit
+          assert api('git/ref/heads/main')['object']['sha'] in (source, commit)
+          expected = files(project, True)
+          assert expected == {'Utaru-1.0.0.apk': os.environ['TESTED']}
+          sums = dist/'SHA256SUMS'
+          sums.write_text(''.join(f"{h[7:]}  {name}\n" for name,h in sorted(expected.items())))
+          assert digest(sums) == os.environ['SUMS']
+          expected[sums.name] = digest(sums)
+          path = 'releases/' + rid
+          draft = api(path)
+          assert draft['author']['login'] == 'github-actions[bot]' and draft['draft'] and not draft['prerelease']
+          assert draft['target_commitish'] == commit and draft['tag_name'] == 'v1.0.0'
+          state = draft_state(draft)
+          assert state['source'] == source and state['commit'] == commit and state['run'] == run
+          assert state['ref'] == os.environ['RESERVATION'] and state['id'] == int(rid)
+          assert state['revision'] == os.environ['SHARED'] and state['mode'] == 'major' and state['prior'] is None
+          assert digests(draft).items() <= expected.items()
+          assert 'assets' not in state or state['assets'] == expected
+          upload(draft, expected)
+          save(state, assets=expected, verified_recovery=os.environ['GITHUB_RUN_ID'])
+          live = api(path)
+          assert draft_state(live) == state and digests(live) == expected
+          assert live['draft'] and live['target_commitish'] == commit
+          head = api('git/ref/heads/main')['object']['sha']
+          assert head in (source, commit)
+          if head == source:
+              git('-c','credential.helper=!gh auth git-credential','push','origin',commit+':refs/heads/main')
+          assert api('git/ref/heads/main')['object']['sha'] == commit
+          api(path, 'PATCH', dict(tag_name=state['tag'], target_commitish=commit, draft=False,
+                                 prerelease=False, make_latest='true', body='### Added\n\n- Released Utaru Mobile for Android.'))
+          result = api('releases/latest')
+          assert result['id'] == int(rid) and digests(result) == expected
+          complete(project, result)
+          PY
