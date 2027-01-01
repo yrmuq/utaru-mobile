@@ -2200,6 +2200,17 @@ fun SettingsPackagesTab(
 
 // ==================== VAULT TAB ====================
 
+internal fun hassPermissionText(key: String) = when (key) {
+    "hass:states" -> 2471
+    "hass:dashboards" -> 2472
+    "hass:edit" -> 2473
+    "hass:automations" -> 2474
+    "hass:devices" -> 2475
+    "hass:restart" -> 2476
+    else -> null
+}
+
+
 @Composable
 fun SettingsVaultTab(repo: UtaruRepository) {
     val t = repo.i18n
@@ -2229,6 +2240,11 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     var showOauthDialog by remember { mutableStateOf<String?>(null) }
     var oauthState by remember { mutableStateOf("") }
     var oauthCode by remember { mutableStateOf("") }
+
+    var showHassDialog by remember { mutableStateOf(false) }
+    var hassUrl by remember { mutableStateOf("") }
+    val hass = data?.optJSONObject("hass")
+    val hassConnected = hass?.optBoolean("connected") == true
 
     var showSshDialog by remember { mutableStateOf(false) }
     var sshOrig by remember { mutableStateOf<String?>(null) }
@@ -2365,6 +2381,36 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                 ) {
                     Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(16.dp))
                     Text(t(226), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        if (hass != null) {
+            SettingsFieldset(t(2465)) {
+                val form = rememberSettingsSubmission(repo)
+                var checked by remember(hass.optString("url")) { mutableStateOf(false) }
+                if (hassConnected) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UtaruStatusDot(if (form.error == null) p.success else p.error, size = 9.dp)
+                        Text(hass.optString("url"), color = winInk.fg, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        UtaruIconBtn(onClick = { hassUrl = hass.optString("url"); showHassDialog = true }, size = 48.dp) {
+                            Icon(Icons.Rounded.Edit, t(597), tint = winInk.muted, modifier = Modifier.size(20.dp))
+                        }
+                        UtaruIconBtn(danger = true, onClick = { confirmVaultDelete = Triple("hass", t(2465), t(2470)) }, size = 48.dp) {
+                            Icon(Icons.Rounded.Delete, t(223), modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    UtaruActionButton(enabled = !form.busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        checked = false
+                        form.submit("integrations/hass/test", JSONObject()) { checked = true }
+                    }) { Text(t(if (form.busy) 1007 else 612), style = MaterialTheme.typography.labelLarge) }
+                    form.Error()
+                    if (checked) Text(t(353), color = p.success, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    UtaruActionButton(onClick = { hassUrl = ""; showHassDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(t(2468), style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -2589,9 +2635,9 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     // Confirm Vault deletion
     confirmVaultDelete?.let { (kind, name, message) ->
         UtaruConfirmDialog(
-            title = if (kind == "github") t(223) else t(331, "name" to name),
+            title = if (kind == "github" || kind == "hass") t(223) else t(331, "name" to name),
             message = message,
-            confirmLabel = if (kind == "github") t(223) else t(29),
+            confirmLabel = if (kind == "github" || kind == "hass") t(223) else t(29),
             cancelLabel = t(12),
             danger = true,
             onConfirm = {
@@ -2599,6 +2645,7 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                 scope.launch {
                     when (kind) {
                         "github" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/github/logout", tok) }
+                        "hass" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/hass/disconnect", tok) }
                         "mcp" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/mcp/remove", tok, JSONObject().put("name", name)) }
                         "ssh" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/ssh/remove", tok, JSONObject().put("name", name)) }
                         "secret" -> repo.runAuthed { b, tok -> repo.api.post(b, "integrations/secrets/remove", tok, JSONObject().put("name", name)) }
@@ -2763,6 +2810,45 @@ fun SettingsVaultTab(repo: UtaruRepository) {
     }
 
     // SSH Modal
+    if (showHassDialog) {
+        val form = rememberSettingsSubmission(repo)
+        var token by remember { mutableStateOf("") }
+        UtaruModalDialog(
+            title = t(2465),
+            onDismiss = { if (!form.busy) showHassDialog = false },
+            closeContentDescription = t(12),
+            maxHeight = 560.dp,
+            footer = {
+                UtaruActionButton(enabled = !form.busy, onClick = { showHassDialog = false }, modifier = Modifier.weight(1f)) {
+                    Text(t(12), style = MaterialTheme.typography.bodySmall)
+                }
+                UtaruActionButton(
+                    enabled = !form.busy && hassUrl.isNotBlank() && token.trim().length >= 8,
+                    accent = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        form.submit("integrations/hass/connect", JSONObject().put("url", hassUrl.trim()).put("token", token.trim())) {
+                            token = ""
+                            showHassDialog = false
+                            reload()
+                        }
+                    },
+                ) { Text(t(if (form.busy) 1007 else 2468), style = MaterialTheme.typography.bodySmall) }
+            },
+        ) {
+            form.Error()
+            Text(t(2466), style = MaterialTheme.typography.labelMedium, color = winInk.fg)
+            UtaruInputField(value = hassUrl, onValueChange = { hassUrl = it }, enabled = !form.busy,
+                placeholder = "https://homeassistant.example.org", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            Text(t(2467), style = MaterialTheme.typography.labelMedium, color = winInk.fg)
+            UtaruInputField(value = token, onValueChange = { token = it }, enabled = !form.busy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = PasswordVisualTransformation())
+            Text(t(2469), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+            if (hassConnected) Text(t(2484), style = MaterialTheme.typography.bodySmall, color = p.warning)
+        }
+    }
+
     if (showSshDialog) {
         val form = rememberSettingsSubmission(repo)
         val sameAuthType = sshOrig != null && sshOrigAuth == sshAuth

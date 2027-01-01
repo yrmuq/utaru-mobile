@@ -798,12 +798,13 @@ fun ProjectSettingsDialog(
                             }
                             val grouped = toolsArr.groupBy { it.optString("group", it.optString("key").substringBefore(':')) }
                             grouped.forEach { (grp, entries) ->
-                                Text(grp.uppercase(), style = MaterialTheme.typography.labelMedium, color = p.link)
+                                Text(if (grp == "hass") t(2465) else grp.uppercase(), style = MaterialTheme.typography.labelMedium, color = p.link)
+                                if (grp == "hass") Text(t(2485), style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
                                 entries.forEach { item ->
                                     val key = item.optString("key")
-                                    val label = item.optString("name", key)
+                                    val label = hassPermissionText(key)?.let { t(it) } ?: item.optString("name", key)
                                     if (key.isNotBlank()) {
-                                        PolicyToggleRow(label = label, subtitle = key, checked = key in selectedTools) { checked ->
+                                        PolicyToggleRow(label = label, subtitle = if (grp == "hass") "" else key, checked = key in selectedTools) { checked ->
                                             if (checked) { if (key !in selectedTools) selectedTools.add(key) }
                                             else selectedTools.remove(key)
                                         }

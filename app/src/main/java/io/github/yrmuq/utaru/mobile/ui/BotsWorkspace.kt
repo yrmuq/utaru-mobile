@@ -843,6 +843,14 @@ fun BotSettingsDialog(
     val accounts = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("accounts").toStringList()) } }
     val skills = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("skills").toStringList()) } }
     val existingPlugins = remember(botId, initial) { cfg.optJSONObject("plugins") }
+    var hassGrants by remember(botId, initial) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(tab) {
+        if (tab == "permissions") {
+            val vault = repo.runAuthed { b, tok -> repo.api.get(b, "integrations", tok) }
+            hassGrants = vault?.optJSONObject("hass")?.optJSONArray("tools").toObjectList()
+                .map { it.optString("key") }.filter { hassPermissionText(it) != null }
+        }
+    }
     val grants = remember(botId, initial) { mutableStateListOf<String>().apply { addAll(cfg.optJSONArray("grants").toStringList()) } }
     val alerts = remember(botId, initial) {
         mutableStateListOf<String>().apply {
@@ -1197,6 +1205,18 @@ fun BotSettingsDialog(
                                 },
                             )
                             UtaruSwitchRow(label = t(1303), checked = privateFiles, onCheckedChange = { privateFiles = it })
+                            if (hassGrants.isNotEmpty()) {
+                                Text(t(2465), style = MaterialTheme.typography.titleSmall, color = winInk.fg)
+                                Text(t(2485), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
+                                hassGrants.forEach { key ->
+                                    hassPermissionText(key)?.let { textId ->
+                                        UtaruSwitchRow(label = t(textId), checked = key in grants, onCheckedChange = { checked ->
+                                            if (checked && key !in grants) grants.add(key)
+                                            if (!checked) grants.remove(key)
+                                        })
+                                    }
+                                }
+                            }
                             UtaruSwitchRow(label = t(1410), checked = webSearch, onCheckedChange = { webSearch = it })
                         }
 

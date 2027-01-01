@@ -1,4 +1,5 @@
 # Map
+- `SettingsInfraTabs.kt` handles Home Assistant connection, verification and disconnection. `ProjectModals.kt` and `BotsWorkspace.kt` display its six permissions using `hassPermissionText`.
 - UtaruWidgets.kt defines shared provider names and accents. ProjectModals.kt, AccountModals.kt, TopBar.kt and BotsWorkspace.kt handle Grok account selection, sign-in, plan windows and bot preferences.
 
 - `app/src/main/java/io/github/yrmuq/utaru/mobile/UtaruApplication.kt` initializes the encrypted store, Room database, shared repository, and authenticated Coil 3 `SingletonImageLoader` (scoped strictly to the active server origin).

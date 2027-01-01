@@ -20,6 +20,13 @@ internal fun serverErrorLabel(code: String): Int? = when (code) {
     "UTR-681" -> 2455
     "UTR-682" -> 2456
     "UTR-690" -> 2457
+    "UTR-702" -> 2477
+    "UTR-703" -> 2478
+    "UTR-704" -> 2479
+    "UTR-705" -> 2480
+    "UTR-706" -> 2481
+    "UTR-707" -> 2482
+    "UTR-708" -> 2483
     else -> code.takeIf { it.startsWith("UTR-") }?.removePrefix("UTR-")?.toIntOrNull()?.takeIf { it in 630..641 }?.plus(1000)
 }
 
