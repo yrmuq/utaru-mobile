@@ -70,6 +70,9 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.I18n
 import io.github.yrmuq.utaru.mobile.data.SelectOption
+import io.github.yrmuq.utaru.mobile.data.ProfileItem
+import io.github.yrmuq.utaru.mobile.data.ProjectItem
+import io.github.yrmuq.utaru.mobile.data.serverErrorLabel
 import io.github.yrmuq.utaru.mobile.data.UtaruException
 import io.github.yrmuq.utaru.mobile.data.normalizeBotAvatar
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
@@ -92,11 +95,32 @@ private val botTtlChoices = listOf(0, 1, 6, 24, 72, 168)
 private val defaultBotAlerts = listOf("completed", "failed", "approval", "quota")
 private val agyVariantSuffixRegex = Regex("-(low|medium|high|xhigh|max)$")
 
-private data class BotModelOption(
+internal data class BotModelOption(
     val id: String,
     val label: String,
-    val efforts: List<String>,
-)
+    val sources: Map<String, List<String>>,
+) {
+    val efforts get() = sources.values.flatten().distinct()
+    fun availableOn(effort: String) = sources.filterValues { effort.isBlank() || effort in it }.keys
+}
+
+internal fun botModelAccounts(
+    tasks: List<JSONObject>,
+    projects: List<ProjectItem>,
+    profiles: List<ProfileItem>,
+    backups: Collection<String>,
+): List<ProfileItem> {
+    val assigned = tasks.filter { !it.botFlag("archived") && !it.isNull("project") }
+        .map { it.optString("project") }.toSet()
+    val owners = projects.filter { it.name in assigned }.mapNotNull { it.profile }.toSet()
+    return profiles.filter { !it.deleting && (it.id in owners || it.id in backups) }
+}
+
+internal fun botErrorLabel(message: String, t: I18n): String {
+    val code = message.substringBefore(':')
+    val label = serverErrorLabel(code) ?: return message
+    return "$code · " + t(label)
+}
 
 private data class BotModelCatalogState(
     val loading: Boolean = false,
@@ -464,7 +488,7 @@ fun BotChatWorkspace(
                         val jStat = job.optString("status")
                         val promptText = job.optString("message").trim()
                         val responseText = job.optString("response").trim()
-                        val errorText = job.optString("error").trim()
+                        val errorText = if (job.isNull("error")) "" else botErrorLabel(job.optString("error").trim(), t)
                         val isPending = jStat in setOf("queued", "waiting")
                         val isActiveJob = jStat == "running" || isPending
 
@@ -864,12 +888,35 @@ fun BotSettingsDialog(
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
-    var grokCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
-    var codexCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
-    var agyCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
+    val eligible = botModelAccounts(
+        initial.optJSONArray("tasks").toObjectList(), state.state.projects, state.state.profiles, accounts,
+    )
+    var grokCatalog by remember(botId, initial, eligible) { mutableStateOf(BotModelCatalogState()) }
+    var codexCatalog by remember(botId, initial, eligible) { mutableStateOf(BotModelCatalogState()) }
+    var agyCatalog by remember(botId, initial, eligible) { mutableStateOf(BotModelCatalogState()) }
+
+    val changedAccounts = accounts.toSet() != cfg.optJSONArray("accounts").toStringList().toSet()
+    fun requiresCheck(model: String, effort: String, initialModel: String, initialEffort: String) =
+        model.isNotBlank() && (changedAccounts || model != initialModel || effort != initialEffort)
+
+    val toCheck = buildList {
+        if (requiresCheck(grokModel, grokEffort, cfg.optString("grok"), cfg.optString("grokEffort"))) {
+            add(Triple(grokCatalog, grokModel, grokEffort))
+        }
+        if (requiresCheck(codexModel, codexEffort, cfg.optString("codex"), cfg.optString("codexEffort"))) {
+            add(Triple(codexCatalog, codexModel, codexEffort))
+        }
+        if (requiresCheck(agyModel, agyEffort, initialAgyModel, initialAgyEffort)) {
+            add(Triple(agyCatalog, agyModel, agyEffort))
+        }
+    }
+    val checkingSelection = toCheck.any { (catalog, _, _) -> !catalog.loaded || catalog.loading }
+    val invalidSelection = toCheck.any { (catalog, model, effort) ->
+        catalog.loaded && !catalog.loading && catalog.models.none { it.id == model && it.availableOn(effort).isNotEmpty() }
+    }
 
     fun loadProviderModels(provider: String) {
-        val matchingProfiles = state.state.profiles.filter { it.provider == provider && !it.deleting }
+        val matchingProfiles = eligible.filter { it.provider == provider }
         val setCatalog: (BotModelCatalogState) -> Unit = { next ->
             when (provider) {
                 "grok" -> grokCatalog = next
@@ -909,8 +956,8 @@ fun BotSettingsDialog(
                     val label = item.optString("label").ifBlank { id }
                     val efforts = item.optJSONArray("efforts").toStringList()
                     val prev = merged[id]
-                    val combinedEfforts = ((prev?.efforts.orEmpty()) + efforts).distinct()
-                    merged[id] = BotModelOption(id = id, label = label, efforts = combinedEfforts)
+                    val sources = prev?.sources.orEmpty() + (prof.id to efforts)
+                    merged[id] = BotModelOption(id = id, label = label, sources = sources)
                 }
             }
             val sortedIds = ModelLabelFormatter.sortModels(
@@ -929,8 +976,8 @@ fun BotSettingsDialog(
         }
     }
 
-    LaunchedEffect(tab) {
-        if (tab == "models") {
+    LaunchedEffect(tab, eligible, checkingSelection) {
+        if (tab == "models" || checkingSelection) {
             if (!grokCatalog.loaded && !grokCatalog.loading) loadProviderModels("grok")
             if (!codexCatalog.loaded && !codexCatalog.loading) loadProviderModels("codex")
             if (!agyCatalog.loaded && !agyCatalog.loading) loadProviderModels("antigravity")
@@ -1147,6 +1194,11 @@ fun BotSettingsDialog(
                                             if (provider == "grok") grokEffort = picked else if (provider == "codex") codexEffort = picked else agyEffort = picked
                                         },
                                     )
+                                    val supported = selectedItem?.availableOn(currentEffort).orEmpty()
+                                    if (supported.isNotEmpty()) {
+                                        val labels = eligible.filter { it.id in supported }.joinToString(", ") { it.label }
+                                        Text(t(2494, "accounts" to labels), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                                    }
                                     if (statusText.isNotBlank()) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1189,7 +1241,7 @@ fun BotSettingsDialog(
                                     },
                                 )
                             }
-                            Text(t(841), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
+                            Text(t(2493), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             UtaruInputField(value = weeklyMin, onValueChange = { weeklyMin = it.filter(Char::isDigit) })
                             Text(t(842), style = MaterialTheme.typography.labelSmall, color = winInk.muted)
                             UtaruInputField(value = fiveMin, onValueChange = { fiveMin = it.filter(Char::isDigit) })
@@ -1235,10 +1287,14 @@ fun BotSettingsDialog(
 
                 UtaruDivider()
                 saveError?.let { FormError(it) { saveError = null } }
+                if (checkingSelection || invalidSelection) {
+                    Text(t(if (checkingSelection) 1169 else 2497), style = MaterialTheme.typography.bodySmall,
+                        color = if (checkingSelection) winInk.muted else p.warning, modifier = Modifier.padding(horizontal = 12.dp))
+                }
                 Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     UtaruActionButton(enabled = !saving, onClick = onDismiss) { Text(t(814), style = MaterialTheme.typography.bodySmall) }
                     UtaruActionButton(
-                        enabled = !saving && name.isNotBlank(),
+                        enabled = !saving && !checkingSelection && !invalidSelection && name.isNotBlank(),
                         accent = true,
                         onClick = {
                             saving = true

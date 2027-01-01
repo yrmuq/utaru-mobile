@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -63,6 +64,8 @@ import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
 import io.github.yrmuq.utaru.mobile.data.serverErrorLabel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -73,6 +76,12 @@ import java.util.Date
 import java.util.Locale
 
 internal val grokLoginChoices = listOf("code" to "Grok", "oauth" to "Grok Build")
+
+internal fun pendingAccountLogin(status: JSONObject?): String? {
+    if (status == null || status.optString("view") != "utaru" ||
+        status.optString("stage") in setOf("complete", "cancelled", "failed", "cancelling")) return null
+    return status.optString("attempt").takeIf { !status.isNull("attempt") && it.isNotBlank() }
+}
 
 /**
  * Account sign-in flow: starts POST profiles/login with view="utaru",
@@ -93,52 +102,120 @@ fun AccountLoginDialog(
     val scope = rememberCoroutineScope()
 
     val grok = profile.provider == "grok"
-    var attempt by remember(profile.id) { mutableStateOf<String?>(null) }
-    var method by remember(profile.id) { mutableStateOf(if (profile.provider == "antigravity") "oauth" else "code") }
-    var statusObj by remember(profile.id) { mutableStateOf<JSONObject?>(null) }
-    var codeInput by remember(profile.id) { mutableStateOf("") }
+    val epoch = repo.ui.value.serverEpoch
+    var attempt by remember(profile.id, epoch) { mutableStateOf<String?>(null) }
+    var method by remember(profile.id, epoch) { mutableStateOf(if (profile.provider == "antigravity") "oauth" else "code") }
+    var statusObj by remember(profile.id, epoch) { mutableStateOf<JSONObject?>(null) }
+    var codeInput by remember(profile.id, epoch) { mutableStateOf("") }
+    var switching by remember(profile.id, epoch) { mutableStateOf(true) }
+    var dismissed by remember(profile.id, epoch) { mutableStateOf(false) }
+
+    fun fail(message: String?) {
+        statusObj = JSONObject().put("stage", "failed").put("error", message ?: t(13))
+        switching = false
+    }
+
+    fun closeAttempt() {
+        if (dismissed) return
+        dismissed = true
+        attempt?.let { repo.cancelAccountLogin(profile.id, it, epoch) }
+    }
+
+    DisposableEffect(profile.id, epoch) {
+        onDispose { closeAttempt() }
+    }
 
     fun startLogin(selectedMethod: String) {
-        method = selectedMethod
-        if (grok) {
-            attempt = null
-            statusObj = JSONObject().put("stage", "starting")
-        }
+        if (switching || dismissed || repo.ui.value.serverEpoch != epoch) return
+        switching = true
+        codeInput = ""
+        statusObj = JSONObject().put("stage", "starting")
         scope.launch {
+            var error: String? = null
+            val previous = attempt
+            if (previous != null) {
+                if (!repo.stopAccountLogin(profile.id, previous) { error = it }) {
+                    fail(error)
+                    return@launch
+                }
+                attempt = null
+            }
+            if (dismissed || repo.ui.value.serverEpoch != epoch) return@launch
+            method = selectedMethod
             val body = JSONObject().put("profile", profile.id).put("view", "utaru").put("loginMethod", selectedMethod)
-            val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/login", tok, body) }
-            val id = res?.optString("attempt")?.takeIf { it.isNotBlank() }
-            if (id != null) attempt = id
-            else if (grok) statusObj = JSONObject().put("stage", "failed")
+            // A fast dismissal can precede the server's reply with the attempt ID.
+            withContext(NonCancellable) {
+                val res = repo.runAuthed(onError = { error = it }) { b, tok -> repo.api.post(b, "profiles/login", tok, body) }
+                if (repo.ui.value.serverEpoch != epoch) return@withContext
+                val id = res?.optString("attempt")?.takeIf { it.isNotBlank() && !res.isNull("attempt") }
+                if (id == null) {
+                    // An interrupted start may already have opened a login on the server.
+                    val active = repo.accountLoginStatus(profile.id) { }
+                    val recovered = pendingAccountLogin(active)
+                    if (recovered == null) fail(error)
+                    else if (!dismissed && active != null) {
+                        method = active.optString("loginMethod", method)
+                        attempt = recovered
+                        statusObj = active
+                        switching = false
+                    }
+                } else if (dismissed) {
+                    repo.cancelAccountLogin(profile.id, id, epoch)
+                } else {
+                    attempt = id
+                    switching = false
+                }
+            }
         }
     }
 
-    LaunchedEffect(profile.id) {
-        if (!grok) startLogin(method)
+    LaunchedEffect(profile.id, epoch) {
+        var error: String? = null
+        val existing = repo.accountLoginStatus(profile.id) { error = it }
+        if (dismissed) return@LaunchedEffect
+        switching = false
+        val current = pendingAccountLogin(existing)
+        if (existing == null) fail(error)
+        else if (current != null) {
+            method = existing.optString("loginMethod", method)
+            attempt = current
+            statusObj = existing
+        } else if (!grok) startLogin(method)
     }
 
-    LaunchedEffect(profile.id, attempt) {
+    LaunchedEffect(profile.id, epoch, attempt, switching) {
         val current = attempt ?: return@LaunchedEffect
+        if (switching) return@LaunchedEffect
         var failures = 0
-        while (true) {
+        while (!dismissed) {
             delay(1500)
-            val res = repo.runAuthed { b, tok -> repo.api.get(b, "profiles/${profile.id}/login", tok) }
-            if (grok && (res == null || res.optString("attempt", current) != current)) {
-                if (res == null && ++failures < 3) continue
-                statusObj = JSONObject().put("stage", "failed")
+            var error: String? = null
+            val res = repo.accountLoginStatus(profile.id) { error = it }
+            if (attempt != current || switching || dismissed) break
+            if (res == null) {
+                if (++failures < 3) continue
+                fail(error)
                 break
             }
-            if (res != null) {
-                failures = 0
-                statusObj = res
-                val stage = res.optString("stage")
-                if (stage == "complete") {
+            if (res.optString("attempt") != current) {
+                attempt = null
+                fail(null)
+                break
+            }
+            failures = 0
+            statusObj = res
+            when (res.optString("stage")) {
+                "complete" -> {
+                    dismissed = true
                     repo.refreshState()
                     repo.refreshUsage(profile.id, force = true)
                     onComplete()
                     break
                 }
-                if (stage == "failed" || stage == "cancelled") break
+                "failed", "cancelled" -> {
+                    attempt = null
+                    break
+                }
             }
         }
     }
@@ -174,7 +251,7 @@ fun AccountLoginDialog(
     }
 
     fun dismissLogin() {
-        attempt?.let { repo.cancelAccountLogin(profile.id, it) }
+        closeAttempt()
         onDismiss()
     }
 
@@ -185,17 +262,21 @@ fun AccountLoginDialog(
         textContentColor = winInk.fg,
         title = { Text("${t(37)} · ${profile.label}", style = MaterialTheme.typography.titleSmall) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (profile.provider == "antigravity") {
                     UtaruGlidingTabDock(
                         tabs = listOf("oauth" to t(252), "code" to t(250)),
                         selected = method,
-                        onSelect = { startLogin(it) },
+                        onSelect = { if (method != it) startLogin(it) },
                     )
                 }
-                val choosing = grok && (stage.isBlank() || stage == "failed" || stage == "cancelled")
+                val retrying = stage == "failed" || stage == "cancelled"
+                val choosing = grok && !switching && (stage.isBlank() || retrying)
                 if (stageLabel.isNotBlank() && (!choosing || stage == "failed")) {
                     Text(stageLabel, style = MaterialTheme.typography.bodySmall, color = if (stage == "failed") p.error else winInk.muted)
+                }
+                if (retrying && !grok) {
+                    UtaruActionButton(enabled = !switching, onClick = { startLogin(method) }) { Text(t(2400)) }
                 }
                 if (choosing) {
                     grokLoginChoices.forEach { (key, name) ->

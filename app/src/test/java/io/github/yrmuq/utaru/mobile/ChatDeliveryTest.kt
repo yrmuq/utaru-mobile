@@ -1,5 +1,6 @@
 package io.github.yrmuq.utaru.mobile
 
+import io.github.yrmuq.utaru.mobile.ui.sideQuestionText
 import io.github.yrmuq.utaru.mobile.data.*
 import okhttp3.MediaType.Companion.toMediaType
 import okio.Buffer
@@ -12,6 +13,13 @@ import java.io.ByteArrayOutputStream
 import java.time.Instant
 
 class ChatDeliveryTest {
+    @Test fun bareSideCommandOpensAnEditorWithoutStartingAChat() {
+        assertEquals("", sideQuestionText(" /btw  "))
+        assertEquals("one\ntwo", sideQuestionText("/BTW\tone\ntwo"))
+        assertNull(sideQuestionText("/btwletters"))
+        assertNull(sideQuestionText("regular /btw message"))
+    }
+
     @Test fun ambiguousSendRetainsIdentityUntilConfirmed() {
         val attempts = PromptAttempts()
         val files = listOf(AttachmentDraft("a.txt", "text", "text/plain", "one"))

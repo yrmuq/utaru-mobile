@@ -1006,10 +1006,32 @@ class UtaruRepository(
     }
 
     // The dialog scope ends as soon as the user dismisses it.
-    fun cancelAccountLogin(profile: String, attempt: String) {
+    suspend fun accountLoginStatus(profile: String, onError: (String) -> Unit): JSONObject? =
+        runAuthed(onError) { base, token ->
+            try {
+                api.get(base, "profiles/$profile/login", token)
+            } catch (error: UtaruException) {
+                if (error.code != "UTR-078") throw error
+                JSONObject().put("stage", "cancelled")
+            }
+        }
+
+    suspend fun stopAccountLogin(profile: String, attempt: String, onError: (String) -> Unit): Boolean {
+        val body = JSONObject().put("profile", profile).put("attempt", attempt)
+        return runAuthed(onError) { base, token ->
+            try {
+                api.post(base, "profiles/login/cancel", token, body)
+                true
+            } catch (error: UtaruException) {
+                if (error.code != "UTR-078") throw error
+                true
+            }
+        } == true
+    }
+
+    fun cancelAccountLogin(profile: String, attempt: String, epoch: Long) {
         scope.launch {
-            val body = JSONObject().put("profile", profile).put("attempt", attempt)
-            runAuthed { base, token -> api.post(base, "profiles/login/cancel", token, body) }
+            if (_ui.value.serverEpoch == epoch) stopAccountLogin(profile, attempt) { }
         }
     }
 

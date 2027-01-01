@@ -2243,6 +2243,7 @@ fun SettingsVaultTab(repo: UtaruRepository) {
 
     var showHassDialog by remember { mutableStateOf(false) }
     var hassUrl by remember { mutableStateOf("") }
+    var hassEdit by remember { mutableIntStateOf(0) }
     val hass = data?.optJSONObject("hass")
     val hassConnected = hass?.optBoolean("connected") == true
 
@@ -2387,11 +2388,17 @@ fun SettingsVaultTab(repo: UtaruRepository) {
 
         if (hass != null) {
             SettingsFieldset(t(2465)) {
-                val form = rememberSettingsSubmission(repo)
-                var checked by remember(hass.optString("url")) { mutableStateOf(false) }
+                val connection = hass.optString("generation").ifBlank { hass.optString("url") }
+                var checking by remember(connection, hassEdit, hassConnected) { mutableStateOf(false) }
+                var checked by remember(connection, hassEdit, hassConnected) { mutableStateOf<Boolean?>(null) }
+                var checkError by remember(connection, hassEdit, hassConnected) { mutableStateOf<String?>(null) }
                 if (hassConnected) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        UtaruStatusDot(if (form.error == null) p.success else p.error, size = 9.dp)
+                        UtaruStatusDot(when (checked) {
+                            true -> p.success
+                            false -> p.error
+                            null -> winInk.muted
+                        }, size = 9.dp)
                         Text(hass.optString("url"), color = winInk.fg, style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         UtaruIconBtn(onClick = { hassUrl = hass.optString("url"); showHassDialog = true }, size = 48.dp) {
@@ -2401,12 +2408,21 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                             Icon(Icons.Rounded.Delete, t(223), modifier = Modifier.size(20.dp))
                         }
                     }
-                    UtaruActionButton(enabled = !form.busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                        checked = false
-                        form.submit("integrations/hass/test", JSONObject()) { checked = true }
-                    }) { Text(t(if (form.busy) 1007 else 612), style = MaterialTheme.typography.labelLarge) }
-                    form.Error()
-                    if (checked) Text(t(353), color = p.success, style = MaterialTheme.typography.bodySmall)
+                    UtaruActionButton(enabled = !checking, modifier = Modifier.fillMaxWidth(), onClick = {
+                        checking = true
+                        checkError = null
+                        scope.launch {
+                            var problem: String? = null
+                            val result = repo.runAuthed(onError = { problem = it }) { b, tok ->
+                                repo.api.post(b, "integrations/hass/test", tok)
+                            }
+                            checked = result?.optBoolean("ok") == true
+                            if (checked != true) checkError = problem ?: t(354)
+                            checking = false
+                        }
+                    }) { Text(t(if (checking) 2499 else 612), style = MaterialTheme.typography.labelLarge) }
+                    checkError?.let { FormError(it) { checkError = null } }
+                    if (!checking && checked == true) Text(t(353), color = p.success, style = MaterialTheme.typography.bodySmall)
                 } else {
                     UtaruActionButton(onClick = { hassUrl = ""; showHassDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(t(2468), style = MaterialTheme.typography.labelLarge)
@@ -2829,6 +2845,7 @@ fun SettingsVaultTab(repo: UtaruRepository) {
                     onClick = {
                         form.submit("integrations/hass/connect", JSONObject().put("url", hassUrl.trim()).put("token", token.trim())) {
                             token = ""
+                            hassEdit++
                             showHassDialog = false
                             reload()
                         }

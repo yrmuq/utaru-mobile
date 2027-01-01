@@ -193,6 +193,8 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import coil3.compose.AsyncImage
+import io.github.yrmuq.utaru.mobile.data.ActiveChatScope
+import io.github.yrmuq.utaru.mobile.data.matches
 import io.github.yrmuq.utaru.mobile.data.AppUiState
 import io.github.yrmuq.utaru.mobile.data.ApprovalItem
 import io.github.yrmuq.utaru.mobile.data.AttachmentDraft
@@ -774,7 +776,7 @@ fun ChatScreen(
     val selectedSkills = remember(chatScopeKey) { mutableStateListOf<String>().apply { addAll(initialCachedSkills.orEmpty()) } }
     val expandedGroups = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
     val expandedItems = remember(chatScopeKey) { mutableStateMapOf<String, Boolean>() }
-    var btwCard by remember(chatScopeKey) { mutableStateOf<Triple<String, String?, Boolean>?>(null) } // (question, answerOrError, loading)
+    var btwCard by remember(chatScopeKey, active?.sessionId) { mutableStateOf<SideQuestion?>(null) }
     var stepsExpanded by remember(chatScopeKey) { mutableStateOf(false) }
     var initialScrolled by remember(chatScopeKey) { mutableStateOf(false) }
     var followBottom by remember(chatScopeKey) { mutableStateOf(true) }
@@ -984,7 +986,7 @@ fun ChatScreen(
         state.chatPhase?.title,
         state.chatSteps.size,
         state.chatApprovals.size,
-        btwCard?.second?.length,
+        btwCard?.answer,
     ) {
         if (initialScrolled && followBottom && timeline.isNotEmpty()) {
             listState.scrollToItem(bottomSentinelIndex)
@@ -1386,25 +1388,21 @@ fun ChatScreen(
         if (active == null || sending || loadingAttachments || !draftLoaded) return
         if (!active.isDemo && active.sessionId == null) return
         val raw = draft.text.trim()
+        sideQuestionText(raw)?.let { question ->
+            draft = TextFieldValue("")
+            editRevision++
+            savedCursorSelection = null
+            pendingCursorRestore = false
+            if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.draftChatId, "", selectedSkills.toList())
+            btwCard = SideQuestion(question)
+            return
+        }
         // Intercept slash commands in composer
         if (!queue && attachments.isEmpty() && selectedSkills.isEmpty() && raw.startsWith("/")) {
             val parts = raw.substring(1).split(Regex("\\s+"), limit = 2)
             val cmdName = parts[0].lowercase()
             val cmdArg = parts.getOrNull(1).orEmpty().trim()
             when {
-                cmdName == "btw" && cmdArg.isNotBlank() -> {
-                    draft = TextFieldValue("")
-                    savedCursorSelection = null
-                    pendingCursorRestore = false
-                    if (!active.isDemo) repo.saveDraft(active.profileId, active.projectName, active.draftChatId, "")
-                    btwCard = Triple(cmdArg, null, true)
-                    scope.launch {
-                        val res = repo.chatCommand("btw", JSONObject().put("question", cmdArg))
-                        val ans = res?.optString("answer")?.ifBlank { res.optString("text") }
-                        btwCard = Triple(cmdArg, ans ?: repo.ui.value.error ?: t(1324), false)
-                    }
-                    return
-                }
                 cmdName == "diff" -> {
                     draft = TextFieldValue("")
                     savedCursorSelection = null
@@ -1823,43 +1821,12 @@ fun ChatScreen(
                     }
                 }
 
-                // #web-chat-btw card (Markdown rendered)
-                btwCard?.let { (q, ans, loadingBtw) ->
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = 830.dp)
-                            .fillMaxWidth(chatWidthFraction)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.windows)
-                            .border(1.dp, p.link.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(t(1254), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = p.windowInk.fg)
-                            UtaruIconBtn(onClick = { btwCard = null }, size = 22.dp) {
-                                Icon(Icons.Rounded.Close, t(27), tint = p.windowInk.muted, modifier = Modifier.size(14.dp))
-                            }
-                        }
-                        Text(q, style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
-                        if (loadingBtw) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = p.link)
-                        } else if (!ans.isNullOrBlank()) {
-                            Box(modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-                                SelectionContainer {
-                                    MarkdownContent(
-                                        markdown = ans,
-                                        textColor = p.windowInk.fg,
-                                        baseStyle = chatTypo.workCode,
-                                        baseUrl = baseUrl,
-                                        projectName = active.projectName,
-                                        onLinkClick = { d, l -> openChatLink(d, l, false) },
-                                        copiedLabel = t(43),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                btwCard?.let { card ->
+                    SideQuestionCard(
+                        card, active, repo, onDismiss = { btwCard = null },
+                        modifier = Modifier.widthIn(max = 830.dp).fillMaxWidth(chatWidthFraction),
+                        onLink = { d, l -> openChatLink(d, l, false) },
+                    )
                 }
 
                 // #web-chat-queue
@@ -2446,6 +2413,107 @@ fun ChatScreen(
     }
 }
 
+internal fun sideQuestionText(raw: String): String? {
+    val text = raw.trim()
+    if (!text.startsWith("/btw", ignoreCase = true) || (text.length > 4 && !text[4].isWhitespace())) return null
+    return text.drop(4).trim()
+}
+
+private class SideQuestion(initial: String) {
+    var question by mutableStateOf(initial)
+    var pending by mutableStateOf(initial.isNotBlank() && initial.length <= 8000)
+    var answer by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+}
+
+@Composable
+private fun SideQuestionCard(
+    card: SideQuestion,
+    active: ActiveChatScope,
+    repo: UtaruRepository,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    split: Boolean = false,
+    onLink: (String, String) -> Unit = { _, _ -> },
+) {
+    val t = repo.i18n
+    val p = LocalUtaruColors.current
+    val focus = remember(card) { FocusRequester() }
+    val editing = !card.pending && card.answer == null
+    LaunchedEffect(card, card.pending) {
+        if (!card.pending) {
+            if (editing) focus.requestFocus()
+            return@LaunchedEffect
+        }
+        val session = active.sessionId
+        if (session == null || active.isDemo) {
+            card.error = t(1324)
+            card.pending = false
+            return@LaunchedEffect
+        }
+        fun current() = active.matches(if (split) repo.ui.value.split.scope else repo.ui.value.activeChat)
+        if (!current()) return@LaunchedEffect
+        val payload = JSONObject().put("id", session).put("question", card.question.trim())
+        var failure: String? = null
+        val res = repo.runAuthed(onError = { failure = it }) { base, token ->
+            repo.api.chatAction(base, token, "btw", payload)
+        }
+        if (!current()) return@LaunchedEffect
+        card.answer = res?.optString("answer")?.takeIf { it.isNotBlank() && !res.isNull("answer") }
+        if (card.answer == null) card.error = failure ?: t(1324)
+        card.pending = false
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.windows)
+            .border(1.dp, p.link.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(t(1254), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = p.windowInk.fg)
+            UtaruIconBtn(onClick = onDismiss, size = 44.dp) {
+                Icon(Icons.Rounded.Close, t(27), tint = p.windowInk.muted, modifier = Modifier.size(18.dp))
+            }
+        }
+        if (editing) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                UtaruInputField(
+                    value = card.question,
+                    onValueChange = { card.question = it; card.error = null },
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    placeholder = t(2495), singleLine = false, maxLines = 4,
+                )
+                UtaruActionButton(
+                    enabled = card.question.isNotBlank() && card.question.trim().length <= 8000 && active.sessionId != null,
+                    onClick = { card.pending = true; card.error = null },
+                ) { Icon(Icons.Rounded.ArrowUpward, t(312)) }
+            }
+            val problem = if (card.question.trim().length > 8000) t(2498) else card.error
+            if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall, color = p.error)
+        } else {
+            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                Text(card.question, style = MaterialTheme.typography.bodySmall, color = p.windowInk.muted)
+                if (card.pending) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = p.link)
+                card.answer?.let { answer ->
+                    SelectionContainer {
+                        MarkdownContent(
+                            markdown = answer,
+                            textColor = p.windowInk.fg,
+                            baseStyle = LocalUtaruChatTypography.current.workCode,
+                            baseUrl = repo.currentBaseUrl(),
+                            projectName = active.projectName,
+                            onLinkClick = onLink,
+                            copiedLabel = t(43),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SplitChatPane(
     split: SplitChatState,
@@ -2459,6 +2527,7 @@ fun SplitChatPane(
     val scope = rememberCoroutineScope()
     var draft by remember(split.scope?.editorKey) { mutableStateOf("") }
     var sending by remember(split.scope?.editorKey) { mutableStateOf(false) }
+    var btwCard by remember(split.scope?.editorKey, split.scope?.sessionId) { mutableStateOf<SideQuestion?>(null) }
     val listState = rememberLazyListState()
 
     Column(modifier = modifier.fillMaxSize().background(p.background)) {
@@ -2512,6 +2581,9 @@ fun SplitChatPane(
                 )
             }
         }
+        btwCard?.let { card ->
+            split.scope?.let { SideQuestionCard(card, it, repo, onDismiss = { btwCard = null }, split = true) }
+        }
         if (split.approvals.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 split.approvals.forEach { ap ->
@@ -2535,6 +2607,11 @@ fun SplitChatPane(
                     .background(p.accent)
                     .clickable(enabled = !sending && draft.isNotBlank() && split.scope?.sessionId != null) {
                         val txt = draft
+                        sideQuestionText(txt)?.let { question ->
+                            draft = ""
+                            btwCard = SideQuestion(question)
+                            return@clickable
+                        }
                         sending = true
                         scope.launch {
                             try {

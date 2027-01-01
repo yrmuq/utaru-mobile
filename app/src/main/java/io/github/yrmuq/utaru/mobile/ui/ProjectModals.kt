@@ -537,6 +537,11 @@ fun ExactNameDeleteDialog(
     )
 }
 
+internal fun projectPolicyBody(project: String, policy: JSONObject, revision: String?): JSONObject =
+    JSONObject().put("project", project).put("policy", policy).apply {
+        if (revision != null) put("revision", revision)
+    }
+
 /**
  * Unified 4-tab Project Settings dialog matching web: General | Tools | Skills | Plugins.
  */
@@ -553,6 +558,9 @@ fun ProjectSettingsDialog(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    var saved by remember { mutableStateOf(project) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var revision by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("general") }
     var renameText by remember { mutableStateOf(project.name) }
     var noteText by remember { mutableStateOf(project.note) }
@@ -571,19 +579,25 @@ fun ProjectSettingsDialog(
     var initialSkillsWrite by remember { mutableStateOf(false) }
     var initialPluginsWrite by remember { mutableStateOf(false) }
     var policyLoaded by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var loadAttempt by remember { mutableStateOf(0) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var previewPlugin by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var saving by remember { mutableStateOf(false) }
     val isRu = t.code == "ru"
 
-    val remote = state.state.remotes[project.name]
+    val remote = state.state.remotes[saved.name]
     var remoteBusy by remember(project.name) { mutableStateOf(false) }
     var remoteError by remember(project.name) { mutableStateOf<String?>(null) }
     var remoteUnknown by remember(project.name) { mutableStateOf(false) }
 
-    LaunchedEffect(project.name) {
-        val res = repo.runAuthed { b, tok -> repo.api.get(b, "policy?project=${UtaruUrls.encodeSegment(project.name)}", tok) }
-        if (res != null) {
+    LaunchedEffect(project.name, loadAttempt, saving) {
+        if (saving || policyLoaded) return@LaunchedEffect
+        loadError = null
+        var problem: String? = null
+        val res = repo.runAuthed(onError = { problem = it }) { b, tok -> repo.api.get(b, "policy?project=${UtaruUrls.encodeSegment(saved.name)}", tok) }
+        if (res != null && res.optJSONObject("policy") != null && res.optJSONObject("catalog") != null) {
+            revision = res.optString("revision").takeIf { !res.isNull("revision") && it.isNotBlank() }
             catalog = res.optJSONObject("catalog")
             val pol = res.optJSONObject("policy")
             val loadedTools = pol?.optJSONArray("tools").toStringList()
@@ -602,22 +616,18 @@ fun ProjectSettingsDialog(
             initialSkillsWrite = loadedSkillsWrite
             initialPluginsWrite = loadedPluginsWrite
             policyLoaded = true
-        }
+        } else loadError = problem ?: t(13)
     }
 
-    val hasChanges = renameText.trim() != project.name ||
-        noteText.trim() != project.note ||
-        bindProfile != project.profile ||
-        bindList != project.list ||
-        (
-            policyLoaded && (
-                selectedTools.toSet() != initialTools ||
-                    selectedSkills.toSet() != initialSkills ||
-                    selectedPlugins.toSet() != initialPlugins ||
-                    skillsWrite != initialSkillsWrite ||
-                    pluginsWrite != initialPluginsWrite
-                )
-            )
+    val policyChanged = policyLoaded && (
+        selectedTools.toSet() != initialTools ||
+            selectedSkills.toSet() != initialSkills ||
+            selectedPlugins.toSet() != initialPlugins ||
+            skillsWrite != initialSkillsWrite ||
+            pluginsWrite != initialPluginsWrite
+        )
+    val hasChanges = renameText.trim() != saved.name || noteText.trim() != saved.note ||
+        bindProfile != saved.profile || bindList != saved.list || policyChanged
 
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -637,14 +647,14 @@ fun ProjectSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        t(20, "name" to project.name),
+                        t(20, "name" to saved.name),
                         style = MaterialTheme.typography.titleSmall,
                         color = winInk.fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    UtaruIconBtn(onClick = onDismiss, size = 26.dp) {
+                    UtaruIconBtn(onClick = { if (!saving) onDismiss() }, size = 26.dp) {
                         Icon(Icons.Rounded.Close, t(741), tint = winInk.fg, modifier = Modifier.size(16.dp))
                     }
                 }
@@ -675,7 +685,12 @@ fun ProjectSettingsDialog(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    when (tab) {
+                    if (saving || (tab != "general" && !policyLoaded && loadError == null)) {
+                        androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = p.link)
+                    } else if (tab != "general" && !policyLoaded) {
+                        Text(loadError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = p.error)
+                        UtaruActionButton(onClick = { loadAttempt++ }) { Text(t(2400)) }
+                    } else when (tab) {
                         "general" -> {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(t(1168), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
@@ -729,11 +744,11 @@ fun ProjectSettingsDialog(
                             UtaruDivider()
 
                             // Grok Build does not provide the remote control service used by this dialog.
-                            if (state.state.profiles.none { it.id == project.profile && it.provider == "grok" }) Row(
+                            if (state.state.profiles.none { it.id == saved.profile && it.provider == "grok" }) Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                val remStatus = if (remoteUnknown) "unknown" else state.state.remoteStatusFor(project.name)
+                                val remStatus = if (remoteUnknown) "unknown" else state.state.remoteStatusFor(saved.name)
                                 val remEnabled = remStatus == "enabled" || remStatus == "starting"
                                 val remLabel = when (remStatus) {
                                     "enabled" -> t(62)
@@ -751,9 +766,9 @@ fun ProjectSettingsDialog(
                                         scope.launch {
                                             val toggling = remStatus != "unknown"
                                             val result = if (!toggling) null else repo.runAuthed(onError = { remoteError = it }) { b, tok ->
-                                                repo.api.post(b, "projects/remote", tok, JSONObject().put("project", project.name).put("enabled", !remEnabled))
+                                                repo.api.post(b, "projects/remote", tok, JSONObject().put("project", saved.name).put("enabled", !remEnabled))
                                             }
-                                            val refreshed = repo.refreshState()?.remoteStatusFor(project.name)
+                                            val refreshed = repo.refreshState()?.remoteStatusFor(saved.name)
                                             remoteUnknown = refreshed == null || refreshed == "unknown"
                                             if (toggling && remoteError == null) {
                                                 val expected = if (remEnabled) setOf("disabled", "stopping") else setOf("enabled", "starting")
@@ -777,7 +792,7 @@ fun ProjectSettingsDialog(
                                     Text(t(294), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
-                            if (remoteUnknown || state.state.remoteStatusFor(project.name) == "unknown") {
+                            if (remoteUnknown || state.state.remoteStatusFor(saved.name) == "unknown") {
                                 Text(t(2416), color = p.warningText, style = MaterialTheme.typography.bodySmall)
                             } else if (remote?.status == "failed") {
                                 Text(remote.error.ifBlank { t(2415) }, color = p.error, style = MaterialTheme.typography.bodySmall)
@@ -904,6 +919,7 @@ fun ProjectSettingsDialog(
                     }
                 }
 
+                saveError?.let { FormError(it) { saveError = null } }
                 if (hasChanges) {
                     UtaruDivider()
                     Row(
@@ -916,47 +932,55 @@ fun ProjectSettingsDialog(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 saving = true
+                                saveError = null
+                                val target = saved.copy(
+                                    name = renameText.trim(),
+                                    note = noteText.trim(),
+                                    profile = bindProfile,
+                                    list = bindList.takeIf { bindProfile == null },
+                                )
+                                val policy = if (policyChanged) JSONObject()
+                                    .put("tools", JSONArray(selectedTools))
+                                    .put("skills", JSONArray(selectedSkills))
+                                    .put("plugins", JSONArray(selectedPlugins))
+                                    .put("skillsWrite", skillsWrite)
+                                    .put("pluginsWrite", pluginsWrite) else null
+
                                 scope.launch {
-                                    var targetName = project.name
-                                    val trimmedRename = renameText.trim()
-                                    if (trimmedRename != project.name) {
-                                        val renamed = repo.runAuthed { b, tok ->
-                                            repo.api.post(b, "projects/rename", tok, JSONObject().put("name", project.name).put("newName", trimmedRename))
+                                    suspend fun submit(path: String, body: JSONObject): Boolean {
+                                        var error: String? = null
+                                        val res = repo.runAuthed(onError = { error = it }) { b, tok ->
+                                            repo.api.post(b, path, tok, body)
                                         }
-                                        if (renamed != null) targetName = trimmedRename
+                                        if (res != null && res.optBoolean("ok", true)) return true
+                                        val detail = error ?: t(13)
+                                        saveError = if (path == "policy") t(2496) + " " + detail else detail
+                                        return false
                                     }
-                                    if (noteText.trim() != project.note) {
-                                        repo.runAuthed { b, tok ->
-                                            repo.api.post(b, "projects/note", tok, JSONObject().put("name", targetName).put("note", noteText.trim()))
+                                    try {
+                                        if (target.name != saved.name) {
+                                            val rename = JSONObject().put("name", saved.name).put("newName", target.name)
+                                            if (!submit("projects/rename", rename)) return@launch
+                                            saved = saved.copy(name = target.name)
                                         }
-                                    }
-                                    if (bindProfile != project.profile || bindList != project.list) {
-                                        val effectiveList = if (bindProfile == null) bindList else null
-                                        repo.runAuthed { b, tok ->
-                                            repo.api.post(
-                                                b,
-                                                "projects/bind",
-                                                tok,
-                                                JSONObject()
-                                                    .put("name", targetName)
-                                                    .put("profile", bindProfile ?: JSONObject.NULL)
-                                                    .put("list", effectiveList ?: JSONObject.NULL),
-                                            )
+                                        if (target.note != saved.note) {
+                                            val note = JSONObject().put("name", target.name).put("note", target.note)
+                                            if (!submit("projects/note", note)) return@launch
+                                            saved = saved.copy(note = target.note)
                                         }
-                                    }
-                                    if (policyLoaded) {
-                                        val polBody = JSONObject()
-                                            .put("tools", JSONArray(selectedTools))
-                                            .put("skills", JSONArray(selectedSkills))
-                                            .put("plugins", JSONArray(selectedPlugins))
-                                            .put("skillsWrite", skillsWrite)
-                                            .put("pluginsWrite", pluginsWrite)
-                                        repo.runAuthed { b, tok ->
-                                            repo.api.post(b, "policy", tok, JSONObject().put("project", targetName).put("policy", polBody))
+                                        if (target.profile != saved.profile || target.list != saved.list) {
+                                            val binding = JSONObject().put("name", target.name)
+                                                .put("profile", target.profile ?: JSONObject.NULL)
+                                                .put("list", target.list ?: JSONObject.NULL)
+                                            if (!submit("projects/bind", binding)) return@launch
+                                            saved = saved.copy(profile = target.profile, list = target.list)
                                         }
+                                        if (policy != null && !submit("policy", projectPolicyBody(target.name, policy, revision))) {
+                                            return@launch
+                                        }
+                                    } finally {
+                                        try { repo.refreshState() } finally { saving = false }
                                     }
-                                    repo.refreshState()
-                                    saving = false
                                     onDismiss()
                                 }
                             },
@@ -988,15 +1012,15 @@ fun ProjectSettingsDialog(
 
     if (showDeleteConfirm) {
         ExactNameDeleteDialog(
-            title = t(21, "name" to project.name),
+            title = t(21, "name" to saved.name),
             warning = t(22, "count" to project.chats.size),
-            expectedName = project.name,
+            expectedName = saved.name,
             t = t,
             onConfirm = { exact ->
                 showDeleteConfirm = false
                 scope.launch {
                     val res = repo.runAuthed { b, tok ->
-                        repo.api.post(b, "projects/delete", tok, JSONObject().put("name", project.name).put("confirm", exact))
+                        repo.api.post(b, "projects/delete", tok, JSONObject().put("name", saved.name).put("confirm", exact))
                     }
                     if (res != null) {
                         repo.refreshState()
