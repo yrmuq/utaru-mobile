@@ -88,9 +88,15 @@ class UtaruApi(
 
     // The proxy service allows up to 140 seconds to finish an install or connection check.
     private val proxyClient by lazy { client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
+    // Leave time for the server to return the result of its one-minute side question.
+    private val sideQuestionClient by lazy { client.newBuilder().readTimeout(75, TimeUnit.SECONDS).build() }
 
     private fun executeRaw(request: Request, retryReads: Boolean): Pair<String, String?> {
-        val transport = if (request.url.encodedPath == "/api/v1/proxy") proxyClient else client
+        val transport = when (request.url.encodedPath) {
+            "/api/v1/proxy" -> proxyClient
+            "/api/v1/chat/btw" -> sideQuestionClient
+            else -> client
+        }
         var attempt = 0
         while (true) {
             val response = try {

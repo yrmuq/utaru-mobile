@@ -480,7 +480,7 @@ fun SidebarContent(
                                                 color = sbInk.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             )
                                             if (state.showAccountProvider) {
-                                                Text(if (profile.provider == "antigravity") "Antigravity" else "Codex",
+                                                Text(providerName(profile.provider),
                                                     fontSize = 11.sp, color = sbInk.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }

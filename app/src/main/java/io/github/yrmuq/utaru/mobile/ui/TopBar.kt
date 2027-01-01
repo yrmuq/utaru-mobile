@@ -87,6 +87,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
+import java.util.Locale
+import org.json.JSONObject
 import java.util.Date
 import java.util.UUID
 
@@ -546,6 +548,8 @@ fun UsageQuotaWidget(
     val epoch = repo.ui.value.serverEpoch
     val slot = usageResetSlot(server.id, profile.id)
     var issueDialog by remember(slot, usage?.issue) { mutableStateOf(false) }
+    var spendDialog by remember(slot) { mutableStateOf(false) }
+    val spend = accountSpend(usage?.spend, t.code)
     var resetDialog by remember(slot) { mutableStateOf(false) }
     var refreshing by remember(slot) { mutableStateOf(false) }
 
@@ -567,7 +571,7 @@ fun UsageQuotaWidget(
         }
     }
 
-    if (usage == null || (sortedWindows.isEmpty() && !usage.unavailable && usage.issue.isNullOrBlank())) {
+    if (usage == null || (sortedWindows.isEmpty() && !usage.unavailable && usage.issue.isNullOrBlank() && spend == null)) {
         return
     }
 
@@ -614,6 +618,7 @@ fun UsageQuotaWidget(
                 onLongClick = {
                     if (hasIssue) issueDialog = true
                     else if (profile.provider == "codex" && !refreshing) resetDialog = true
+                    else if (spend != null) spendDialog = true
                 },
             )
             .heightIn(min = 44.dp)
@@ -629,6 +634,7 @@ fun UsageQuotaWidget(
                 val label = w.label.trim().lowercase()
                 val period = when (label) {
                     "weekly", "1w", "7d" -> t(2459)
+                    "monthly" -> t(2464)
                     "5h" -> t(2458)
                     else -> w.label
                 }
@@ -655,6 +661,7 @@ fun UsageQuotaWidget(
             usage.unavailable -> {
                 Text(t(52), fontSize = m.topBarQuotaText.sp, color = ink.muted)
             }
+            spend != null -> Text(t(1299), fontSize = unit.sp, color = ink.fg)
         }
 
         if (hasIssue) {
@@ -670,6 +677,18 @@ fun UsageQuotaWidget(
                 Text("!", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sevColor)
             }
         }
+    }
+
+    if (spendDialog && spend != null && !hasIssue) {
+        AlertDialog(
+            onDismissRequest = { spendDialog = false },
+            containerColor = p.windows,
+            titleContentColor = p.windowInk.fg,
+            textContentColor = p.windowInk.fg,
+            title = { Text(profile.label + " · " + t(1299), style = MaterialTheme.typography.titleSmall) },
+            text = { Text(spend, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = { UtaruActionButton(onClick = { spendDialog = false }) { Text(t(27)) } },
+        )
     }
 
     // #usage-issue-popover dialog
@@ -692,6 +711,7 @@ fun UsageQuotaWidget(
             },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (spend != null) Text(t(1299) + " · " + spend, style = MaterialTheme.typography.bodySmall, color = winInk.fg)
                     if (isStale) {
                         val last = usage.lastSuccessAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
                         Text(if (last == null) t(2428) else t(2429, "time" to last), style = MaterialTheme.typography.bodySmall, color = p.warningText)
@@ -769,6 +789,7 @@ fun UsageQuotaWidget(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (spend != null) Text(t(1299) + " · " + spend, style = MaterialTheme.typography.bodySmall, color = p.windowInk.fg)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -875,6 +896,22 @@ fun UsageQuotaWidget(
             }
         }
     }
+}
+
+internal fun accountSpend(spend: JSONObject?, language: String): String? {
+    if (spend == null) return null
+    val locale = Locale.forLanguageTag(language)
+    fun money(key: String) = spend.optDouble(key, Double.NaN).takeIf { it.isFinite() }
+        ?.let { String.format(locale, "%.2f", it) }
+    val used = money("used")
+    val limit = money("limit")
+    val currency = spend.optString("currency").takeIf { !spend.isNull("currency") && it.isNotBlank() } ?: "USD"
+    val percent = spend.optInt("percent", -1).takeIf { it in 0..100 }
+    return buildList {
+        if (limit != null) add((used ?: "—") + " / " + limit + " " + currency)
+        else if (used != null) add("$used $currency")
+        if (percent != null) add("$percent%")
+    }.joinToString(" · ").ifBlank { null }
 }
 
 internal fun UsageSnapshot.canRefreshAt(now: Long) =

@@ -1005,6 +1005,36 @@ class UtaruRepository(
         }
     }
 
+    // The dialog scope ends as soon as the user dismisses it.
+    suspend fun accountLoginStatus(profile: String, onError: (String) -> Unit): JSONObject? =
+        runAuthed(onError) { base, token ->
+            try {
+                api.get(base, "profiles/$profile/login", token)
+            } catch (error: UtaruException) {
+                if (error.code != "UTR-078") throw error
+                JSONObject().put("stage", "cancelled")
+            }
+        }
+
+    suspend fun stopAccountLogin(profile: String, attempt: String, onError: (String) -> Unit): Boolean {
+        val body = JSONObject().put("profile", profile).put("attempt", attempt)
+        return runAuthed(onError) { base, token ->
+            try {
+                api.post(base, "profiles/login/cancel", token, body)
+                true
+            } catch (error: UtaruException) {
+                if (error.code != "UTR-078") throw error
+                true
+            }
+        } == true
+    }
+
+    fun cancelAccountLogin(profile: String, attempt: String, epoch: Long) {
+        scope.launch {
+            if (_ui.value.serverEpoch == epoch) stopAccountLogin(profile, attempt) { }
+        }
+    }
+
     suspend fun refreshAll() = withContext(Dispatchers.IO) {
         val epoch = _ui.value.serverEpoch
         val info = runAuthed { base, tok -> api.info(base, tok) }
@@ -1156,7 +1186,7 @@ class UtaruRepository(
     suspend fun refreshUsage(profileId: String, force: Boolean = true): UsageSnapshot? = withContext(Dispatchers.IO) {
         val state = _ui.value
         val profile = state.state.profiles.find { it.id == profileId } ?: return@withContext null
-        if (!force && profile.provider == "codex" && !profile.signedIn) return@withContext null
+        if (!force && profile.provider != "antigravity" && !profile.signedIn) return@withContext null
         val u = runAuthed { base, tok -> api.usage(base, tok, profileId, force) } ?: return@withContext null
         _ui.update {
             if (it.serverEpoch != state.serverEpoch || (!force && it.usages[profileId] !== state.usages[profileId])) it
@@ -2022,7 +2052,7 @@ class UtaruRepository(
         if (set.any { it in stateDomains } && refreshState() == null) ok = false
         if ("usage" in set) {
             for (profile in _ui.value.state.profiles) {
-                if (profile.provider == "codex" && !profile.signedIn) continue
+                if (profile.provider != "antigravity" && !profile.signedIn) continue
                 if (refreshUsage(profile.id, false) == null) ok = false
             }
         }
