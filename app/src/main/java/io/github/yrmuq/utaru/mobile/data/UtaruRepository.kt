@@ -1156,7 +1156,7 @@ class UtaruRepository(
     suspend fun refreshUsage(profileId: String, force: Boolean = true): UsageSnapshot? = withContext(Dispatchers.IO) {
         val state = _ui.value
         val profile = state.state.profiles.find { it.id == profileId } ?: return@withContext null
-        if (!force && profile.provider == "codex" && !profile.signedIn) return@withContext null
+        if (!force && profile.provider != "antigravity" && !profile.signedIn) return@withContext null
         val u = runAuthed { base, tok -> api.usage(base, tok, profileId, force) } ?: return@withContext null
         _ui.update {
             if (it.serverEpoch != state.serverEpoch || (!force && it.usages[profileId] !== state.usages[profileId])) it
@@ -2022,7 +2022,7 @@ class UtaruRepository(
         if (set.any { it in stateDomains } && refreshState() == null) ok = false
         if ("usage" in set) {
             for (profile in _ui.value.state.profiles) {
-                if (profile.provider == "codex" && !profile.signedIn) continue
+                if (profile.provider != "antigravity" && !profile.signedIn) continue
                 if (refreshUsage(profile.id, false) == null) ok = false
             }
         }

@@ -925,7 +925,7 @@ private fun SettingsDataTab(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (projProfile != null) {
-                        val provTitle = if (projProfile.provider == "codex") "Codex" else "Antigravity"
+                        val provTitle = providerName(projProfile.provider)
                         Text(
                             text = "${projProfile.label} ($provTitle)",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -1428,7 +1428,7 @@ private fun SettingsUpdatesTab(state: AppUiState, repo: UtaruRepository) {
             state.state.releases.forEachIndexed { idx, rel ->
                 if (idx > 0) UtaruDivider(alpha = 0.5f)
                 val provColor = providerDefaultAccent(rel.provider)
-                val provName = if (rel.provider == "codex") "Codex" else "Antigravity"
+                val provName = providerName(rel.provider)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

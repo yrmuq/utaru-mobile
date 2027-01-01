@@ -90,7 +90,7 @@ fun AccountLoginDialog(
     val scope = rememberCoroutineScope()
 
     var attempt by remember(profile.id) { mutableStateOf<String?>(null) }
-    var method by remember(profile.id) { mutableStateOf(if (profile.provider == "codex") "code" else "oauth") }
+    var method by remember(profile.id) { mutableStateOf(if (profile.provider == "antigravity") "oauth" else "code") }
     var statusObj by remember(profile.id) { mutableStateOf<JSONObject?>(null) }
     var codeInput by remember(profile.id) { mutableStateOf("") }
 

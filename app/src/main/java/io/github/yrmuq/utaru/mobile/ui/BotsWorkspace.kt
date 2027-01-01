@@ -288,7 +288,7 @@ fun BotChatWorkspace(
                     item {
                         val providers = botObj?.optJSONArray("accounts").toStringList().mapNotNull { account ->
                             state.state.profiles.firstOrNull { it.id == account }?.provider
-                        }.distinct().joinToString(" · ") { if (it == "antigravity") "Antigravity" else "Codex" }
+                        }.distinct().joinToString(" · ") { providerName(it) }
                         UtaruPanelCard(backgroundColor = p.sidebar) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -822,6 +822,8 @@ fun BotSettingsDialog(
     var policy by remember(botId, initial) {
         mutableStateOf(cfg.optString("policy", "wait").takeIf { it in listOf("wait", "parallel", "worktree") } ?: "wait")
     }
+    var grokModel by remember(botId, initial) { mutableStateOf(cfg.optString("grok")) }
+    var grokEffort by remember(botId, initial) { mutableStateOf(cfg.optString("grokEffort")) }
     var codexModel by remember(botId, initial) { mutableStateOf(cfg.optString("codex")) }
     var codexEffort by remember(botId, initial) { mutableStateOf(cfg.optString("codexEffort")) }
     val (initialAgyModel, initialAgyEffort) = remember(botId, initial) {
@@ -854,16 +856,21 @@ fun BotSettingsDialog(
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
+    var grokCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
     var codexCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
     var agyCatalog by remember(botId, initial) { mutableStateOf(BotModelCatalogState()) }
 
     fun loadProviderModels(provider: String) {
         val matchingProfiles = state.state.profiles.filter { it.provider == provider && !it.deleting }
         val setCatalog: (BotModelCatalogState) -> Unit = { next ->
-            if (provider == "codex") codexCatalog = next else agyCatalog = next
+            when (provider) {
+                "grok" -> grokCatalog = next
+                "codex" -> codexCatalog = next
+                else -> agyCatalog = next
+            }
         }
         setCatalog(
-            (if (provider == "codex") codexCatalog else agyCatalog).copy(
+            (if (provider == "grok") grokCatalog else if (provider == "codex") codexCatalog else agyCatalog).copy(
                 loading = true,
                 hasAccounts = matchingProfiles.isNotEmpty(),
             ),
@@ -916,6 +923,7 @@ fun BotSettingsDialog(
 
     LaunchedEffect(tab) {
         if (tab == "models") {
+            if (!grokCatalog.loaded && !grokCatalog.loading) loadProviderModels("grok")
             if (!codexCatalog.loaded && !codexCatalog.loading) loadProviderModels("codex")
             if (!agyCatalog.loaded && !agyCatalog.loading) loadProviderModels("antigravity")
         }
@@ -1050,9 +1058,10 @@ fun BotSettingsDialog(
                             listOf(
                                 Triple("codex", "Codex", codexCatalog),
                                 Triple("antigravity", "Antigravity", agyCatalog),
+                                Triple("grok", "Grok", grokCatalog),
                             ).forEach { (provider, title, catalog) ->
-                                val currentModel = if (provider == "codex") codexModel else agyModel
-                                val currentEffort = if (provider == "codex") codexEffort else agyEffort
+                                val currentModel = if (provider == "grok") grokModel else if (provider == "codex") codexModel else agyModel
+                                val currentEffort = if (provider == "grok") grokEffort else if (provider == "codex") codexEffort else agyEffort
                                 val selectedItem = catalog.models.firstOrNull { it.id == currentModel }
                                 val modelOptions = buildList {
                                     add("" to t(839))
@@ -1106,7 +1115,10 @@ fun BotSettingsDialog(
                                         enabled = !catalog.loading,
                                         fillMaxWidth = true,
                                         onSelect = { picked ->
-                                            if (provider == "codex") {
+                                            if (provider == "grok") {
+                                                grokModel = picked
+                                                grokEffort = ""
+                                            } else if (provider == "codex") {
                                                 codexModel = picked
                                                 codexEffort = ""
                                             } else {
@@ -1124,7 +1136,7 @@ fun BotSettingsDialog(
                                         fillMaxWidth = true,
                                         onSelect = { picked ->
                                             if (defaultModel) return@UtaruPillDropdown
-                                            if (provider == "codex") codexEffort = picked else agyEffort = picked
+                                            if (provider == "grok") grokEffort = picked else if (provider == "codex") codexEffort = picked else agyEffort = picked
                                         },
                                     )
                                     if (statusText.isNotBlank()) {
@@ -1228,6 +1240,8 @@ fun BotSettingsDialog(
                                 .put("writable", writable)
                                 .put("privateFiles", privateFiles)
                                 .put("webSearch", webSearch)
+                                .put("grok", grokModel.trim())
+                                .put("grokEffort", if (grokModel.isNotBlank()) grokEffort.trim() else "")
                                 .put("codex", codexModel.trim())
                                 .put("codexEffort", if (codexModel.isNotBlank()) codexEffort.trim() else "")
                                 .put("antigravity", agyModel.trim())

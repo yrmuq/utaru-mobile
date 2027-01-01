@@ -1,4 +1,5 @@
 ## Required Behavior
+- Keep Grok separate from Codex and Antigravity when choosing accounts or configuring a bot. Grok signs in by device code and its quota may use a calendar month.
 
 - Keep danger buttons red (#CC1919) with white text across themes so Material You cannot recolor them to match ordinary actions.
 - Connect exclusively over HTTPS and WSS to the versioned Utaru owner API (`/api/v1/*`, `/ws/v1/*`). Never fall back to cleartext HTTP or WS, never send owner tokens in URLs or WebSocket subprotocols, and never attach owner tokens to external URLs.

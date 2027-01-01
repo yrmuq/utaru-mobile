@@ -88,7 +88,7 @@ fun AccountEditorDialog(
     var provider by remember { mutableStateOf(editing?.provider ?: "antigravity") }
     var label by remember { mutableStateOf(editing?.label.orEmpty()) }
     var avatar by remember { mutableStateOf(editing?.avatar) }
-    val defaultProviderHex = if (provider == "codex") "#10a37f" else "#3b82f6"
+    val defaultProviderHex = providerAccent(provider)
     var accent by remember {
         mutableStateOf(
             editing?.accent?.takeIf { it.isNotBlank() } ?: defaultProviderHex,
@@ -130,18 +130,18 @@ fun AccountEditorDialog(
                 )
 
                 if (editing == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("antigravity" to "Antigravity", "codex" to "Codex").forEach { (id, name) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("antigravity", "codex", "grok").forEach { id ->
                             UtaruActionButton(
                                 onClick = {
                                     provider = id
-                                    if (!customColor) accent = if (id == "codex") "#10a37f" else "#3b82f6"
+                                    if (!customColor) accent = providerAccent(id)
                                 },
                                 selected = provider == id,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 UtaruProviderBadge(id, size = 16.dp)
-                                Text(name, style = MaterialTheme.typography.bodySmall)
+                                Text(providerName(id), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -728,8 +728,8 @@ fun ProjectSettingsDialog(
 
                             UtaruDivider()
 
-                            // Remote Control actions
-                            Row(
+                            // Grok Build does not provide the remote control service used by this dialog.
+                            if (state.state.profiles.none { it.id == project.profile && it.provider == "grok" }) Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {

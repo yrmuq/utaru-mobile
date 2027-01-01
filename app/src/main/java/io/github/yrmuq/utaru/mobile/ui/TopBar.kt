@@ -629,6 +629,7 @@ fun UsageQuotaWidget(
                 val label = w.label.trim().lowercase()
                 val period = when (label) {
                     "weekly", "1w", "7d" -> t(2459)
+                    "monthly" -> t(2464)
                     "5h" -> t(2458)
                     else -> w.label
                 }

@@ -1,4 +1,5 @@
 # Map
+- UtaruWidgets.kt defines shared provider names and accents. ProjectModals.kt, AccountModals.kt, TopBar.kt and BotsWorkspace.kt handle Grok account selection, sign-in, plan windows and bot preferences.
 
 - `app/src/main/java/io/github/yrmuq/utaru/mobile/UtaruApplication.kt` initializes the encrypted store, Room database, shared repository, and authenticated Coil 3 `SingletonImageLoader` (scoped strictly to the active server origin).
 - `app/src/main/java/io/github/yrmuq/utaru/mobile/MainActivity.kt` hosts the Utaru workspace shell (`UtaruTopBar`, full-screen Chats and Projects home screen with horizontal slide transitions into chat/bot/GitHub that cleanly disconnects the chat socket on return, strict foreground chat viewing sync, startup recovery prompt modal when hidden/damaged chats exist, full-screen Settings overlay, step-by-step `BackHandler`, resizable tablet sidebar + dual-chat Split View, biometric lock gate, notification deep-links, and background-threaded Android Share intent ingestion).

@@ -122,6 +122,7 @@ private val LegacyAnimalAvatars = setOf(
 )
 
 fun providerDefaultAccent(provider: String): Color = when (provider.lowercase()) {
+    "grok" -> Color(0xFF8975C9)
     "codex" -> Color(0xFF10A37F)
     else -> Color(0xFF3B82F6)
 }
@@ -340,9 +341,9 @@ fun UtaruPanelCard(
 fun UtaruProviderBadge(provider: String, size: Dp = 18.dp) {
     val p = LocalUtaruColors.current
     val isCodex = provider.equals("codex", ignoreCase = true)
-    val bg = if (isCodex) p.success else p.accent
-    val fg = if (isCodex) p.successInk.fg else p.accentInk.fg
-    val letter = if (isCodex) "C" else "A"
+    val bg = if (provider == "grok") Color(0xFF68519F) else if (isCodex) p.success else p.accent
+    val fg = if (provider == "grok") Color.White else if (isCodex) p.successInk.fg else p.accentInk.fg
+    val letter = providerName(provider).take(1)
     Box(
         modifier = Modifier
             .size(size)
@@ -1409,4 +1410,17 @@ fun LocalNetworkPermissionRow(
             }
         },
     )
+}
+
+internal fun providerName(id: String) = when (id) {
+    "grok" -> "Grok"
+    "antigravity" -> "Antigravity"
+    "codex" -> "Codex"
+    else -> id
+}
+
+internal fun providerAccent(id: String) = when (id) {
+    "grok" -> "#8975c9"
+    "codex" -> "#10a37f"
+    else -> "#3b82f6"
 }
