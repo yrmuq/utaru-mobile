@@ -62,6 +62,7 @@ import io.github.yrmuq.utaru.mobile.data.JsonParsers.toObjectList
 import io.github.yrmuq.utaru.mobile.data.JsonParsers.toStringList
 import io.github.yrmuq.utaru.mobile.data.ProfileItem
 import io.github.yrmuq.utaru.mobile.data.UtaruRepository
+import io.github.yrmuq.utaru.mobile.data.serverErrorLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -70,6 +71,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+internal val grokLoginChoices = listOf("code" to "Grok", "oauth" to "Grok Build")
 
 /**
  * Account sign-in flow: starts POST profiles/login with view="utaru",
@@ -89,6 +92,7 @@ fun AccountLoginDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val grok = profile.provider == "grok"
     var attempt by remember(profile.id) { mutableStateOf<String?>(null) }
     var method by remember(profile.id) { mutableStateOf(if (profile.provider == "antigravity") "oauth" else "code") }
     var statusObj by remember(profile.id) { mutableStateOf<JSONObject?>(null) }
@@ -96,25 +100,36 @@ fun AccountLoginDialog(
 
     fun startLogin(selectedMethod: String) {
         method = selectedMethod
+        if (grok) {
+            attempt = null
+            statusObj = JSONObject().put("stage", "starting")
+        }
         scope.launch {
             val body = JSONObject().put("profile", profile.id).put("view", "utaru").put("loginMethod", selectedMethod)
             val res = repo.runAuthed { b, tok -> repo.api.post(b, "profiles/login", tok, body) }
-            if (res != null) {
-                attempt = res.optString("attempt").takeIf { it.isNotBlank() }
-            }
+            val id = res?.optString("attempt")?.takeIf { it.isNotBlank() }
+            if (id != null) attempt = id
+            else if (grok) statusObj = JSONObject().put("stage", "failed")
         }
     }
 
     LaunchedEffect(profile.id) {
-        startLogin(method)
+        if (!grok) startLogin(method)
     }
 
     LaunchedEffect(profile.id, attempt) {
-        if (attempt == null) return@LaunchedEffect
+        val current = attempt ?: return@LaunchedEffect
+        var failures = 0
         while (true) {
             delay(1500)
             val res = repo.runAuthed { b, tok -> repo.api.get(b, "profiles/${profile.id}/login", tok) }
+            if (grok && (res == null || res.optString("attempt", current) != current)) {
+                if (res == null && ++failures < 3) continue
+                statusObj = JSONObject().put("stage", "failed")
+                break
+            }
             if (res != null) {
+                failures = 0
                 statusObj = res
                 val stage = res.optString("stage")
                 if (stage == "complete") {
@@ -143,26 +158,28 @@ fun AccountLoginDialog(
         "opening", "starting" -> t(84)
         "ready" -> when {
             deviceCode.isNotBlank() -> t(522)
+            grok && authUrl.isNotBlank() -> ""
             authUrl.isNotBlank() -> t(524)
             else -> t(521)
         }
         "verifying" -> t(525)
         "complete" -> t(523)
-        "failed" -> statusObj?.optString("error").orEmpty()
-            .ifBlank { statusObj?.optString("code").orEmpty() }
-            .ifBlank { t(354) }
+        "failed" -> {
+            val code = statusObj?.optString("code").orEmpty()
+            val label = if (code == "UTR-405") 505 else serverErrorLabel(code)
+            if (label != null) "$code · ${t(label)}"
+            else statusObj?.optString("error").orEmpty().ifBlank { code }.ifBlank { t(354) }
+        }
         else -> stage.ifBlank { t(84) }
     }
 
+    fun dismissLogin() {
+        attempt?.let { repo.cancelAccountLogin(profile.id, it) }
+        onDismiss()
+    }
+
     AlertDialog(
-        onDismissRequest = {
-            attempt?.let { att ->
-                scope.launch {
-                    repo.runAuthed { b, tok -> repo.api.post(b, "profiles/login/cancel", tok, JSONObject().put("profile", profile.id).put("attempt", att)) }
-                }
-            }
-            onDismiss()
-        },
+        onDismissRequest = ::dismissLogin,
         containerColor = p.windows,
         titleContentColor = winInk.fg,
         textContentColor = winInk.fg,
@@ -176,7 +193,17 @@ fun AccountLoginDialog(
                         onSelect = { startLogin(it) },
                     )
                 }
-                Text(stageLabel, style = MaterialTheme.typography.bodySmall, color = if (stage == "failed") p.error else winInk.muted)
+                val choosing = grok && (stage.isBlank() || stage == "failed" || stage == "cancelled")
+                if (stageLabel.isNotBlank() && (!choosing || stage == "failed")) {
+                    Text(stageLabel, style = MaterialTheme.typography.bodySmall, color = if (stage == "failed") p.error else winInk.muted)
+                }
+                if (choosing) {
+                    grokLoginChoices.forEach { (key, name) ->
+                        UtaruActionButton(modifier = Modifier.fillMaxWidth(), onClick = { startLogin(key) }) {
+                            Text(name)
+                        }
+                    }
+                }
                 if (pct in 0..100 && stage !in setOf("ready", "complete", "failed")) {
                     LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = p.link, trackColor = p.buttons)
                 }
@@ -217,14 +244,7 @@ fun AccountLoginDialog(
             }
         },
         confirmButton = {
-            UtaruActionButton(onClick = {
-                attempt?.let { att ->
-                    scope.launch {
-                        repo.runAuthed { b, tok -> repo.api.post(b, "profiles/login/cancel", tok, JSONObject().put("profile", profile.id).put("attempt", att)) }
-                    }
-                }
-                onDismiss()
-            }) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
+            UtaruActionButton(onClick = ::dismissLogin) { Text(t(12), style = MaterialTheme.typography.bodySmall) }
         },
     )
 }

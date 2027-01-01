@@ -1005,6 +1005,14 @@ class UtaruRepository(
         }
     }
 
+    // The dialog scope ends as soon as the user dismisses it.
+    fun cancelAccountLogin(profile: String, attempt: String) {
+        scope.launch {
+            val body = JSONObject().put("profile", profile).put("attempt", attempt)
+            runAuthed { base, token -> api.post(base, "profiles/login/cancel", token, body) }
+        }
+    }
+
     suspend fun refreshAll() = withContext(Dispatchers.IO) {
         val epoch = _ui.value.serverEpoch
         val info = runAuthed { base, tok -> api.info(base, tok) }

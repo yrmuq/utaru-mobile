@@ -2844,7 +2844,6 @@ fun SettingsVaultTab(repo: UtaruRepository) {
             UtaruInputField(value = token, onValueChange = { token = it }, enabled = !form.busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 visualTransformation = PasswordVisualTransformation())
-            Text(t(2469), style = MaterialTheme.typography.bodySmall, color = winInk.muted)
             if (hassConnected) Text(t(2484), style = MaterialTheme.typography.bodySmall, color = p.warning)
         }
     }

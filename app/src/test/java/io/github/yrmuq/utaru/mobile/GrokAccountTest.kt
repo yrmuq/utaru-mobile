@@ -1,6 +1,8 @@
 package io.github.yrmuq.utaru.mobile
 
 import io.github.yrmuq.utaru.mobile.data.JsonParsers
+import io.github.yrmuq.utaru.mobile.data.serverErrorLabel
+import io.github.yrmuq.utaru.mobile.ui.grokLoginChoices
 import io.github.yrmuq.utaru.mobile.ui.providerAccent
 import io.github.yrmuq.utaru.mobile.ui.providerName
 import org.json.JSONObject
@@ -9,6 +11,11 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GrokAccountTest {
+    @Test fun distinguishesBothGrokLoginRoutesAndLinkTimeout() {
+        assertEquals(listOf("code" to "Grok", "oauth" to "Grok Build"), grokLoginChoices)
+        assertEquals(2486, serverErrorLabel("UTR-709"))
+    }
+
     @Test fun keepsAccountIdentityAndPlanWindow() {
         val state = JsonParsers.parseState(JSONObject("""{"profiles":[
             {"id":"p","provider":"grok","label":"Test","signedIn":true}
