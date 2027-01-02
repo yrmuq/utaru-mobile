@@ -168,6 +168,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -3789,13 +3791,19 @@ private fun UtaruComposerBar(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Mode shield (#web-chat-mode)
-                        if (!settings?.modes.isNullOrEmpty()) {
+                        val modes = settings?.modes.orEmpty()
+                        if (modes.isNotEmpty()) {
                             val activeMode = selectedMode ?: settings?.modeCurrent.orEmpty()
+                            val modeTitle = t(if (settings?.provider == "codex") 500 else 320)
+                            val activeLabel = modes.firstOrNull { it.id == activeMode }?.let { t.localizeMode(it) }
                             Box {
                                 Box(
                                     modifier = Modifier
                                         .size(composerTouch)
                                         .clip(CircleShape)
+                                        .semantics {
+                                            contentDescription = if (activeLabel.isNullOrBlank()) modeTitle else "$modeTitle: $activeLabel"
+                                        }
                                         .clickable {
                                             val now = SystemClock.uptimeMillis()
                                             if (showModeMenu) {
@@ -3818,10 +3826,10 @@ private fun UtaruComposerBar(
                                     },
                                     horizontalAnchor = PopupHorizontalAnchor.CENTER,
                                 ) {
-                                    settings?.modes.orEmpty().forEach { opt ->
+                                    modes.forEach { opt ->
                                         val cur = opt.id == activeMode
                                         AnchoredPopupRow(
-                                            label = opt.label,
+                                            label = t.localizeMode(opt),
                                             selected = cur,
                                             leading = { UtaruModeShield(modeId = opt.id, surfaceColor = if (cur) p.selected else p.submenu, size = 18.dp) },
                                             onClick = {

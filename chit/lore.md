@@ -4,6 +4,7 @@
 - Rejoin a pending Utaru account login on open. Cancel the previous attempt before switching methods and retain its ID through temporary connection failures so it can still be cancelled.
 - Show side questions in their originating chat pane, including Split View. A bare /btw opens the question editor. Keep its result separate from the transcript and discard late replies on dismissal or session changes.
 - Only use task project owners and selected backup accounts for the bot model catalog. Keep reasoning levels associated with the accounts that support them.
+- Translate known approval modes when displaying them in the chat and scheduling menus. Keep provider IDs intact when selecting or saving a mode and show the original label for unknown modes.
 - Keep Grok separate from Codex and Antigravity when choosing accounts or configuring a bot. Offer Grok and Grok Build sign-in separately. Browser-only links need no code entry. Older versions can still return a device code. Grok quota may use a calendar month.
 
 - Keep danger buttons red (#CC1919) with white text across themes so Material You cannot recolor them to match ordinary actions.
