@@ -58,6 +58,20 @@ class I18n(
         return listOfNotNull(issue, usageReason(issue), usage.detail?.takeIf { it.isNotBlank() }).joinToString("\n")
     }
 
+    fun localizeMode(option: SelectOption): String {
+        val key = when (option.id.lowercase(Locale.ROOT)) {
+            "ask", "default", "on-request" -> 501
+            "auto-review", "auto" -> 502
+            "never", "unrestricted" -> 503
+            "accept-edits", "acceptedits", "auto-edit", "edits" -> 538
+            "plan" -> 539
+            "turbo" -> 693
+            "read-only" -> 31
+            else -> null
+        }
+        return key?.let { invoke(it) }?.takeIf { it.isNotBlank() } ?: option.label.ifBlank { option.id }
+    }
+
     fun localizeEffort(id: String): String = when (id.lowercase(Locale.ROOT)) {
         "none" -> invoke(400)
         "minimal" -> invoke(401)

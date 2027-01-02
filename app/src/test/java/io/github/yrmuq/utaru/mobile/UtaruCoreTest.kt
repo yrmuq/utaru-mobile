@@ -31,6 +31,27 @@ import org.junit.Test
 class UtaruCoreTest {
 
     @Test
+    fun modeLabelsFollowTheInterfaceLanguageWithoutChangingProviderValues() {
+        val en = mapOf(501 to "Ask", 502 to "Auto-review", 503 to "Unrestricted", 693 to "Turbo")
+        val ru = I18n(en, mapOf(
+            501 to "Спрашивать", 502 to "Автопроверка", 503 to "Свободный", 538 to "Автоправки",
+            539 to "План", 693 to "Турбо", 31 to "Только чтение",
+        ), "ru")
+        val modes = listOf("ask", "default", "auto-review", "auto", "never", "accept-edits", "acceptEdits", "plan", "turbo", "read-only")
+        assertEquals(
+            listOf("Спрашивать", "Спрашивать", "Автопроверка", "Автопроверка", "Свободный",
+                "Автоправки", "Автоправки", "План", "Турбо", "Только чтение"),
+            modes.map { ru.localizeMode(SelectOption(it, "Provider label")) },
+        )
+        val mode = SelectOption("never", "No confirmations")
+        assertEquals("Свободный", ru.localizeMode(mode))
+        assertEquals("Unrestricted", I18n(en, emptyMap()).localizeMode(mode))
+        assertEquals("never", mode.id)
+        assertEquals("Custom mode", ru.localizeMode(SelectOption("custom", "Custom mode")))
+        assertEquals("custom", ru.localizeMode(SelectOption("custom", "")))
+    }
+
+    @Test
     fun copiedUsageErrorIncludesTheReasonAndOnlyAvailableDetails() {
         val t = I18n(mapOf(267 to "Unknown error"), mapOf(1682 to "Нет связи"), "ru")
         val usage = JsonParsers.parseUsage(JSONObject().put("issue", "network").put("detail", "RPC -32603: connection reset"))
